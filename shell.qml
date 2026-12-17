@@ -523,7 +523,7 @@ ShellRoot {
             exclusionMode: ExclusionMode.Ignore
             anchors.bottom: true
             anchors.left: true
-            margins.left: (modelData.width + reserved[0] - reserved[2] - implicitWidth) / 2
+            margins.left: ((modelData?.width ?? 0) + reserved[0] - reserved[2] - implicitWidth) / 2
             WlrLayershell.namespace: "quickshell-dock-edge"
             WlrLayershell.layer: WlrLayer.Overlay
 
@@ -732,7 +732,10 @@ ShellRoot {
         property string stackPath: "" // folder whose contents are showing
         readonly property bool popupOpen: menuOpen || stackPath !== ""
         property string previewId: "" // app whose windows are showing
-        readonly property real cardWidth: 212
+        // As many windows as fit, shrinking to make room; the menu lists the rest
+        readonly property var previewed: (popup.preview ? root.windowsByApp[previewId] ?? [] : []).slice(0, Math.floor((width - 12) / 176))
+        readonly property real thumbWidth: Math.min(340, (width - 12) / Math.max(1, previewed.length) - 16)
+        readonly property real thumbHeight: thumbWidth * 0.6
 
         property string pressedId: "" // icon the left button went down on
         property real pressedAt: 0
@@ -790,24 +793,38 @@ ShellRoot {
             return root.windowsByApp[id]?.length ? id : "";
         }
 
+        // Recent pointer movement, and whether it is heading up towards the previews
+        property point drift
+        readonly property bool rising: drift.y < -2 && -drift.y > Math.abs(drift.x) * 0.3
+
+        function applyPreview(): void {
+            previewTimer.stop();
+            const id = previewWanted;
+            if (id && id !== previewId)
+                popupX = geometry.left + geometry.centres[root.slots.indexOf(id)];
+            previewId = id;
+        }
+
+        // Sliding along the dock switches at once. On the way up to a preview, hold it while the
+        // pointer crosses the neighbouring icons.
         onPreviewWantedChanged: {
             if (!previewsAllowed)
                 previewId = "";
+            else if (previewId && hovering && !rising)
+                applyPreview();
             else
                 previewTimer.restart();
+        }
+        onRisingChanged: {
+            if (!rising && previewId && hovering && previewsAllowed)
+                applyPreview();
         }
 
         Timer {
             id: previewTimer
 
-            // Once one is up, leave time to reach it across the neighbouring icons
-            interval: win.previewId ? 200 : 450
-            onTriggered: {
-                const id = win.previewWanted;
-                if (id && id !== win.previewId)
-                    win.popupX = win.geometry.left + win.geometry.centres[root.slots.indexOf(id)];
-                win.previewId = id;
-            }
+            interval: win.previewId ? 250 : 450
+            onTriggered: win.applyPreview()
         }
 
         readonly property real rowWidth: Math.max(cell * 2, root.slots.reduce((sum, _, i) => sum + slotWidth(i), 0)) // never too thin to right-click
@@ -894,12 +911,15 @@ ShellRoot {
             id: mouseArea
 
             property bool handled: false // this press became a drag, resize or menu, not a click
+            property point last
 
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
             cursorShape: win.resizeFrom || (win.hovering && win.hot < 0 && root.isDivider(root.slots[win.slotAt(win.cursor)] ?? "")) ? Qt.SizeVerCursor : Qt.ArrowCursor
             onEntered: {
+                last = Qt.point(mouseX, mouseY);
+                win.drift = Qt.point(0, 0);
                 if (!win.popupOpen)
                     win.cursor = mouseX - win.rowLeft;
                 win.hovering = true;
@@ -931,6 +951,8 @@ ShellRoot {
                     handled = true;
                     return;
                 }
+                win.drift = Qt.point(win.drift.x * 0.7 + mouse.x - last.x, win.drift.y * 0.7 + mouse.y - last.y);
+                last = Qt.point(mouse.x, mouse.y);
                 if (!win.popupOpen) // hold still while choosing from a menu
                     win.cursor = mouse.x - win.rowLeft;
                 win.hovering = true;
@@ -1193,8 +1215,7 @@ ShellRoot {
 
                     Repeater {
                         model: ScriptModel {
-                            // As many as fit; the menu lists the rest
-                            values: popup.preview ? (root.windowsByApp[win.previewId] ?? []).slice(0, Math.floor((win.width - 12) / win.cardWidth)) : []
+                            values: win.previewed
                         }
 
                         PreviewCard {}
@@ -1272,11 +1293,17 @@ ShellRoot {
     // A JSON file that may not exist, read again whenever it changes
     component ThemeFile: FileView {
         required property var read
+        property bool missing: false
+        readonly property bool opened: root.open
 
         watchChanges: true
         printErrors: false
         onFileChanged: reload()
+        onLoadFailed: missing = true
+        // A file in a folder that didn't exist either can't be watched, so look again now and then
+        onOpenedChanged: if (opened && missing) reload()
         onLoaded: {
+            missing = false;
             try {
                 read(JSON.parse(text()));
             } catch (e) {
@@ -1291,8 +1318,12 @@ ShellRoot {
 
         required property var modelData
 
-        width: win.cardWidth
-        height: 162
+        // Fitted to the window's shape
+        readonly property real ratio: capture.hasContent ? capture.implicitWidth / capture.implicitHeight : 1.7
+        readonly property real thumbWidth: Math.min(win.thumbWidth, win.thumbHeight * ratio)
+
+        width: Math.max(150, thumbWidth) + 16
+        height: win.thumbHeight + 44
         radius: 10
         color: Qt.alpha(theme.text, cardHover.hovered ? 0.12 : 0)
 
@@ -1306,26 +1337,36 @@ ShellRoot {
         }
 
         ClippingRectangle {
+            id: thumb
+
             x: (parent.width - width) / 2
-            y: 8 + (118 - height) / 2
-            width: capture.implicitWidth
-            height: capture.implicitHeight
-            radius: 6
-            color: "transparent"
+            y: 8 + (win.thumbHeight - height) / 2
+            width: card.thumbWidth
+            height: width / card.ratio
+            radius: 8
+            color: theme.surface
+            border.width: 1
+            border.color: theme.line
+            contentUnderBorder: true
 
             ScreencopyView {
                 id: capture
 
                 captureSource: card.modelData
-                constraintSize: Qt.size(card.width - 16, 118)
                 live: true
+                // Drawn large and shrunk with mipmaps, as shrinking in one step leaves text jagged
+                constraintSize: Qt.size(win.thumbWidth / scale, win.thumbHeight / scale)
+                scale: 0.25
+                transformOrigin: Item.TopLeft
+                layer.enabled: true
+                layer.mipmap: true
+                layer.smooth: true
             }
         }
 
         Image {
             visible: !capture.hasContent
-            x: (parent.width - width) / 2
-            y: 43
+            anchors.centerIn: thumb
             width: 48
             height: 48
             sourceSize: Qt.size(96, 96)
@@ -1334,7 +1375,7 @@ ShellRoot {
 
         Text {
             x: 10
-            y: 134
+            y: win.thumbHeight + 17
             width: parent.width - 20
             horizontalAlignment: Text.AlignHCenter
             text: card.modelData?.title || root.nameOf(win.previewId)
@@ -1342,13 +1383,13 @@ ShellRoot {
             elide: Text.ElideRight
             color: theme.text
             font.family: "Rubik"
-            font.pixelSize: 12
+            font.pixelSize: 13
         }
 
         Rectangle {
             visible: cardHover.hovered
-            x: parent.width - width - 4
-            y: 4
+            x: thumb.x + thumb.width - width - 6
+            y: thumb.y + 6
             width: 22
             height: 22
             radius: 11
