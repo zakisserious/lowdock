@@ -1,0 +1,1258 @@
+//@ pragma DefaultEnv QS_NO_RELOAD_POPUP=1
+pragma ComponentBehavior: Bound
+
+// macOS-style dock, coloured by Caelestia's live scheme. Settings: dock.json (applied on save).
+// Rest the pointer on the bottom edge of the screen to reveal it; move away to hide it.
+// See README.md for everything it does. add-app.py is the "Add an App" picker.
+
+import QtQuick
+import Qt.labs.folderlistmodel
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import Quickshell.Wayland
+
+ShellRoot {
+    id: root
+
+    property bool open: false
+    property bool atEdge: false // pointer is on a reveal strip
+    property string launching: ""
+    property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
+    property var badges: ({}) // app id -> unread count
+    property var hiddenFrom: ({}) // window address -> workspace it was hidden from
+    readonly property var activeWindow: ToplevelManager.activeToplevel // the dock never takes focus
+    readonly property string home: Quickshell.env("HOME")
+    readonly property string trashDir: `${Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"}/Trash`
+
+    // ---- Windows and slots ----
+
+    readonly property var windowsByApp: {
+        DesktopEntries.applications.values.length; // re-evaluate when entries (re)load
+        const map = {};
+        for (const t of ToplevelManager.toplevels.values) {
+            if (!t.appId || config.ignored.includes(t.appId))
+                continue;
+            const id = DesktopEntries.heuristicLookup(t.appId)?.id ?? t.appId;
+            map[id] = [...(map[id] ?? []), t];
+        }
+        return map;
+    }
+
+    // What the dock shows, left to right: pinned apps, other running apps, then folders ("@/path")
+    // and the Trash ("@trash"). Ids starting with "|" are dividers.
+    readonly property list<string> slots: {
+        const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windowsByApp[id]);
+        const running = Object.keys(windowsByApp).filter(id => !pinned.includes(id));
+        const places = config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home));
+        if (config.trash)
+            places.push("@trash");
+        const apps = [...pinned, ...(running.length && pinned.length ? ["|"] : []), ...running];
+        return [...apps, ...(apps.length && places.length ? ["|places"] : []), ...places];
+    }
+
+    function isDivider(id: string): bool {
+        return id.startsWith("|");
+    }
+
+    function isPlace(id: string): bool {
+        return id.startsWith("@");
+    }
+
+    function nameOf(id: string): string {
+        if (id === "@trash")
+            return "Trash";
+        return isPlace(id) ? id.split("/").pop() || "/" : entryFor(id)?.name ?? id;
+    }
+
+    function iconOf(id: string): string {
+        if (id === "@trash")
+            return Quickshell.iconPath(trashFiles.count ? "user-trash-full" : "user-trash", "user-trash");
+        if (isPlace(id))
+            return Quickshell.iconPath(/download/i.test(nameOf(id)) ? "folder-download" : "folder", "folder");
+        return Quickshell.iconPath(entryFor(id)?.icon ?? id, "application-x-executable");
+    }
+
+    // Entries load asynchronously; touching `applications` makes callers update once they arrive
+    function entryFor(id: string): DesktopEntry {
+        DesktopEntries.applications.values.length;
+        return DesktopEntries.byId(id);
+    }
+
+    function show(screen: ShellScreen): void {
+        win.screen = screen;
+        win.hovering = false;
+        win.closePopup();
+        closeTimer.stop();
+        launching = "";
+        open = true;
+    }
+
+    function hide(): void {
+        if (!config.autoHide) {
+            win.closePopup();
+            launching = "";
+            return;
+        }
+        // If the pointer is still here (an app was clicked), don't pop straight back up
+        if (win.hovering || atEdge)
+            cooldown.restart();
+        open = false;
+    }
+
+    // Space reserved by Caelestia's bar and frame: [left, top, right, bottom]
+    function reservedOn(screen: ShellScreen): var {
+        return Hyprland.monitors.values.find(m => m.name === screen?.name)?.lastIpcObject.reserved ?? [0, 0, 0, 0];
+    }
+
+    Component.onCompleted: {
+        if (!config.autoHide)
+            show(Quickshell.screens[0]);
+    }
+
+    // By now Caelestia has reserved its space, if we started together at login
+    Timer {
+        interval: 2000
+        running: true
+        onTriggered: Hyprland.refreshMonitors()
+    }
+
+    // ---- Actions ----
+
+    function activate(id: string, newWindow: bool): void {
+        if (id === "@trash") {
+            openFolder("trash:///");
+            return;
+        }
+        if (isPlace(id)) {
+            win.openStack(id.slice(1));
+            return;
+        }
+
+        const windows = windowsByApp[id] ?? [];
+        if (windows.length && !newWindow) {
+            for (const w of windows.slice(1))
+                if (isHidden(w))
+                    unhide(w, false);
+            // Clicking the app you're already in moves to its next window
+            focusWindow(windows[(windows.indexOf(activeWindow) + 1) % windows.length]);
+            return;
+        }
+
+        if (!entryFor(id))
+            return;
+        launch(id);
+        launching = id;
+        closeTimer.restart();
+    }
+
+    function focusWindow(window: var): void {
+        focusTimer.target = window;
+        hide();
+        focusTimer.restart();
+    }
+
+    function launch(id: string): void {
+        const entry = entryFor(id);
+        if (!entry)
+            return;
+        if (entry.runInTerminal)
+            Quickshell.execDetached({
+                command: [config.terminal, "-e", ...entry.command],
+                workingDirectory: entry.workingDirectory
+            });
+        else
+            entry.execute();
+    }
+
+    // Hiding parks an app's windows on a special workspace, since Hyprland has no minimise
+    function hyprWindow(window: var): var {
+        return Hyprland.toplevels.values.find(h => h.wayland === window) ?? null;
+    }
+
+    function isHidden(window: var): bool {
+        return hyprWindow(window)?.workspace?.name === "special:dock";
+    }
+
+    function moveWindow(address: string, workspace: string, follow: bool): void {
+        if (Hyprland.usingLua)
+            Hyprland.dispatch(`hl.dsp.window.move({ window = "address:0x${address}", workspace = "${workspace}", follow = ${follow} })`);
+        else
+            Hyprland.dispatch(`${follow ? "movetoworkspace" : "movetoworkspacesilent"} ${workspace},address:0x${address}`);
+    }
+
+    function hideApp(id: string): void {
+        for (const w of windowsByApp[id] ?? []) {
+            const h = hyprWindow(w);
+            if (!h || isHidden(w))
+                continue;
+            hiddenFrom[h.address] = h.workspace?.id ?? 0;
+            moveWindow(h.address, "special:dock", false);
+        }
+        hide();
+    }
+
+    function unhide(window: var, follow: bool): void {
+        const address = hyprWindow(window).address;
+        const from = hiddenFrom[address] ?? 0;
+        // Special and unknown workspaces have ids below 1; use the current one for those
+        moveWindow(address, String(from > 0 ? from : Hyprland.focusedWorkspace?.id ?? 1), follow);
+        delete hiddenFrom[address];
+    }
+
+    function fileUrl(path: string): string {
+        return "file://" + path.split("/").map(encodeURIComponent).join("/");
+    }
+
+    // Ask for the file manager itself: the default app for folders is often an editor
+    function openFolder(url: string): void {
+        Quickshell.execDetached(["sh", "-c", 'gdbus call --session --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 --method org.freedesktop.FileManager1.ShowFolders "[\'$1\']" "" || xdg-open "$1"', "sh", url.replace(/'/g, "%27")]);
+        hide();
+    }
+
+    // Files dropped on an icon: bin them, move them into the folder, or open them with the app
+    function dropOn(id: string, urls: var): void {
+        const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
+        const paths = files.map(u => decodeURIComponent(u.slice(7)));
+        if (!files.length || isDivider(id))
+            return;
+        if (id === "@trash")
+            Quickshell.execDetached(["gio", "trash", "--", ...paths]);
+        else if (isPlace(id))
+            Quickshell.execDetached(["mv", "-n", "-t", id.slice(1), "--", ...paths]);
+        else if (entryFor(id))
+            Quickshell.execDetached(["gtk-launch", id, ...files]);
+        hide();
+    }
+
+    // Menu rows: { text, run, checked? }, or {} for a divider. `run` returns true to keep the menu
+    // open. Built once per opening, so a window changing its title can't shuffle the menu under the
+    // pointer.
+    function menuFor(id: string): var {
+        const add = { text: "Add an App\u2026", run: () => addApp() };
+        if (!id || isDivider(id))
+            return [
+                add,
+                {},
+                { text: config.autoHide ? "Turn Hiding Off" : "Turn Hiding On", run: () => set("autoHide", !config.autoHide) },
+                { text: config.magnify ? "Turn Magnification Off" : "Turn Magnification On", run: () => set("magnify", !config.magnify) },
+                {},
+                {
+                    text: "Dock Settings\u2026",
+                    run: () => {
+                        Quickshell.execDetached(["xdg-open", `${Quickshell.shellDir}/dock.json`]);
+                        hide();
+                    }
+                }
+            ];
+
+        if (id === "@trash") {
+            const n = trashFiles.count;
+            const rows = [{ text: "Open", run: () => openFolder("trash:///") }];
+            if (n)
+                rows.push({
+                    text: "Empty Trash\u2026",
+                    run: () => {
+                        win.menuRows = [
+                            { text: `Permanently delete ${n} item${n === 1 ? "" : "s"}`, run: () => Quickshell.execDetached(["gio", "trash", "--empty"]) },
+                            { text: "Cancel", run: () => {} }
+                        ];
+                        return true;
+                    }
+                });
+            return rows;
+        }
+
+        if (isPlace(id))
+            return [
+                { text: `Open \u201c${nameOf(id)}\u201d`, run: () => openFolder(fileUrl(id.slice(1))) },
+                {},
+                { text: "Remove from Dock", run: () => set("folders", config.folders.filter(f => f.replace(/^~(?=\/|$)/, home) !== id.slice(1))) }
+            ];
+
+        const entry = entryFor(id);
+        const windows = windowsByApp[id] ?? [];
+        const rows = windows.slice(0, 10).map(w => ({
+                    text: w.title || entry?.name || id,
+                    checked: w === activeWindow,
+                    run: () => focusWindow(w)
+                }));
+        if (rows.length)
+            rows.push({});
+
+        const actions = entry ? [...entry.actions] : [];
+        if (entry && !windows.length)
+            rows.push({ text: "Open", run: () => activate(id, true) });
+        else if (entry && !actions.some(a => /new.*window/i.test(a.name)))
+            rows.push({ text: "New Window", run: () => activate(id, true) });
+        for (const a of actions)
+            rows.push({
+                text: a.name,
+                run: () => {
+                    a.execute();
+                    hide();
+                }
+            });
+        if (entry)
+            rows.push({});
+
+        rows.push({ text: config.pinned.includes(id) ? "Remove from Dock" : "Keep in Dock", run: () => togglePin(id) });
+        if (entry)
+            rows.push({ text: "Open at Login", checked: config.openAtLogin.includes(id), run: () => toggleLogin(id) });
+        rows.push(add);
+
+        if (windows.length)
+            rows.push({}, windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }, {
+                text: windows.length > 1 ? `Quit (${windows.length} windows)` : "Quit",
+                run: () => {
+                    for (const w of [...(windowsByApp[id] ?? [])])
+                        w.close();
+                    hide();
+                }
+            });
+        return rows;
+    }
+
+    function set(key: string, value: var): void {
+        config[key] = value;
+        configFile.writeAdapter();
+    }
+
+    function toggleLogin(id: string): void {
+        set("openAtLogin", config.openAtLogin.includes(id) ? config.openAtLogin.filter(p => p !== id) : [...config.openAtLogin, id]);
+    }
+
+    // Called once by Hyprland at login (see install.sh), not whenever the dock restarts
+    IpcHandler {
+        function login(): void {
+            loginTimer.start();
+        }
+
+        target: "dock"
+    }
+
+    Timer {
+        id: loginTimer
+
+        interval: 500
+        repeat: true
+        onTriggered: {
+            if (!DesktopEntries.applications.values.length)
+                return;
+            stop();
+            for (const id of config.openAtLogin)
+                if (!root.windowsByApp[id])
+                    root.launch(id);
+        }
+    }
+
+    function addApp(): void {
+        const apps = DesktopEntries.applications.values.filter(e => !e.noDisplay && !config.pinned.includes(e.id));
+        picker.command = ["python3", `${Quickshell.shellDir}/add-app.py`, JSON.stringify(apps.map(e => ({
+                        id: e.id,
+                        name: e.name,
+                        icon: e.icon
+                    })))];
+        picker.running = true;
+        hide();
+    }
+
+    Process {
+        id: picker
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const id = text.trim();
+                if (root.isPlace(id)) {
+                    if (!root.slots.includes(id))
+                        root.set("folders", [...config.folders, id.slice(1)]);
+                } else if (id && !config.pinned.includes(id))
+                    root.togglePin(id);
+            }
+        }
+    }
+
+    // Move the dragged app to the slot under `cursor`. A running app dragged in among the pinned
+    // ones becomes pinned, unless it is dragged back out before being dropped.
+    // Dragged up and away (`out`), it leaves the dock.
+    function dragTo(id: string, cursor: real, out: bool): void {
+        const order = dragOrder ?? slots.filter(p => config.pinned.includes(p));
+        const others = order.filter(p => p !== id);
+        const index = Math.floor(cursor / win.cell);
+        if (!out && (config.pinned.includes(id) || index < order.length))
+            others.splice(Math.max(0, index), 0, id);
+        if (others.join() !== order.join() || !dragOrder)
+            dragOrder = others;
+    }
+
+    function endDrag(save: bool): void {
+        if (save && dragOrder) {
+            // Pins for apps that aren't installed right now aren't shown; keep them at the end
+            const unseen = config.pinned.filter(p => !dragOrder.includes(p) && p !== win.dragId);
+            set("pinned", [...dragOrder, ...unseen]);
+        }
+        dragOrder = null;
+        win.dragId = "";
+        win.dragOut = false;
+    }
+
+    function togglePin(id: string): void {
+        set("pinned", config.pinned.includes(id) ? config.pinned.filter(p => p !== id) : [...config.pinned, id]);
+    }
+
+    // Focus the chosen window once the dock is gone, so the window under the pointer can't steal it
+    Timer {
+        id: focusTimer
+
+        property var target: null
+
+        interval: 300
+        onTriggered: {
+            if (target && root.isHidden(target))
+                root.unhide(target, true);
+            else
+                target?.activate();
+            target = null;
+        }
+    }
+
+    // Stay up for one bounce after launching something
+    Timer {
+        id: closeTimer
+
+        interval: 420
+        onTriggered: root.hide()
+    }
+
+    Timer {
+        interval: 300
+        running: root.open && config.autoHide && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        onTriggered: root.hide()
+    }
+
+    Timer {
+        id: cooldown
+
+        interval: 600
+    }
+
+    // ---- Trash and badges ----
+
+    FolderListModel {
+        id: trashFiles
+
+        showHidden: true
+        showDirs: true
+        nameFilters: ["*"]
+    }
+
+    Process {
+        // The folder has to exist before it can be watched
+        command: ["mkdir", "-p", "-m", "700", `${root.trashDir}/files`, `${root.trashDir}/info`]
+        running: true
+        onExited: trashFiles.folder = root.fileUrl(`${root.trashDir}/files`)
+    }
+
+    // Apps announce unread counts with the Unity launcher signal
+    Process {
+        running: true
+        command: ["busctl", "--user", "--json=short", "monitor", "--match=type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'"]
+
+        stdout: SplitParser {
+            onRead: line => {
+                try {
+                    const [uri, props] = JSON.parse(line).payload.data;
+                    const name = uri.replace(/^application:\/\//, "").replace(/\.desktop$/, "");
+                    const id = root.entryFor(name)?.id ?? DesktopEntries.heuristicLookup(name)?.id ?? name;
+                    const old = root.badges[id] ?? { count: 0, visible: false };
+                    const badge = {
+                        count: props.count?.data ?? old.count,
+                        visible: props["count-visible"]?.data ?? old.visible
+                    };
+                    root.badges = Object.assign({}, root.badges, { [id]: badge });
+                } catch (e) {
+                    console.warn("Ignoring unreadable badge update:", e);
+                }
+            }
+        }
+    }
+
+    // ---- Reveal strip ----
+
+    Variants {
+        model: Quickshell.screens
+
+        PanelWindow {
+            id: strip
+
+            required property ShellScreen modelData
+
+            readonly property var reserved: root.reservedOn(modelData)
+
+            visible: config.autoHide
+            screen: modelData
+            color: "transparent"
+            implicitWidth: win.rowWidth + win.pad * 2
+            implicitHeight: 3
+            // Ignore reserved space so this is always the real screen edge, then line up with the dock
+            exclusionMode: ExclusionMode.Ignore
+            anchors.bottom: true
+            anchors.left: true
+            margins.left: (modelData.width + reserved[0] - reserved[2] - implicitWidth) / 2
+            WlrLayershell.namespace: "quickshell-dock-edge"
+            WlrLayershell.layer: WlrLayer.Overlay
+
+            function enter(): void {
+                root.atEdge = true;
+                Hyprland.refreshMonitors();
+                if (!cooldown.running)
+                    revealTimer.restart();
+            }
+
+            function leave(): void {
+                root.atEdge = false;
+                revealTimer.stop();
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                onEntered: strip.enter()
+                onExited: strip.leave()
+            }
+
+            // Files being dragged
+            DropArea {
+                anchors.fill: parent
+                onEntered: strip.enter()
+                onExited: strip.leave()
+            }
+
+            // Short rest, so brushing past the edge doesn't trigger it
+            Timer {
+                id: revealTimer
+
+                interval: 100
+                onTriggered: if (!root.open) root.show(strip.modelData)
+            }
+        }
+    }
+
+    // ---- Settings and theme ----
+
+    FileView {
+        id: configFile
+
+        path: `${Quickshell.shellDir}/dock.json`
+        blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
+
+        JsonAdapter {
+            id: config
+
+            property list<string> pinned: []
+            property list<string> ignored: ["org.quickshell"]
+            property list<string> openAtLogin: []
+            property string terminal: "foot" // for apps that run in a terminal
+            property list<string> folders: ["~/Downloads"]
+            property bool trash: true
+            property bool autoHide: true
+            property int iconSize: 52
+            property bool magnify: true
+            property real magnification: 1.6
+
+            onAutoHideChanged: {
+                if (!autoHide)
+                    root.show(win.screen ?? Quickshell.screens[0]);
+                else
+                    Hyprland.refreshMonitors();
+            }
+        }
+    }
+
+    QtObject {
+        id: theme
+
+        property var scheme: ({})
+        property real alpha: 1
+
+        property color surface: get("surface", "#191114")
+        property color raised: get("surfaceContainerHigh", "#31282a")
+        property color text: get("onSurface", "#efdfe2")
+        property color muted: get("outline", "#9e8c91")
+        property color line: get("outlineVariant", "#514347")
+        property color accent: get("primary", "#ffb0ca")
+        property color badge: get("error", "#ffb4ab")
+        property color onBadge: get("onError", "#690005")
+
+        function get(name: string, fallback: string): string {
+            return scheme[name] ? `#${scheme[name]}` : fallback;
+        }
+
+        Behavior on surface { ColorAnimation { duration: 300 } }
+        Behavior on raised { ColorAnimation { duration: 300 } }
+        Behavior on text { ColorAnimation { duration: 300 } }
+        Behavior on muted { ColorAnimation { duration: 300 } }
+        Behavior on line { ColorAnimation { duration: 300 } }
+        Behavior on accent { ColorAnimation { duration: 300 } }
+    }
+
+    FileView {
+        path: `${Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state"}/caelestia/scheme.json`
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                theme.scheme = JSON.parse(text()).colours;
+            } catch (e) {
+                console.warn("Ignoring unreadable scheme.json:", e);
+            }
+        }
+    }
+
+    // Match the transparency of Caelestia's own panels
+    FileView {
+        path: `${Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"}/caelestia/shell.json`
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const t = JSON.parse(text()).appearance?.transparency;
+                theme.alpha = t?.enabled ? t.base ?? 0.85 : 1;
+            } catch (e) {
+                console.warn("Ignoring unreadable shell.json:", e);
+            }
+        }
+    }
+
+    // ---- Dock ----
+
+    PanelWindow {
+        id: win
+
+        readonly property real icon: config.iconSize
+        readonly property real cell: icon + 10
+        readonly property real pad: 8
+        readonly property real pillHeight: icon + 24
+        readonly property real maxScale: config.magnify ? Math.max(1, config.magnification) : 1
+        readonly property real overflow: icon * (maxScale - 1)
+        // When always shown, the dock reserves its own space above the frame instead
+        readonly property int frame: config.autoHide ? root.reservedOn(screen)[3] : 0
+        readonly property real margin: 8 + frame
+
+        // Pointer position along the unmagnified row. The magnified row is laid out so the
+        // same point stays under the pointer, so hit testing never depends on magnification.
+        property real cursor: 0
+        property bool hovering: false
+        property bool menuOpen: false
+        property var menuRows: []
+        property real popupX: 0
+        property string stackPath: "" // folder whose contents are showing
+        readonly property bool popupOpen: menuOpen || stackPath !== ""
+
+        property string pressedId: "" // icon the left button went down on
+        property real pressedAt: 0
+        property real pressedY: 0
+        property string dragId: "" // icon being dragged
+        property bool dragOut: false // ...far enough from the dock to remove it
+        property point dragPos
+        property var resizeFrom: null // { y, size } while the divider is being dragged
+
+        readonly property bool engaged: root.open && (hovering || popupOpen || dragId !== "")
+        property real mag: engaged && !dragId && !resizeFrom ? 1 : 0
+        property real slide: root.open ? 1 : 0
+
+        function slotWidth(i: int): real {
+            return root.isDivider(root.slots[i]) ? 17 : cell;
+        }
+
+        // Index of the slot at a point along the unmagnified row, or -1
+        function slotAt(at: real): int {
+            let x = 0;
+            for (let i = 0; i < root.slots.length; i++) {
+                const w = slotWidth(i);
+                if (at >= x && at < x + w)
+                    return i;
+                x += w;
+            }
+            return -1;
+        }
+
+        function closePopup(): void {
+            menuOpen = false;
+            stackPath = "";
+        }
+
+        function openMenu(at: real): void {
+            const i = slotAt(cursor);
+            menuRows = root.menuFor(i >= 0 ? root.slots[i] : "");
+            popupX = at;
+            menuOpen = true;
+        }
+
+        function openStack(path: string): void {
+            popupX = geometry.left + (geometry.centres[hot] ?? 0);
+            stackPath = path;
+        }
+
+        readonly property real rowWidth: Math.max(cell * 2, root.slots.reduce((sum, _, i) => sum + slotWidth(i), 0)) // never too thin to right-click
+        readonly property real rowLeft: (width - rowWidth) / 2
+
+        readonly property int hot: {
+            const i = engaged ? slotAt(cursor) : -1;
+            return i >= 0 && !root.isDivider(root.slots[i]) ? i : -1;
+        }
+
+        readonly property var geometry: {
+            const reach = cell * 2.6;
+            const gain = (maxScale - 1) * mag;
+            const centres = [];
+            const scales = [];
+            let base = 0;
+            let x = 0;
+            let anchor = cursor; // magnified position of the cursor's point in the row
+            for (let i = 0; i < root.slots.length; i++) {
+                const w = slotWidth(i);
+                const d = Math.abs(cursor - (base + w / 2));
+                const s = root.isDivider(root.slots[i]) || d >= reach ? 1 : 1 + gain * Math.cos(d / reach * Math.PI / 2) ** 2;
+                if (cursor >= base)
+                    anchor = x + Math.min(1, (cursor - base) / w) * w * s + Math.max(0, cursor - base - w);
+                centres.push(x + w * s / 2);
+                scales.push(s);
+                base += w;
+                x += w * s;
+            }
+            return { centres, scales, width: Math.max(x, rowWidth), left: rowLeft + cursor - anchor };
+        }
+
+        Behavior on mag { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        Behavior on slide { NumberAnimation { duration: 260; easing.type: root.open ? Easing.OutCubic : Easing.InCubic } }
+
+        visible: root.open || slide > 0
+        color: "transparent"
+        implicitHeight: Math.min(760, (screen?.height ?? 1080) - 40) // room for a tall menu
+        anchors.left: true
+        anchors.right: true
+        anchors.bottom: true
+        margins.bottom: -frame
+        exclusiveZone: config.autoHide ? 0 : pillHeight + margin
+        WlrLayershell.namespace: "quickshell-dock"
+        WlrLayershell.layer: config.autoHide ? WlrLayer.Overlay : WlrLayer.Top
+
+        // Only the dock itself takes clicks; everything around it still reaches the app below.
+        // While an icon or divider is held it takes the whole window, as Hyprland ends a drag that
+        // leaves this region.
+        readonly property bool holding: pressedId !== "" || dragId !== "" || resizeFrom !== null
+
+        mask: Region {
+            x: win.holding ? 0 : win.rowLeft - win.pad
+            y: win.height - height
+            width: win.holding ? win.width : win.rowWidth + win.pad * 2
+            height: win.holding ? win.height : win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
+
+            Region {
+                item: win.popupOpen ? popup : null
+            }
+        }
+
+        // Files dragged from another window
+        DropArea {
+            anchors.fill: parent
+            onEntered: drag => {
+                win.closePopup();
+                win.cursor = drag.x - win.rowLeft;
+                win.hovering = true;
+            }
+            onPositionChanged: drag => win.cursor = drag.x - win.rowLeft
+            onExited: win.hovering = false
+            onDropped: drop => {
+                if (win.hot >= 0)
+                    root.dropOn(root.slots[win.hot], drop.urls);
+                drop.accept();
+                win.hovering = false;
+            }
+        }
+
+        MouseArea {
+            id: mouseArea
+
+            property bool handled: false // this press became a drag, resize or menu, not a click
+
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+            cursorShape: win.resizeFrom || (win.hovering && win.hot < 0 && root.isDivider(root.slots[win.slotAt(win.cursor)] ?? "")) ? Qt.SizeVerCursor : Qt.ArrowCursor
+            onEntered: {
+                if (!win.popupOpen)
+                    win.cursor = mouseX - win.rowLeft;
+                win.hovering = true;
+            }
+            onPressed: mouse => {
+                handled = false;
+                win.pressedId = "";
+                if (mouse.button !== Qt.LeftButton || win.popupOpen)
+                    return;
+                const id = root.slots[win.slotAt(win.cursor)] ?? "";
+                if (root.isDivider(id))
+                    win.resizeFrom = { y: mouse.y, size: config.iconSize };
+                else if (id && !root.isPlace(id))
+                    win.pressedId = id;
+                win.pressedAt = mouse.x;
+                win.pressedY = mouse.y;
+            }
+            onPressAndHold: mouse => {
+                if (mouse.button !== Qt.LeftButton || win.popupOpen || win.dragId || win.hot < 0)
+                    return;
+                handled = true;
+                win.pressedId = "";
+                win.openMenu(mouse.x);
+            }
+            onPositionChanged: mouse => {
+                if (win.resizeFrom) {
+                    const size = win.resizeFrom.size + win.resizeFrom.y - mouse.y;
+                    config.iconSize = Math.max(28, Math.min(96, size));
+                    handled = true;
+                    return;
+                }
+                if (!win.popupOpen) // hold still while choosing from a menu
+                    win.cursor = mouse.x - win.rowLeft;
+                win.hovering = true;
+                if (win.pressedId && !win.dragId && Math.hypot(mouse.x - win.pressedAt, mouse.y - win.pressedY) > 10)
+                    win.dragId = win.pressedId;
+                if (win.dragId) {
+                    handled = true;
+                    win.dragPos = Qt.point(mouse.x, mouse.y);
+                    win.dragOut = mouse.y < height - win.margin - win.pillHeight * 2;
+                    root.dragTo(win.dragId, win.cursor, win.dragOut);
+                }
+            }
+            onReleased: mouse => {
+                win.pressedId = "";
+                if (win.resizeFrom) {
+                    win.resizeFrom = null;
+                    configFile.writeAdapter();
+                } else if (win.dragId) {
+                    root.endDrag(true);
+                } else {
+                    return;
+                }
+                // The button held the pointer, so it may have been let go away from the dock
+                win.hovering = mouse.y > height - win.margin - win.pillHeight - win.overflow && mouse.x > win.rowLeft - win.pad && mouse.x < win.rowLeft + win.rowWidth + win.pad;
+            }
+            onCanceled: {
+                win.pressedId = "";
+                win.resizeFrom = null;
+                root.endDrag(false);
+            }
+            onExited: win.hovering = false
+            onClicked: mouse => {
+                if (handled)
+                    return;
+                if (win.popupOpen) {
+                    win.closePopup();
+                    win.cursor = mouse.x - win.rowLeft;
+                } else if (mouse.button === Qt.RightButton) {
+                    win.openMenu(mouse.x);
+                } else if (win.hot >= 0) {
+                    root.activate(root.slots[win.hot], mouse.button === Qt.MiddleButton);
+                }
+            }
+        }
+
+        Item {
+            id: dock
+
+            width: parent.width
+            height: parent.height
+            y: (1 - win.slide) * (win.pillHeight + win.margin + 2)
+
+            Rectangle {
+                id: pill
+
+                x: win.geometry.left - win.pad
+                y: parent.height - win.margin - height
+                width: win.geometry.width + win.pad * 2
+                height: win.pillHeight
+                radius: 22
+                color: Qt.alpha(theme.surface, theme.alpha)
+                border.width: 1
+                border.color: Qt.alpha(theme.line, 0.6)
+            }
+
+            Repeater {
+                model: ScriptModel {
+                    values: root.slots
+                }
+
+                Item {
+                    id: slot
+
+                    required property string modelData
+                    required property int index
+
+                    readonly property bool separator: root.isDivider(modelData)
+                    readonly property var windows: root.windowsByApp[modelData] ?? []
+                    readonly property real size: win.icon * (win.geometry.scales[index] ?? 1)
+                    readonly property bool hiddenApp: windows.length > 0 && windows.every(root.isHidden)
+                    readonly property var badge: root.badges[modelData] ?? null
+                    readonly property bool dragged: !win.dragOut && win.dragId !== "" && win.dragId === modelData
+                    property real bounce: 0
+
+                    x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0)
+                    y: pill.y + pill.height - (dragged ? 24 : 14)
+                    z: dragged ? 1 : 0
+                    scale: dragged ? 1.15 : 1
+
+                    Behavior on x {
+                        enabled: win.dragId !== "" && !slot.dragged
+                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                    }
+
+                    Rectangle {
+                        visible: slot.separator
+                        x: -0.5
+                        y: -height
+                        width: 1
+                        height: win.icon
+                        color: theme.line
+                    }
+
+                    Image {
+                        visible: !slot.separator
+                        x: -width / 2
+                        y: -height - slot.bounce
+                        width: slot.size
+                        height: slot.size
+                        opacity: slot.hiddenApp ? 0.5 : 1
+                        // Rendered once at full size, so magnifying never re-rasterises
+                        sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
+                        source: slot.separator ? "" : root.iconOf(slot.modelData)
+                        fillMode: Image.PreserveAspectFit
+                        mipmap: true
+                    }
+
+                    Rectangle {
+                        visible: slot.windows.length > 0
+                        x: -width / 2
+                        y: 5
+                        width: slot.windows.includes(root.activeWindow) ? 14 : 4
+                        height: 4
+                        radius: 2
+                        color: slot.windows.includes(root.activeWindow) ? theme.accent : theme.muted
+                    }
+
+                    Rectangle {
+                        visible: (slot.badge?.visible ?? false) && slot.badge.count > 0
+                        x: slot.size / 2 - width + 5
+                        y: -slot.size - slot.bounce - 3
+                        width: Math.max(height, badgeText.implicitWidth + 10)
+                        height: 20
+                        radius: 10
+                        color: theme.badge
+
+                        Text {
+                            id: badgeText
+
+                            anchors.centerIn: parent
+                            text: (slot.badge?.count ?? 0) > 99 ? "99+" : slot.badge?.count ?? ""
+                            color: theme.onBadge
+                            font.family: "Rubik"
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    SequentialAnimation {
+                        running: root.launching !== "" && root.launching === slot.modelData
+                        onStopped: slot.bounce = 0
+
+                        NumberAnimation { target: slot; property: "bounce"; to: 22; duration: 190; easing.type: Easing.OutQuad }
+                        NumberAnimation { target: slot; property: "bounce"; to: 0; duration: 190; easing.type: Easing.InQuad }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: label
+
+                readonly property string appId: win.hot >= 0 ? root.slots[win.hot] ?? "" : ""
+
+                visible: appId !== "" && !win.popupOpen && !win.dragId
+                x: win.geometry.left + (win.geometry.centres[win.hot] ?? 0) - width / 2
+                y: pill.y + pill.height - 14 - win.icon * (win.geometry.scales[win.hot] ?? 1) - height - 10
+                width: labelText.implicitWidth + 24
+                height: 30
+                radius: 15
+                color: Qt.alpha(theme.raised, 0.95)
+                border.width: 1
+                border.color: Qt.alpha(theme.line, 0.6)
+
+                Text {
+                    id: labelText
+
+                    anchors.centerIn: parent
+                    text: root.nameOf(label.appId)
+                    color: theme.text
+                    font.family: "Rubik"
+                    font.pixelSize: 13
+                }
+            }
+
+            // Icon being dragged off the dock
+            Item {
+                visible: win.dragOut
+                x: win.dragPos.x
+                y: win.dragPos.y
+
+                Image {
+                    anchors.centerIn: parent
+                    width: win.icon
+                    height: win.icon
+                    opacity: 0.8
+                    sourceSize: Qt.size(width, height)
+                    source: win.dragOut ? root.iconOf(win.dragId) : ""
+                    fillMode: Image.PreserveAspectFit
+                }
+
+                Rectangle {
+                    visible: config.pinned.includes(win.dragId)
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: -win.icon / 2 - height - 8
+                    width: removeText.implicitWidth + 24
+                    height: 30
+                    radius: 15
+                    color: Qt.alpha(theme.raised, 0.95)
+                    border.width: 1
+                    border.color: Qt.alpha(theme.line, 0.6)
+
+                    Text {
+                        id: removeText
+
+                        anchors.centerIn: parent
+                        text: "Remove"
+                        color: theme.text
+                        font.family: "Rubik"
+                        font.pixelSize: 13
+                    }
+                }
+            }
+
+            // Right-click menu, or a folder's contents
+            Rectangle {
+                id: popup
+
+                readonly property bool stack: win.stackPath !== ""
+
+                visible: win.popupOpen
+                x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
+                y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
+                width: stack ? 412 : 264
+                height: (stack ? stackView.height : menuColumn.implicitHeight) + 12
+                radius: 14
+                color: Qt.alpha(theme.raised, 0.97)
+                border.width: 1
+                border.color: Qt.alpha(theme.line, 0.6)
+
+                HoverHandler {
+                    id: popupHover
+
+                    enabled: win.popupOpen
+                }
+
+                Column {
+                    id: menuColumn
+
+                    visible: !popup.stack
+                    x: 6
+                    y: 6
+                    width: parent.width - 12
+
+                    Repeater {
+                        model: win.menuRows
+
+                        MenuRow {
+                            width: menuColumn.width
+                        }
+                    }
+                }
+
+                Column {
+                    id: stackView
+
+                    visible: popup.stack
+                    x: 6
+                    y: 6
+                    width: parent.width - 12
+
+                    Text {
+                        visible: !stackFiles.count
+                        width: parent.width
+                        height: 60
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: "Empty"
+                        color: theme.muted
+                        font.family: "Rubik"
+                        font.pixelSize: 13
+                    }
+
+                    GridView {
+                        id: stackGrid
+
+                        width: parent.width
+                        height: Math.min(4, Math.ceil(stackFiles.count / 4)) * cellHeight
+                        cellWidth: 100
+                        cellHeight: 104
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        delegate: StackItem {}
+
+                        model: FolderListModel {
+                            id: stackFiles
+
+                            // Newest first
+                            folder: popup.stack ? root.fileUrl(win.stackPath) : ""
+                            sortField: FolderListModel.Time
+                            showDirs: true
+                            nameFilters: ["*"]
+                        }
+                    }
+
+                    MenuRow {
+                        width: parent.width
+                        modelData: ({ text: "Open in File Manager", run: () => root.openFolder(root.fileUrl(win.stackPath)) })
+                    }
+                }
+            }
+        }
+    }
+
+    component StackItem: Rectangle {
+        id: item
+
+        required property string fileName
+        required property string filePath
+        required property string fileSuffix
+        required property bool fileIsDir
+
+        readonly property string suffix: fileSuffix.toLowerCase()
+        readonly property bool picture: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"].includes(suffix)
+
+        function typeIcon(): string {
+            if (fileIsDir)
+                return "folder";
+            if (["mp4", "mkv", "webm", "mov", "avi"].includes(suffix))
+                return "video-x-generic";
+            if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].includes(suffix))
+                return "audio-x-generic";
+            if (["zip", "gz", "xz", "zst", "bz2", "tar", "7z", "rar", "deb", "rpm"].includes(suffix))
+                return "package-x-generic";
+            if (suffix === "pdf")
+                return "application-pdf";
+            return picture ? "image-x-generic" : "text-x-generic";
+        }
+
+        width: 100
+        height: 104
+        radius: 10
+        color: Qt.alpha(theme.text, itemMouse.containsMouse ? 0.12 : 0)
+
+        Image {
+            id: preview
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 8
+            width: 56
+            height: 56
+            asynchronous: true
+            sourceSize: Qt.size(112, 112)
+            source: item.picture ? root.fileUrl(item.filePath) : Quickshell.iconPath(item.typeIcon(), "text-x-generic")
+            fillMode: Image.PreserveAspectFit
+        }
+
+        Text {
+            y: 68
+            x: 6
+            width: parent.width - 12
+            horizontalAlignment: Text.AlignHCenter
+            text: item.fileName
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            color: theme.text
+            font.family: "Rubik"
+            font.pixelSize: 11
+        }
+
+        MouseArea {
+            id: itemMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: {
+                if (item.fileIsDir) {
+                    root.openFolder(root.fileUrl(item.filePath));
+                } else {
+                    Quickshell.execDetached(["xdg-open", item.filePath]);
+                    root.hide();
+                }
+            }
+        }
+    }
+
+    component MenuRow: Rectangle {
+        id: row
+
+        required property var modelData
+        readonly property bool divider: !modelData.text
+
+        implicitHeight: divider ? 9 : 30
+        radius: 8
+        color: Qt.alpha(theme.text, !divider && rowMouse.containsMouse ? 0.12 : 0)
+
+        Rectangle {
+            visible: row.divider
+            anchors.centerIn: parent
+            width: parent.width - 16
+            height: 1
+            color: theme.line
+        }
+
+        Text {
+            visible: row.modelData.checked ?? false
+            anchors.verticalCenter: parent.verticalCenter
+            x: 8
+            text: "\u2713"
+            color: theme.accent
+            font.pixelSize: 13
+        }
+
+        Text {
+            visible: !row.divider
+            anchors.verticalCenter: parent.verticalCenter
+            x: 26
+            width: parent.width - 36
+            text: row.modelData.text ?? ""
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: theme.text
+            font.family: "Rubik"
+            font.pixelSize: 13
+        }
+
+        MouseArea {
+            id: rowMouse
+
+            anchors.fill: parent
+            enabled: !row.divider
+            hoverEnabled: true
+            onClicked: {
+                const run = row.modelData.run;
+                if (!run())
+                    win.closePopup();
+            }
+        }
+    }
+}
