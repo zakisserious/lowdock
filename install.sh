@@ -45,7 +45,7 @@ if [[ -e $dest/shell.qml ]] && ! grep -q 'quickshell-dock' "$dest/shell.qml"; th
 fi
 
 mkdir -p "$dest"
-install -m 644 "$src"/{shell.qml,Settings.qml,Glass.qml,glass.frag.qsb,matugen.json} "$dest/"
+install -m 644 "$src"/{shell.qml,Settings.qml,Glass.qml,glass.frag.qsb,trash.svg,trash-full.svg,matugen.json} "$dest/"
 install -m 755 "$src/add-app.py" "$dest/add-app.py"
 install -m 755 "$src/uninstall.sh" "$dest/uninstall.sh"
 if [[ -e $bin/lowdock ]] && ! grep -q 'quickshell/dock' "$bin/lowdock"; then

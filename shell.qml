@@ -71,7 +71,7 @@ ShellRoot {
 
     function iconOf(id: string): string {
         if (id === "@trash")
-            return Quickshell.iconPath(trashFiles.count ? "user-trash-full" : "user-trash", "user-trash");
+            return Qt.resolvedUrl(trashFiles.count ? "trash-full.svg" : "trash.svg").toString();
         if (isPlace(id))
             return Quickshell.iconPath(/download/i.test(nameOf(id)) ? "folder-download" : "folder", "folder");
         return Quickshell.iconPath(entryFor(id)?.icon ?? id, "application-x-executable");
