@@ -157,6 +157,8 @@ under other running apps, and `line` the borders and dividers.
 - It uses about 60 MB of memory, and no CPU while hidden or resting. Moving along the dock takes around 15% of one core.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The bottom edge also reveals the dock over fullscreen windows.
+- On an empty workspace, launchers open over the dock. Clicking in the part that covers it, such as the search bar
+  of Caelestia's, closes the launcher. Typing works as usual.
 
 ## Licence
 
