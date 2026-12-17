@@ -7,6 +7,8 @@ It stays hidden until you rest the pointer on the bottom edge of the screen.
 
 - **Follows your theme.** Works with [Caelestia](https://github.com/caelestia-dots/shell), matugen, pywal or your
   own colours, and recolours as they change.
+- **Liquid glass.** An optional look that bends what's behind the dock like a lens. Solid and see-through too.
+- **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
 - **Window previews.** Rest on a running app to see its windows live, then click one to go to it or close it.
 - **Out of the way.** Reserves no screen space and never takes keyboard focus.
 - **Magnification, labels, running dots, unread badges and a launch bounce.**
@@ -41,7 +43,7 @@ adds a `lowdock` command to `~/.local/bin`:
 |---|---|
 | `lowdock update` | Get the latest version. Your settings are kept |
 | `lowdock restart`, `start`, `stop` | Control the running dock |
-| `lowdock settings` | Open the settings file |
+| `lowdock settings` | Open the settings popup |
 | `lowdock uninstall` | Remove the dock. Add `--purge` to also delete your settings and the apps you added |
 
 ## Use
@@ -56,7 +58,7 @@ adds a `lowdock` command to `~/.local/bin`:
 | Right click, or press and hold | Menu |
 | Drag an icon off the dock | Remove it |
 | Drag a divider up or down | Resize the icons |
-| Right click a divider | Hiding, magnification, previews, colours and settings |
+| Right click a divider | Hiding, magnification, previews, colours and **Dock Settings** |
 | Drop files on an icon | Open them with that app, move them to that folder, or trash them |
 
 ![The right-click menu](assets/menu.png)
@@ -72,7 +74,11 @@ back.
 
 ## Settings
 
-Edit `~/.config/quickshell/dock/dock.json`. Changes apply when you save.
+![The settings popup and the liquid glass look](assets/settings.png)
+
+Right-click a divider and choose **Dock Settings**, or run `lowdock settings`. Changes apply straight away.
+
+They are kept in `~/.config/quickshell/dock/dock.json`, which you can also edit yourself:
 
 | Key | Meaning |
 |---|---|
@@ -87,11 +93,12 @@ Edit `~/.config/quickshell/dock/dock.json`. Changes apply when you save.
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `previews` | Show an app's windows when you rest on it |
 | `colors` | Your own colours; see below |
-| `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it |
+| `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
+| `glass` | The liquid glass look |
 
 ## Colours
 
-Right-click a divider and choose **Colors…** to pick one, or leave it following your theme.
+Pick them in the settings popup, or leave the dock following your theme.
 
 Each colour comes from the first of these that has it:
 
@@ -133,6 +140,9 @@ under other running apps, and `line` the borders and dividers.
 - With an older `hyprland.conf` setup, the installer adds autostart but not background blur, because the layer
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
 - The dock is always at the bottom, and needs Hyprland: other compositors aren't supported.
+- Liquid glass bends a picture of the screen taken as the dock opens, so a video playing behind it looks frozen
+  through the glass until the dock next opens.
+- It uses about 60 MB of memory, and no CPU while hidden. Moving along the dock takes around 15% of one core.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The bottom edge also reveals the dock over fullscreen windows.
 
