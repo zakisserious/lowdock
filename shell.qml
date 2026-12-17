@@ -839,7 +839,13 @@ ShellRoot {
             onTriggered: win.shooting = false
         }
 
-        onVisibleChanged: if (!visible) shot.captureSource = null // no need to hold a screenful of memory
+        // Nothing pictured is needed while hidden
+        onVisibleChanged: {
+            if (!visible) {
+                shot.captureSource = null;
+                picturing = false;
+            }
+        }
 
         Connections {
             target: config
@@ -898,10 +904,7 @@ ShellRoot {
         property string stackPath: "" // folder whose contents are showing
         readonly property bool popupOpen: menuOpen || stackPath !== ""
         property string previewId: "" // app whose windows are showing
-        // As many windows as fit, shrinking to make room; the menu lists the rest
-        readonly property var previewed: (popup.preview ? root.windowsByApp[previewId] ?? [] : []).slice(0, Math.floor((width - 12) / 176))
-        readonly property real thumbWidth: Math.min(340, (width - 12) / Math.max(1, previewed.length) - 16)
-        readonly property real thumbHeight: thumbWidth * 0.6
+        property Item previewGroup: null // the cards for that app
 
         property string pressedId: "" // icon the left button went down on
         property real pressedAt: 0
@@ -966,30 +969,40 @@ ShellRoot {
         function applyPreview(): void {
             previewTimer.stop();
             const id = previewWanted;
-            if (id && id !== previewId)
-                popupX = geometry.left + geometry.centres[root.slots.indexOf(id)];
+            if (id && id !== previewId) {
+                // Centred on where the icon rests, which doesn't move as the pointer does
+                const i = root.slots.indexOf(id);
+                popupX = rowLeft + root.slots.slice(0, i).reduce((sum, _, n) => sum + slotWidth(n), 0) + slotWidth(i) / 2;
+            }
             previewId = id;
         }
 
-        // Sliding along the dock switches at once. On the way up to a preview, hold it while the
-        // pointer crosses the neighbouring icons.
+        // Sliding along the dock switches almost at once, skipping apps that are only brushed past. On
+        // the way up to a preview, hold it while the pointer crosses the neighbouring icons.
         onPreviewWantedChanged: {
             if (!previewsAllowed)
                 previewId = "";
-            else if (previewId && hovering && !rising)
-                applyPreview();
             else
                 previewTimer.restart();
         }
         onRisingChanged: {
             if (!rising && previewId && hovering && previewsAllowed)
-                applyPreview();
+                previewTimer.restart();
+        }
+
+        // Every window is pictured once soon after the dock opens, so previews are never empty
+        property bool picturing: false
+
+        Timer {
+            interval: 200
+            running: root.open && config.previews
+            onTriggered: win.picturing = true
         }
 
         Timer {
             id: previewTimer
 
-            interval: win.previewId ? 250 : 450
+            interval: !win.previewId ? 450 : win.hovering && !win.rising ? 60 : 250
             onTriggered: win.applyPreview()
         }
 
@@ -1367,10 +1380,23 @@ ShellRoot {
                 readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
                 visible: win.popupOpen || preview
+                // Previews glide from app to app
+                property bool settled: false
+
+                onPreviewChanged: settled = false
+                Behavior on x { enabled: popup.settled; NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+                Behavior on width { enabled: popup.settled; NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+
+                Timer {
+                    interval: 60
+                    running: popup.preview
+                    onTriggered: popup.settled = true
+                }
+
                 x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
                 y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
-                width: preview ? previewRow.width + 12 : stack ? 412 : 264
-                height: (preview ? previewRow.height : stack ? stackView.height : menuColumn.implicitHeight) + 12
+                width: preview ? (win.previewGroup?.width ?? 0) + 12 : stack ? 412 : 264
+                height: (preview ? win.previewGroup?.height ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
                 radius: 14
                 color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.97)
                 border.width: win.glass ? 0 : 1
@@ -1398,19 +1424,58 @@ ShellRoot {
                     hoverEnabled: enabled
                 }
 
-                Row {
-                    id: previewRow
-
+                Item {
                     visible: popup.preview
                     x: 6
                     y: 6
+                    width: parent.width - 12
+                    height: parent.height - 12
+                    clip: true
 
+                    // One row of cards per app, so the next app's can fade in over the last one's
                     Repeater {
                         model: ScriptModel {
-                            values: win.previewed
+                            values: win.picturing && config.previews ? Object.keys(root.windowsByApp) : []
                         }
 
-                        PreviewCard {}
+                        Row {
+                            id: group
+
+                            required property string modelData
+
+                            // As many as fit, shrinking to make room; the menu lists the rest
+                            readonly property var windows: (root.windowsByApp[modelData] ?? []).slice(0, Math.floor((win.width - 12) / 176))
+                            readonly property real cardWidth: Math.min(340, (win.width - 12) / Math.max(1, windows.length) - 16)
+                            readonly property bool current: win.previewId === modelData
+
+                            function claim(): void {
+                                if (current)
+                                    win.previewGroup = this;
+                            }
+
+                            Component.onCompleted: claim()
+                            onCurrentChanged: claim()
+
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            z: current ? 1 : 0
+                            visible: opacity > 0
+                            opacity: current ? 1 : 0
+
+                            Behavior on opacity { NumberAnimation { duration: group.current ? 120 : 200; easing.type: group.current ? Easing.OutQuad : Easing.InQuad } }
+
+                            Repeater {
+                                model: ScriptModel {
+                                    values: group.windows
+                                }
+
+                                PreviewCard {
+                                    app: group.modelData
+                                    enabled: group.current
+                                    live: group.visible
+                                    maxWidth: group.cardWidth
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1523,13 +1588,17 @@ ShellRoot {
         id: card
 
         required property var modelData
+        property string app
+        property bool live
+        property real maxWidth
+        readonly property real maxHeight: maxWidth * 0.6
 
         // Fitted to the window's shape
         readonly property real ratio: capture.hasContent ? capture.implicitWidth / capture.implicitHeight : 1.7
-        readonly property real thumbWidth: Math.min(win.thumbWidth, win.thumbHeight * ratio)
+        readonly property real thumbWidth: Math.min(maxWidth, maxHeight * ratio)
 
         width: Math.max(150, thumbWidth) + 16
-        height: win.thumbHeight + 44
+        height: maxHeight + 44
         radius: 10
         color: Qt.alpha(theme.text, cardHover.hovered ? 0.12 : 0)
 
@@ -1546,7 +1615,7 @@ ShellRoot {
             id: thumb
 
             x: (parent.width - width) / 2
-            y: 8 + (win.thumbHeight - height) / 2
+            y: 8 + (card.maxHeight - height) / 2
             width: card.thumbWidth
             height: width / card.ratio
             radius: 8
@@ -1559,14 +1628,28 @@ ShellRoot {
                 id: capture
 
                 captureSource: card.modelData
-                live: true
+                live: card.live
                 // Drawn large and shrunk with mipmaps, as shrinking in one step leaves text jagged
-                constraintSize: Qt.size(win.thumbWidth / scale, win.thumbHeight / scale)
+                constraintSize: Qt.size(card.maxWidth / scale, card.maxHeight / scale)
                 scale: 0.25
                 transformOrigin: Item.TopLeft
                 layer.enabled: true
                 layer.mipmap: true
                 layer.smooth: true
+            }
+        }
+
+        // A window that has only just opened can't be pictured yet
+        Timer {
+            property int tries: 0
+
+            interval: 300
+            repeat: true
+            running: !capture.hasContent && tries < 8
+            onTriggered: {
+                tries++;
+                capture.captureSource = null;
+                capture.captureSource = card.modelData;
             }
         }
 
@@ -1576,15 +1659,15 @@ ShellRoot {
             width: 48
             height: 48
             sourceSize: Qt.size(96, 96)
-            source: visible && win.previewId ? root.iconOf(win.previewId) : ""
+            source: visible && card.app ? root.iconOf(card.app) : ""
         }
 
         Text {
             x: 10
-            y: win.thumbHeight + 17
+            y: card.maxHeight + 17
             width: parent.width - 20
             horizontalAlignment: Text.AlignHCenter
-            text: card.modelData?.title || root.nameOf(win.previewId)
+            text: card.modelData?.title || root.nameOf(card.app)
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: theme.text
