@@ -1168,11 +1168,19 @@ ShellRoot {
         readonly property bool lowWanted: root.resting && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
         onLowChanged: if (!low) coverTimer.restart()
 
-        // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
+        // Up at once, ahead of a window or workspace sliding in. The change is lost if it comes while the
+        // dock is moving to another screen, so then it waits a moment.
+        property ShellScreen lowScreen: null
+
+        onLowWantedChanged: if (!lowWanted && screen === lowScreen) low = false
+
         Timer {
-            interval: win.lowWanted ? 300 : cover.touched ? 1 : 60
+            interval: win.lowWanted ? 600 : 60 // down only once any workspace has slid away
             running: win.low !== win.lowWanted
-            onTriggered: win.low = win.lowWanted
+            onTriggered: {
+                win.lowScreen = win.screen;
+                win.low = win.lowWanted;
+            }
         }
 
         // Only the dock itself takes clicks; everything around it still reaches the app below.
