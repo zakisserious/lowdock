@@ -12,7 +12,7 @@ if [[ -e $dest/shell.qml ]] && ! grep -q 'quickshell-dock' "$dest/shell.qml"; th
 fi
 
 qs -c dock kill >/dev/null 2>&1 || true
-rm -f "$dest"/{shell.qml,Glass.qml,glass.frag.qsb,add-app.py,matugen.json,uninstall.sh}
+rm -f "$dest"/{shell.qml,Settings.qml,Glass.qml,glass.frag.qsb,add-app.py,matugen.json,uninstall.sh}
 if grep -qs 'quickshell/dock' "$HOME/.local/bin/lowdock"; then
     rm -f "$HOME/.local/bin/lowdock"
 fi

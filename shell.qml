@@ -20,6 +20,7 @@ ShellRoot {
     property bool open: false
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
+    property bool settingsOpen: false
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
     property var badges: ({}) // app id -> unread count
@@ -93,6 +94,7 @@ ShellRoot {
     }
 
     function hide(): void {
+        settingsOpen = false;
         if (!config.autoHide) {
             win.closePopup();
             launching = "";
@@ -250,33 +252,9 @@ ShellRoot {
     }
 
     function openSettings(): void {
-        configFile.writeAdapter(); // so every option is in there to be found
-        editorQuery.running = true;
-        hide();
-    }
-
-    // The default app for JSON is often a browser, which can't edit it, so open it as plain text.
-    // If that means a terminal editor, a windowed one is friendlier.
-    function editSettings(defaultId: string): void {
-        const file = `${Quickshell.shellDir}/dock.json`;
-        const usual = entryFor(defaultId);
-        const editor = [usual, ...config.pinned.map(entryFor), ...DesktopEntries.applications.values].find(e => e && !e.runInTerminal && (e === usual || !e.noDisplay && e.categories.includes("TextEditor")));
-        if (editor)
-            Quickshell.execDetached(["gtk-launch", editor.id, file]);
-        else if (usual)
-            Quickshell.execDetached([config.terminal, "-e", ...usual.command, file]);
-        else
-            Quickshell.execDetached(["xdg-open", file]);
-    }
-
-    Process {
-        id: editorQuery
-
-        command: ["xdg-mime", "query", "default", "text/plain"]
-
-        stdout: StdioCollector {
-            onStreamFinished: root.editSettings(text.trim().replace(/\.desktop$/, ""))
-        }
+        if (!open)
+            show(Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]);
+        settingsOpen = true;
     }
 
     // Solid, see-through or liquid glass
@@ -560,7 +538,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && config.autoHide && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && config.autoHide && !root.settingsOpen && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -1501,6 +1479,20 @@ ShellRoot {
                     }
                 }
             }
+        }
+    }
+
+    LazyLoader {
+        active: root.settingsOpen
+
+        Settings {
+            shell: root
+            config: config
+            theme: theme
+            dock: win
+            screen: win.screen
+            visible: true
+            onDismissed: root.settingsOpen = false
         }
     }
 
