@@ -248,7 +248,66 @@ ShellRoot {
         hide();
     }
 
-    // Menu rows: { text, run, checked? }, or {} for a divider. `run` returns true to keep the menu
+    function openSettings(): void {
+        configFile.writeAdapter(); // so every option is in there to be found
+        editorQuery.running = true;
+        hide();
+    }
+
+    // The default app for JSON is often a browser, which can't edit it, so open it as plain text.
+    // If that means a terminal editor, a windowed one is friendlier.
+    function editSettings(defaultId: string): void {
+        const file = `${Quickshell.shellDir}/dock.json`;
+        const usual = entryFor(defaultId);
+        const editor = [usual, ...config.pinned.map(entryFor), ...DesktopEntries.applications.values].find(e => e && !e.runInTerminal && (e === usual || !e.noDisplay && e.categories.includes("TextEditor")));
+        if (editor)
+            Quickshell.execDetached(["gtk-launch", editor.id, file]);
+        else if (usual)
+            Quickshell.execDetached([config.terminal, "-e", ...usual.command, file]);
+        else
+            Quickshell.execDetached(["xdg-open", file]);
+    }
+
+    Process {
+        id: editorQuery
+
+        command: ["xdg-mime", "query", "default", "text/plain"]
+
+        stdout: StdioCollector {
+            onStreamFinished: root.editSettings(text.trim().replace(/\.desktop$/, ""))
+        }
+    }
+
+    // Stays open, so colours can be tried one after another. Takes the opacity because config still
+    // reads back the old one just after it is set to null.
+    function colourMenu(opacity: var): var {
+        const pick = (colors, alpha) => {
+            set("colors", colors);
+            set("opacity", alpha);
+            win.menuRows = colourMenu(alpha);
+            return true;
+        };
+        const current = config.colors.surface ?? "";
+        const seeThrough = (opacity ?? theme.caelestiaAlpha) < 1;
+        return [
+            { text: "Follow My Theme", checked: !Object.keys(config.colors).length, run: () => pick({}, null) },
+            {},
+            ...theme.presets.map(p => ({
+                        text: p.name,
+                        swatch: p.swatch ?? p.accent,
+                        checked: current === p.surface,
+                        run: () => pick({ surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent }, opacity)
+                    })),
+            {},
+            { text: "See-Through", checked: seeThrough, run: () => pick(config.colors, seeThrough ? 1 : 0.65) },
+            {
+                text: "Choose My Own\u2026",
+                run: () => openSettings()
+            }
+        ];
+    }
+
+    // Menu rows: { text, run, checked?, swatch? }, or {} for a divider. `run` returns true to keep the menu
     // open. Built once per opening, so a window changing its title can't shuffle the menu under the
     // pointer.
     function menuFor(id: string): var {
@@ -262,12 +321,13 @@ ShellRoot {
                 { text: config.previews ? "Turn Window Previews Off" : "Turn Window Previews On", run: () => set("previews", !config.previews) },
                 {},
                 {
-                    text: "Dock Settings\u2026",
+                    text: "Colors\u2026",
                     run: () => {
-                        Quickshell.execDetached(["xdg-open", `${Quickshell.shellDir}/dock.json`]);
-                        hide();
+                        win.menuRows = colourMenu(config.opacity);
+                        return true;
                     }
-                }
+                },
+                { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
         if (id === "@trash") {
@@ -350,6 +410,10 @@ ShellRoot {
     IpcHandler {
         function login(): void {
             loginTimer.start();
+        }
+
+        function settings(): void {
+            root.openSettings();
         }
 
         target: "dock"
@@ -614,6 +678,16 @@ ShellRoot {
                 badge: "#ffb4ab",
                 onBadge: "#690005"
             })
+        // Offered in the menu; picking one copies it into config.colors
+        readonly property var presets: [
+            { name: "Black", swatch: "#000000", surface: "#000000", raised: "#1a1a1a", text: "#f2f2f2", muted: "#8a8a8a", line: "#3a3a3a", accent: "#ffffff" },
+            { name: "White", swatch: "#f5f5f7", surface: "#f5f5f7", raised: "#ffffff", text: "#1d1d1f", muted: "#86868b", line: "#c7c7cc", accent: "#0071e3" },
+            { name: "Blue", surface: "#14233c", raised: "#203354", text: "#dbe6f8", muted: "#8296b8", line: "#34496e", accent: "#7db4ff" },
+            { name: "Purple", surface: "#251a3a", raised: "#362750", text: "#e8def8", muted: "#9d8cba", line: "#4c3b69", accent: "#c8a6ff" },
+            { name: "Pink", surface: "#3a1728", raised: "#52243a", text: "#fbdde9", muted: "#bd8aa2", line: "#6c3750", accent: "#ff9ac4" },
+            { name: "Red", surface: "#3b1515", raised: "#532222", text: "#fbdedc", muted: "#bd8a87", line: "#6d3533", accent: "#ff9a92" },
+            { name: "Green", surface: "#142a1e", raised: "#203d2d", text: "#d8f0e0", muted: "#84a892", line: "#345542", accent: "#86dba6" }
+        ]
         property var file: null // colors.json, written by matugen or anything else
         property var caelestia: null
         property var pywal: null
@@ -1513,6 +1587,18 @@ ShellRoot {
             text: "\u2713"
             color: theme.accent
             font.pixelSize: 13
+        }
+
+        Rectangle {
+            visible: !!row.modelData.swatch
+            anchors.verticalCenter: parent.verticalCenter
+            x: parent.width - width - 10
+            width: 16
+            height: 16
+            radius: 8
+            color: row.modelData.swatch ?? "transparent"
+            border.width: 1
+            border.color: theme.muted
         }
 
         Text {

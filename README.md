@@ -56,7 +56,7 @@ adds a `lowdock` command to `~/.local/bin`:
 | Right click, or press and hold | Menu |
 | Drag an icon off the dock | Remove it |
 | Drag a divider up or down | Resize the icons |
-| Right click a divider | Hiding, magnification, previews and settings |
+| Right click a divider | Hiding, magnification, previews, colours and settings |
 | Drop files on an icon | Open them with that app, move them to that folder, or trash them |
 
 ![The right-click menu](assets/menu.png)
@@ -90,6 +90,8 @@ Edit `~/.config/quickshell/dock/dock.json`. Changes apply when you save.
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it |
 
 ## Colours
+
+Right-click a divider and choose **Colors…** to pick one, or leave it following your theme.
 
 Each colour comes from the first of these that has it:
 

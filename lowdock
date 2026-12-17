@@ -12,7 +12,7 @@ case ${1:-} in
         sleep 0.3
         qs -c dock -d -n >/dev/null
         ;;
-    settings) xdg-open "$dest/dock.json" ;;
+    settings) qs -c dock ipc call dock settings 2>/dev/null || xdg-open "$dest/dock.json" ;;
     update) curl -fsSL https://raw.githubusercontent.com/zakisserious/lowdock/main/install.sh | bash ;;
     uninstall) exec "$dest/uninstall.sh" "${@:2}" ;;
     *)
