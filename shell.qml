@@ -419,6 +419,15 @@ ShellRoot {
             rows.push({ text: "Open at Login", checked: config.openAtLogin.includes(id), run: () => toggleLogin(id) });
         rows.push(add);
         if (windows.length)
+            rows.push({
+                text: "Never Show in Dock",
+                run: () => {
+                    set("pinned", config.pinned.filter(p => p !== id));
+                    set("ignored", [...config.ignored, ...new Set(windows.map(w => w.appId))]);
+                }
+            });
+
+        if (windows.length)
             rows.push({}, windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }, {
                 text: windows.length > 1 ? `Quit (${windows.length} windows)` : "Quit",
                 run: () => {
