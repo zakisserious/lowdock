@@ -30,10 +30,11 @@ enable() {
     done
     if [[ -z $hypr ]]; then
         echo "No Hyprland config found. Run this when your session starts:  $at_login"
-    elif grep -q 'qs -c lowdock' "$hypr"; then
+    elif grep -q 'qs -c lowdock' "$hypr" && ! grep -q '>>> lowdock >>>' "$hypr"; then
         echo "Already set to start from $hypr"
     else
         cp "$hypr" "$hypr.bak-lowdock"
+        sed -i '/>>> lowdock >>>/,/<<< lowdock <<</d' "$hypr" # an older version's lines
         if [[ $hypr == *.lua ]]; then
             cat >>"$hypr" <<LUA
 
@@ -42,6 +43,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("$at_login")
 end)
 hl.layer_rule({ match = { namespace = "quickshell-dock" }, no_anim = true, blur = true, ignore_alpha = 0.5 })
+hl.layer_rule({ match = { namespace = "caelestia-drawers" }, order = -1 }) -- its launcher opens over the dock
 -- <<< lowdock <<<
 LUA
         else

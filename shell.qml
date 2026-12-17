@@ -1161,26 +1161,20 @@ ShellRoot {
         margins.bottom: -frame
         exclusiveZone: config.autoHide ? 0 : pillHeight + margin
         WlrLayershell.namespace: "quickshell-dock"
-        // Left alone on an empty workspace it stays behind launchers and panels
-        WlrLayershell.layer: !config.autoHide ? WlrLayer.Top : low ? WlrLayer.Bottom : WlrLayer.Overlay
+        // Left alone on an empty workspace it drops a layer, still above any window, so that launchers and
+        // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
+        // them in front.
+        WlrLayershell.layer: !config.autoHide || low ? WlrLayer.Top : WlrLayer.Overlay
 
         property bool low: false
         readonly property bool lowWanted: root.resting && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
         onLowChanged: if (!low) coverTimer.restart()
 
-        // Up at once, ahead of a window or workspace sliding in. The change is lost if it comes while the
-        // dock is moving to another screen, so then it waits a moment.
-        property ShellScreen lowScreen: null
-
-        onLowWantedChanged: if (!lowWanted && screen === lowScreen) low = false
-
+        // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
         Timer {
-            interval: win.lowWanted ? 600 : 60 // down only once any workspace has slid away
+            interval: win.lowWanted ? 300 : cover.touched ? 1 : 60
             running: win.low !== win.lowWanted
-            onTriggered: {
-                win.lowScreen = win.screen;
-                win.low = win.lowWanted;
-            }
+            onTriggered: win.low = win.lowWanted
         }
 
         // Only the dock itself takes clicks; everything around it still reaches the app below.
