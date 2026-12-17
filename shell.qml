@@ -12,6 +12,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
+import Quickshell.Widgets
 
 ShellRoot {
     id: root
@@ -258,6 +259,7 @@ ShellRoot {
                 {},
                 { text: config.autoHide ? "Turn Hiding Off" : "Turn Hiding On", run: () => set("autoHide", !config.autoHide) },
                 { text: config.magnify ? "Turn Magnification Off" : "Turn Magnification On", run: () => set("magnify", !config.magnify) },
+                { text: config.previews ? "Turn Window Previews Off" : "Turn Window Previews On", run: () => set("previews", !config.previews) },
                 {},
                 {
                     text: "Dock Settings\u2026",
@@ -586,6 +588,7 @@ ShellRoot {
             property int iconSize: 52
             property bool magnify: true
             property real magnification: 1.6
+            property bool previews: true
             property var colors: ({}) // overrides for any of theme.defaults
             property var opacity: null // 0 to 1, or null to match Caelestia
 
@@ -728,6 +731,8 @@ ShellRoot {
         property real popupX: 0
         property string stackPath: "" // folder whose contents are showing
         readonly property bool popupOpen: menuOpen || stackPath !== ""
+        property string previewId: "" // app whose windows are showing
+        readonly property real cardWidth: 212
 
         property string pressedId: "" // icon the left button went down on
         property real pressedAt: 0
@@ -737,7 +742,7 @@ ShellRoot {
         property point dragPos
         property var resizeFrom: null // { y, size } while the divider is being dragged
 
-        readonly property bool engaged: root.open && (hovering || popupOpen || dragId !== "")
+        readonly property bool engaged: root.open && (hovering || popupOpen || previewId !== "" || dragId !== "")
         property real mag: engaged && !dragId && !resizeFrom ? 1 : 0
         property real slide: root.open ? 1 : 0
 
@@ -760,6 +765,7 @@ ShellRoot {
         function closePopup(): void {
             menuOpen = false;
             stackPath = "";
+            previewId = "";
         }
 
         function openMenu(at: real): void {
@@ -772,6 +778,36 @@ ShellRoot {
         function openStack(path: string): void {
             popupX = geometry.left + (geometry.centres[hot] ?? 0);
             stackPath = path;
+        }
+
+        // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
+        // a click on the dock
+        readonly property bool previewsAllowed: config.previews && root.open && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === ""
+        readonly property string previewWanted: {
+            if (!previewsAllowed)
+                return "";
+            const id = popupHover.hovered ? previewId : hovering && hot >= 0 ? root.slots[hot] : "";
+            return root.windowsByApp[id]?.length ? id : "";
+        }
+
+        onPreviewWantedChanged: {
+            if (!previewsAllowed)
+                previewId = "";
+            else
+                previewTimer.restart();
+        }
+
+        Timer {
+            id: previewTimer
+
+            // Once one is up, leave time to reach it across the neighbouring icons
+            interval: win.previewId ? 200 : 450
+            onTriggered: {
+                const id = win.previewWanted;
+                if (id && id !== win.previewId)
+                    win.popupX = win.geometry.left + win.geometry.centres[root.slots.indexOf(id)];
+                win.previewId = id;
+            }
         }
 
         readonly property real rowWidth: Math.max(cell * 2, root.slots.reduce((sum, _, i) => sum + slotWidth(i), 0)) // never too thin to right-click
@@ -830,12 +866,14 @@ ShellRoot {
             height: win.holding ? win.height : win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
 
             Region {
-                item: win.popupOpen ? popup : null
+                item: popup.visible ? popup : null
             }
         }
 
         // Files dragged from another window
         DropArea {
+            id: fileDrop
+
             anchors.fill: parent
             onEntered: drag => {
                 win.closePopup();
@@ -1056,7 +1094,7 @@ ShellRoot {
 
                 readonly property string appId: win.hot >= 0 ? root.slots[win.hot] ?? "" : ""
 
-                visible: appId !== "" && !win.popupOpen && !win.dragId
+                visible: appId !== "" && !popup.visible && !win.dragId
                 x: win.geometry.left + (win.geometry.centres[win.hot] ?? 0) - width / 2
                 y: pill.y + pill.height - 14 - win.icon * (win.geometry.scales[win.hot] ?? 1) - height - 10
                 width: labelText.implicitWidth + 24
@@ -1116,17 +1154,18 @@ ShellRoot {
                 }
             }
 
-            // Right-click menu, or a folder's contents
+            // Right-click menu, a folder's contents, or an app's windows
             Rectangle {
                 id: popup
 
                 readonly property bool stack: win.stackPath !== ""
+                readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
-                visible: win.popupOpen
+                visible: win.popupOpen || preview
                 x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
                 y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
-                width: stack ? 412 : 264
-                height: (stack ? stackView.height : menuColumn.implicitHeight) + 12
+                width: preview ? previewRow.width + 12 : stack ? 412 : 264
+                height: (preview ? previewRow.height : stack ? stackView.height : menuColumn.implicitHeight) + 12
                 radius: 14
                 color: Qt.alpha(theme.raised, 0.97)
                 border.width: 1
@@ -1135,13 +1174,37 @@ ShellRoot {
                 HoverHandler {
                     id: popupHover
 
-                    enabled: win.popupOpen
+                    enabled: popup.visible
+                }
+
+                // Keep the dock underneath from following the pointer
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: popup.preview
+                    hoverEnabled: enabled
+                }
+
+                Row {
+                    id: previewRow
+
+                    visible: popup.preview
+                    x: 6
+                    y: 6
+
+                    Repeater {
+                        model: ScriptModel {
+                            // As many as fit; the menu lists the rest
+                            values: popup.preview ? (root.windowsByApp[win.previewId] ?? []).slice(0, Math.floor((win.width - 12) / win.cardWidth)) : []
+                        }
+
+                        PreviewCard {}
+                    }
                 }
 
                 Column {
                     id: menuColumn
 
-                    visible: !popup.stack
+                    visible: win.menuOpen && !popup.stack
                     x: 6
                     y: 6
                     width: parent.width - 12
@@ -1218,6 +1281,94 @@ ShellRoot {
                 read(JSON.parse(text()));
             } catch (e) {
                 console.warn(`Ignoring unreadable ${path}:`, e);
+            }
+        }
+    }
+
+    // A live picture of one window; click to go to it
+    component PreviewCard: Rectangle {
+        id: card
+
+        required property var modelData
+
+        width: win.cardWidth
+        height: 162
+        radius: 10
+        color: Qt.alpha(theme.text, cardHover.hovered ? 0.12 : 0)
+
+        HoverHandler {
+            id: cardHover
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.focusWindow(card.modelData)
+        }
+
+        ClippingRectangle {
+            x: (parent.width - width) / 2
+            y: 8 + (118 - height) / 2
+            width: capture.implicitWidth
+            height: capture.implicitHeight
+            radius: 6
+            color: "transparent"
+
+            ScreencopyView {
+                id: capture
+
+                captureSource: card.modelData
+                constraintSize: Qt.size(card.width - 16, 118)
+                live: true
+            }
+        }
+
+        Image {
+            visible: !capture.hasContent
+            x: (parent.width - width) / 2
+            y: 43
+            width: 48
+            height: 48
+            sourceSize: Qt.size(96, 96)
+            source: visible && win.previewId ? root.iconOf(win.previewId) : ""
+        }
+
+        Text {
+            x: 10
+            y: 134
+            width: parent.width - 20
+            horizontalAlignment: Text.AlignHCenter
+            text: card.modelData?.title || root.nameOf(win.previewId)
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: theme.text
+            font.family: "Rubik"
+            font.pixelSize: 12
+        }
+
+        Rectangle {
+            visible: cardHover.hovered
+            x: parent.width - width - 4
+            y: 4
+            width: 22
+            height: 22
+            radius: 11
+            color: closeMouse.containsMouse ? theme.badge : theme.raised
+            border.width: 1
+            border.color: theme.line
+
+            Text {
+                anchors.centerIn: parent
+                text: "\u2715"
+                color: closeMouse.containsMouse ? theme.onBadge : theme.text
+                font.pixelSize: 11
+            }
+
+            MouseArea {
+                id: closeMouse
+
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: card.modelData.close()
             }
         }
     }
