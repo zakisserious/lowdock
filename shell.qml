@@ -1,7 +1,8 @@
 //@ pragma DefaultEnv QS_NO_RELOAD_POPUP=1
 pragma ComponentBehavior: Bound
 
-// macOS-style dock, coloured by Caelestia's live scheme. Settings: dock.json (applied on save).
+// macOS-style dock for Hyprland. Settings: dock.json (applied on save).
+// Colours come from Caelestia, matugen, pywal or dock.json; see "Settings and theme" below.
 // Rest the pointer on the bottom edge of the screen to reveal it; move away to hide it.
 // See README.md for everything it does. add-app.py is the "Add an App" picker.
 
@@ -585,6 +586,8 @@ ShellRoot {
             property int iconSize: 52
             property bool magnify: true
             property real magnification: 1.6
+            property var colors: ({}) // overrides for any of theme.defaults
+            property var opacity: null // 0 to 1, or null to match Caelestia
 
             onAutoHideChanged: {
                 if (!autoHide)
@@ -598,20 +601,75 @@ ShellRoot {
     QtObject {
         id: theme
 
-        property var scheme: ({})
-        property real alpha: 1
+        readonly property var defaults: ({
+                surface: "#191114",
+                raised: "#31282a",
+                text: "#efdfe2",
+                muted: "#9e8c91",
+                line: "#514347",
+                accent: "#ffb0ca",
+                badge: "#ffb4ab",
+                onBadge: "#690005"
+            })
+        property var file: null // colors.json, written by matugen or anything else
+        property var caelestia: null
+        property var pywal: null
+        property real caelestiaAlpha: 1
+        readonly property real alpha: Math.max(0, Math.min(1, config.opacity ?? caelestiaAlpha))
 
-        property color surface: get("surface", "#191114")
-        property color raised: get("surfaceContainerHigh", "#31282a")
-        property color text: get("onSurface", "#efdfe2")
-        property color muted: get("outline", "#9e8c91")
-        property color line: get("outlineVariant", "#514347")
-        property color accent: get("primary", "#ffb0ca")
-        property color badge: get("error", "#ffb4ab")
-        property color onBadge: get("onError", "#690005")
+        property color surface: pick("surface")
+        property color raised: pick("raised")
+        property color text: pick("text")
+        property color muted: pick("muted")
+        property color line: pick("line")
+        property color accent: pick("accent")
+        property color badge: pick("badge")
+        property color onBadge: pick("onBadge")
 
-        function get(name: string, fallback: string): string {
-            return scheme[name] ? `#${scheme[name]}` : fallback;
+        // First source that has a usable value for this colour
+        function pick(name: string): color {
+            for (const source of [config.colors, file, caelestia, pywal]) {
+                const value = source?.[name];
+                try {
+                    if (value)
+                        return Qt.color(String(value));
+                } catch (e) {
+                    console.warn(`Ignoring colour "${name}":`, value);
+                }
+            }
+            return Qt.color(defaults[name]);
+        }
+
+        function fromCaelestia(c: var): var {
+            const names = {
+                surface: "surface",
+                raised: "surfaceContainerHigh",
+                text: "onSurface",
+                muted: "outline",
+                line: "outlineVariant",
+                accent: "primary",
+                badge: "error",
+                onBadge: "onError"
+            };
+            const out = {};
+            for (const name in names)
+                if (c[names[name]])
+                    out[name] = `#${c[names[name]]}`;
+            return out;
+        }
+
+        function fromPywal(w: var): var {
+            const bg = Qt.color(w.special.background);
+            const fg = Qt.color(w.special.foreground);
+            const mix = amount => Qt.tint(bg, Qt.alpha(fg, amount));
+            return {
+                surface: bg,
+                raised: mix(0.1),
+                text: fg,
+                muted: mix(0.55),
+                line: mix(0.25),
+                accent: w.colors.color4 // no red to rely on, so badges keep theirs
+            };
         }
 
         Behavior on surface { ColorAnimation { duration: 300 } }
@@ -622,31 +680,27 @@ ShellRoot {
         Behavior on accent { ColorAnimation { duration: 300 } }
     }
 
-    FileView {
-        path: `${Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state"}/caelestia/scheme.json`
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                theme.scheme = JSON.parse(text()).colours;
-            } catch (e) {
-                console.warn("Ignoring unreadable scheme.json:", e);
-            }
-        }
+    ThemeFile {
+        path: `${Quickshell.shellDir}/colors.json`
+        read: json => theme.file = json
+    }
+
+    ThemeFile {
+        path: `${Quickshell.env("XDG_STATE_HOME") || root.home + "/.local/state"}/caelestia/scheme.json`
+        read: json => theme.caelestia = theme.fromCaelestia(json.colours)
+    }
+
+    ThemeFile {
+        path: `${Quickshell.env("XDG_CACHE_HOME") || root.home + "/.cache"}/wal/colors.json`
+        read: json => theme.pywal = theme.fromPywal(json)
     }
 
     // Match the transparency of Caelestia's own panels
-    FileView {
-        path: `${Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"}/caelestia/shell.json`
-        watchChanges: true
-        onFileChanged: reload()
-        onLoaded: {
-            try {
-                const t = JSON.parse(text()).appearance?.transparency;
-                theme.alpha = t?.enabled ? t.base ?? 0.85 : 1;
-            } catch (e) {
-                console.warn("Ignoring unreadable shell.json:", e);
-            }
+    ThemeFile {
+        path: `${Quickshell.env("XDG_CONFIG_HOME") || root.home + "/.config"}/caelestia/shell.json`
+        read: json => {
+            const t = json.appearance?.transparency;
+            theme.caelestiaAlpha = t?.enabled ? t.base ?? 0.85 : 1;
         }
     }
 
@@ -1148,6 +1202,22 @@ ShellRoot {
                         modelData: ({ text: "Open in File Manager", run: () => root.openFolder(root.fileUrl(win.stackPath)) })
                     }
                 }
+            }
+        }
+    }
+
+    // A JSON file that may not exist, read again whenever it changes
+    component ThemeFile: FileView {
+        required property var read
+
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                read(JSON.parse(text()));
+            } catch (e) {
+                console.warn(`Ignoring unreadable ${path}:`, e);
             }
         }
     }
