@@ -21,12 +21,16 @@ It is its own small [Quickshell](https://quickshell.org) config, so it runs besi
 
 ## Install
 
-**Arch**, from the [AUR](https://aur.archlinux.org/packages/lowdock):
+**Arch**, as a normal package:
 
 ```sh
-yay -S lowdock
+mkdir lowdock && cd lowdock
+curl -O https://raw.githubusercontent.com/zakisserious/lowdock/main/arch/PKGBUILD
+makepkg -si
 lowdock enable
 ```
+
+[`PKGBUILD`](arch/PKGBUILD) is a short file you can read first. It installs what the dock needs along with it.
 
 **Anywhere else**, with Hyprland, Quickshell 0.3 or newer, Python 3, fuzzel and xdg-utils installed:
 
@@ -35,9 +39,8 @@ git clone https://github.com/zakisserious/lowdock ~/.config/quickshell/lowdock
 ~/.config/quickshell/lowdock/lowdock enable
 ```
 
-There is nothing to build and no install script. `enable` starts the dock and adds a few lines to your Hyprland
-config so it starts at login, after making a backup. The first time, your default browser, file manager and
-terminal are pinned.
+`enable` starts the dock and adds a few lines to your Hyprland config so it starts at login, after making a
+backup. The first time, your default browser, file manager and terminal are pinned.
 
 | Command | What it does |
 |---|---|
@@ -46,9 +49,9 @@ terminal are pinned.
 | `lowdock settings` | Open the settings popup |
 | `lowdock restart`, `start`, `stop` | Control the running dock |
 
-**To update**, update your system as usual, or run `git pull` in the folder you cloned.
+**To update**, run the `curl` and `makepkg` lines again, or `git pull` in the folder you cloned.
 
-**To remove it**, run `lowdock disable`, then `yay -R lowdock` or delete the folder you cloned. Your settings stay
+**To remove it**, run `lowdock disable`, then `sudo pacman -R lowdock` or delete the folder you cloned. Your settings stay
 in `~/.config/lowdock`; delete that too if you don't want them.
 
 ## Use

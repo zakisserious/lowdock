@@ -1,0 +1,23 @@
+# Maintainer: zakisserious <147680120+zakisserious@users.noreply.github.com>
+pkgname=lowdock
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="macOS-style dock for Hyprland that follows your theme, with liquid glass and window previews"
+arch=('any')
+url="https://github.com/zakisserious/lowdock"
+license=('MIT')
+depends=('bash' 'fuzzel' 'glib2' 'hyprland' 'python' 'qt6-declarative' 'qt6-svg' 'quickshell' 'xdg-utils')
+optdepends=('gtk3: drop files on an app to open them'
+            'xdg-user-dirs: find a renamed Downloads folder')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('2370f6a03356c719972a10bf3794e15afc982d2b8cf1db2869f11e0c293389f4')
+
+package() {
+  cd "$pkgname-$pkgver"
+  local dest="$pkgdir/etc/xdg/quickshell/lowdock"
+  install -Dm644 -t "$dest" ./*.qml glass.frag.qsb trash.svg trash-full.svg matugen.json
+  install -Dm755 -t "$dest" add-app.py first-run.py
+  install -Dm755 lowdock "$pkgdir/usr/bin/lowdock"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
