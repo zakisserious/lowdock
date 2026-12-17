@@ -1,7 +1,7 @@
 //@ pragma DefaultEnv QS_NO_RELOAD_POPUP=1
 pragma ComponentBehavior: Bound
 
-// macOS-style dock for Hyprland. Settings: dock.json (applied on save).
+// macOS-style dock for Hyprland. Settings: ~/.config/lowdock/dock.json (applied on save).
 // Colours come from Caelestia, matugen, pywal or dock.json; see "Settings and theme" below.
 // Rest the pointer on the bottom edge of the screen to reveal it; move away to hide it.
 // See README.md for everything it does. add-app.py is the "Add an App" picker.
@@ -27,6 +27,7 @@ ShellRoot {
     property var hiddenFrom: ({}) // window address -> workspace it was hidden from
     readonly property var activeWindow: ToplevelManager.activeToplevel // the dock never takes focus
     readonly property string home: Quickshell.env("HOME")
+    readonly property string configDir: `${Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"}/lowdock`
     readonly property string trashDir: `${Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"}/Trash`
 
     // ---- Windows and slots ----
@@ -430,7 +431,7 @@ ShellRoot {
         set("openAtLogin", config.openAtLogin.includes(id) ? config.openAtLogin.filter(p => p !== id) : [...config.openAtLogin, id]);
     }
 
-    // Called once by Hyprland at login (see install.sh), not whenever the dock restarts
+    // Called once by Hyprland at login (see `enable` in lowdock), not whenever the dock restarts
     IpcHandler {
         function login(): void {
             loginTimer.start();
@@ -655,13 +656,25 @@ ShellRoot {
 
     // ---- Settings and theme ----
 
+    // Writes dock.json with the default browser, file manager and terminal pinned
+    Process {
+        id: firstRun
+
+        command: ["python3", `${Quickshell.shellDir}/first-run.py`, configFile.path]
+        onExited: configFile.reload()
+    }
+
     FileView {
         id: configFile
 
-        path: `${Quickshell.shellDir}/dock.json`
+        path: `${root.configDir}/dock.json`
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
+        onLoadFailed: error => {
+            if (error === FileViewError.FileNotFound)
+                firstRun.running = true;
+        }
 
         JsonAdapter {
             id: config
@@ -783,7 +796,7 @@ ShellRoot {
     }
 
     ThemeFile {
-        path: `${Quickshell.shellDir}/colors.json`
+        path: `${root.configDir}/colors.json`
         read: json => theme.file = json
     }
 

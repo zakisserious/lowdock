@@ -4,7 +4,7 @@
 argv[1] is a JSON list of installed apps ({id, name, icon}). Prints the app id to pin, "@/path" for
 a folder, or nothing if cancelled. Anything else typed (a command, script, file or web address)
 becomes a normal launcher entry in ~/.local/share/applications/dock-*.desktop, which runs
-a small script in apps/ next to this file. Edit either one to change the command, name or icon.
+a small script in ~/.config/lowdock/apps. Edit either one to change the command, name or icon.
 """
 import json
 import os
@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+APPS = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "lowdock/apps"
 
 
 def icon_dirs():
@@ -92,8 +93,8 @@ def create(text):
         app_id, n = f"{slug}-{n}", n + 1
 
     # A script file sidesteps Exec= quoting, which launchers disagree on (notably for "%")
-    script = Path(__file__).resolve().parent / "apps" / f"{app_id}.sh"
-    script.parent.mkdir(exist_ok=True)
+    script = APPS / f"{app_id}.sh"
+    APPS.mkdir(parents=True, exist_ok=True)
     script.write_text(command + "\n")
     lines = [
         "[Desktop Entry]",
