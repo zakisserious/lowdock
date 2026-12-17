@@ -130,8 +130,11 @@ CONF
 fi
 
 if [[ ${1:-} != --no-start ]]; then
-    qs -c dock kill >/dev/null 2>&1 || true
-    sleep 0.3
+    # Until the old one is gone, as a second copy won't start
+    for _ in {1..30}; do
+        qs -c dock kill >/dev/null 2>&1 || break
+        sleep 0.1
+    done
     qs -c dock -d -n >/dev/null
 fi
 echo "Done. Rest your pointer on the bottom edge of the screen."
