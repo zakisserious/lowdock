@@ -684,6 +684,57 @@ ShellRoot {
         }
     }
 
+    // Panels above a resting dock may take the pointer there, as Caelestia does around the edges of an
+    // empty workspace. This covers the dock, and touching it brings the dock to the front. It then closes,
+    // which makes Hyprland look again at what is under the pointer.
+    PanelWindow {
+        id: cover
+
+        property bool touched: false
+
+        visible: win.low || coverTimer.running
+        screen: win.screen
+        color: "transparent"
+        implicitWidth: win.rowWidth + win.pad * 2
+        implicitHeight: win.margin + win.pillHeight
+        exclusionMode: ExclusionMode.Ignore
+        anchors.bottom: true
+        anchors.left: true
+        margins.left: win.rowLeft - win.pad + root.reservedOn(win.screen)[0]
+        WlrLayershell.namespace: "quickshell-dock-edge"
+        WlrLayershell.layer: WlrLayer.Overlay
+
+        function touch(): void {
+            touched = true;
+            touchTimer.restart();
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            onEntered: cover.touch()
+        }
+
+        DropArea {
+            anchors.fill: parent
+            onEntered: cover.touch()
+        }
+
+        // By then the pointer is on the dock itself, or has gone
+        Timer {
+            id: touchTimer
+
+            interval: 500
+            onTriggered: cover.touched = false
+        }
+
+        Timer {
+            id: coverTimer
+
+            interval: 40 // until the dock has come forward
+        }
+    }
+
     // ---- Settings and theme ----
 
     // Writes dock.json with the default browser, file manager and terminal pinned
@@ -1110,16 +1161,18 @@ ShellRoot {
         margins.bottom: -frame
         exclusiveZone: config.autoHide ? 0 : pillHeight + margin
         WlrLayershell.namespace: "quickshell-dock"
-        // While resting there are no windows to cover, only launchers and panels to stay behind
+        // Left alone on an empty workspace it stays behind launchers and panels
         WlrLayershell.layer: !config.autoHide ? WlrLayer.Top : low ? WlrLayer.Bottom : WlrLayer.Overlay
 
-        // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
         property bool low: false
+        readonly property bool lowWanted: root.resting && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
+        onLowChanged: if (!low) coverTimer.restart()
 
+        // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
         Timer {
-            interval: 60
-            running: win.low !== root.resting
-            onTriggered: win.low = root.resting
+            interval: win.lowWanted ? 300 : cover.touched ? 1 : 60
+            running: win.low !== win.lowWanted
+            onTriggered: win.low = win.lowWanted
         }
 
         // Only the dock itself takes clicks; everything around it still reaches the app below.
