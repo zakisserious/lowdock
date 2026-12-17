@@ -21,30 +21,35 @@ It is its own small [Quickshell](https://quickshell.org) config, so it runs besi
 
 ## Install
 
-You need Hyprland, Quickshell 0.3 or newer, Python 3, fuzzel and xdg-utils. On Arch:
+**Arch**, from the [AUR](https://aur.archlinux.org/packages/lowdock):
 
 ```sh
-sudo pacman -S --needed quickshell python fuzzel xdg-utils
+yay -S lowdock
+lowdock enable
 ```
 
-Then:
+**Anywhere else**, with Hyprland, Quickshell 0.3 or newer, Python 3, fuzzel and xdg-utils installed:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zakisserious/lowdock/main/install.sh | bash
+git clone https://github.com/zakisserious/lowdock ~/.config/quickshell/lowdock
+~/.config/quickshell/lowdock/lowdock enable
 ```
 
-Or clone this repository and run `./install.sh`.
-
-The installer copies the dock to `~/.config/quickshell/dock`, pins your default browser, file manager and
-terminal, and adds a few lines to your Hyprland config so it starts at login (a backup is made first). It also
-adds a `lowdock` command to `~/.local/bin`:
+There is nothing to build and no install script. `enable` starts the dock and adds a few lines to your Hyprland
+config so it starts at login, after making a backup. The first time, your default browser, file manager and
+terminal are pinned.
 
 | Command | What it does |
 |---|---|
-| `lowdock update` | Get the latest version. Your settings are kept |
-| `lowdock restart`, `start`, `stop` | Control the running dock |
+| `lowdock enable` | Start the dock now and at every login |
+| `lowdock disable` | Stop it, and don't start it at login |
 | `lowdock settings` | Open the settings popup |
-| `lowdock uninstall` | Remove the dock. Add `--purge` to also delete your settings and the apps you added |
+| `lowdock restart`, `start`, `stop` | Control the running dock |
+
+**To update**, update your system as usual, or run `git pull` in the folder you cloned.
+
+**To remove it**, run `lowdock disable`, then `yay -R lowdock` or delete the folder you cloned. Your settings stay
+in `~/.config/lowdock`; delete that too if you don't want them.
 
 ## Use
 
@@ -78,7 +83,7 @@ back.
 
 Right-click a divider and choose **Dock Settings**, or run `lowdock settings`. Changes apply straight away.
 
-They are kept in `~/.config/quickshell/dock/dock.json`, which you can also edit yourself:
+They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself:
 
 | Key | Meaning |
 |---|---|
@@ -112,9 +117,11 @@ With Caelestia or pywal there is nothing to set up. For **matugen**, add this to
 
 ```toml
 [templates.lowdock]
-input_path = '~/.config/quickshell/dock/matugen.json'
-output_path = '~/.config/quickshell/dock/colors.json'
+input_path = '/etc/xdg/quickshell/lowdock/matugen.json'
+output_path = '~/.config/lowdock/colors.json'
 ```
+
+If you cloned the dock, `input_path` is `~/.config/quickshell/lowdock/matugen.json`.
 
 To choose your own, set any of these in `dock.json`:
 
@@ -137,7 +144,7 @@ under other running apps, and `line` the borders and dividers.
 ## Good to know
 
 - Tested on Hyprland 0.57 (Lua config) with Quickshell 0.3.2. Multiple screens were tested with virtual ones.
-- With an older `hyprland.conf` setup, the installer adds autostart but not background blur, because the layer
+- With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
 - The dock is always at the bottom, and needs Hyprland: other compositors aren't supported.
 - Liquid glass bends a picture of the screen taken as the dock opens, so a video playing behind it looks frozen

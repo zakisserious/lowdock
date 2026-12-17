@@ -1,31 +1,106 @@
 #!/usr/bin/env bash
-# Controls the dock in ~/.config/quickshell/dock.
+# Controls the dock. Its settings are in ~/.config/lowdock.
 set -euo pipefail
 
-dest=${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/dock
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+# Caelestia's user files come first, as its updates leave them alone
+hypr_files=("$config"/caelestia/hypr-user.lua "$config"/hypr/hyprland.lua
+    "$config"/caelestia/hypr-user.conf "$config"/hypr/hyprland.conf)
+at_login='qs -c lowdock -d -n && qs -c lowdock ipc call dock login'
 
-case ${1:-} in
-    start) qs -c dock -d -n >/dev/null ;;
-    stop) qs -c dock kill ;;
-    restart)
-        # Until the old one is gone, as a second copy won't start
+start() {
+    qs -c lowdock -d -n >/dev/null
+}
+
+stop() {
+    # Until it is gone, as a second copy won't start
+    for _ in {1..30}; do
+        qs -c lowdock kill >/dev/null 2>&1 || return 0
+        sleep 0.1
+    done
+}
+
+enable() {
+    local f hypr=
+    for f in "${hypr_files[@]}"; do
+        if [[ -e $f ]]; then
+            hypr=$f
+            break
+        fi
+    done
+    if [[ -z $hypr ]]; then
+        echo "No Hyprland config found. Run this when your session starts:  $at_login"
+    elif grep -q 'qs -c lowdock' "$hypr"; then
+        echo "Already set to start from $hypr"
+    else
+        cp "$hypr" "$hypr.bak-lowdock"
+        if [[ $hypr == *.lua ]]; then
+            cat >>"$hypr" <<LUA
+
+-- >>> lowdock >>>
+hl.on("hyprland.start", function()
+    hl.exec_cmd("$at_login")
+end)
+hl.layer_rule({ match = { namespace = "quickshell-dock" }, no_anim = true, blur = true, ignore_alpha = 0.5 })
+-- <<< lowdock <<<
+LUA
+        else
+            cat >>"$hypr" <<CONF
+
+# >>> lowdock >>>
+exec-once = $at_login
+# <<< lowdock <<<
+CONF
+        fi
+        echo "Added to $hypr (backup: $hypr.bak-lowdock)"
+    fi
+    stop
+    start
+    echo "Rest your pointer on the bottom edge of the screen."
+}
+
+disable() {
+    local f
+    stop
+    for f in "${hypr_files[@]}"; do
+        [[ -e $f ]] || continue
+        if grep -q '>>> lowdock >>>' "$f"; then
+            sed -i '/>>> lowdock >>>/,/<<< lowdock <<</d' "$f"
+            echo "Removed the dock from $f"
+        fi
+        if grep -q 'qs -c lowdock' "$f"; then
+            echo "$f still starts the dock, from lines 'lowdock enable' didn't add. Remove them yourself."
+        fi
+    done
+}
+
+settings() {
+    if ! qs -c lowdock ipc call dock settings >/dev/null 2>&1; then
+        start
         for _ in {1..30}; do
-            qs -c dock kill >/dev/null 2>&1 || break
+            qs -c lowdock ipc call dock settings >/dev/null 2>&1 && return
             sleep 0.1
         done
-        qs -c dock -d -n >/dev/null
+        echo "The dock didn't start. Try:  qs -c lowdock" >&2
+        return 1
+    fi
+}
+
+case ${1:-help} in
+    enable | disable | start | stop | settings) "$1" ;;
+    restart)
+        stop
+        start
         ;;
-    settings)
-        qs -c dock ipc call dock settings 2>/dev/null || {
-            qs -c dock -d -n >/dev/null
-            sleep 1
-            qs -c dock ipc call dock settings
-        }
-        ;;
-    update) curl -fsSL https://raw.githubusercontent.com/zakisserious/lowdock/main/install.sh | bash ;;
-    uninstall) exec "$dest/uninstall.sh" "${@:2}" ;;
     *)
-        echo "Usage: lowdock start|stop|restart|settings|update|uninstall [--purge]"
+        cat <<'HELP'
+Usage: lowdock <command>
+
+  enable     Start the dock now and at every login
+  disable    Stop it, and don't start it at login
+  settings   Open the settings popup
+  start, stop, restart
+HELP
         [[ ${1:-help} == @(help|-h|--help) ]] || exit 1
         ;;
 esac
