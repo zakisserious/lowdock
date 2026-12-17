@@ -16,7 +16,8 @@ ShellRoot {
     id: root
 
     property bool open: false
-    property bool atEdge: false // pointer is on a reveal strip
+    property var edgeScreen: null // screen whose reveal strip the pointer is on
+    readonly property bool atEdge: edgeScreen !== null
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
     property var badges: ({}) // app id -> unread count
@@ -100,7 +101,7 @@ ShellRoot {
         open = false;
     }
 
-    // Space reserved by Caelestia's bar and frame: [left, top, right, bottom]
+    // Space reserved by bars and frames: [left, top, right, bottom]
     function reservedOn(screen: ShellScreen): var {
         return Hyprland.monitors.values.find(m => m.name === screen?.name)?.lastIpcObject.reserved ?? [0, 0, 0, 0];
     }
@@ -110,8 +111,28 @@ ShellRoot {
             show(Quickshell.screens[0]);
     }
 
-    // By now Caelestia has reserved its space, if we started together at login
+    // The dock's screen was unplugged
+    Connections {
+        target: Quickshell
+
+        function onScreensChanged(): void {
+            settleTimer.restart();
+            root.edgeScreen = null;
+            const screens = Quickshell.screens;
+            if (!screens.length || screens.includes(win.screen))
+                return;
+            root.open = false;
+            win.closePopup();
+            win.screen = screens[0];
+            if (!config.autoHide)
+                root.show(screens[0]);
+        }
+    }
+
+    // By now the bar has reserved its space, if we started together at login
     Timer {
+        id: settleTimer
+
         interval: 2000
         running: true
         onTriggered: Hyprland.refreshMonitors()
@@ -489,7 +510,8 @@ ShellRoot {
 
             readonly property var reserved: root.reservedOn(modelData)
 
-            visible: config.autoHide
+            // An always-shown dock moves to whichever screen's edge the pointer rests on
+            visible: config.autoHide || win.screen !== modelData
             screen: modelData
             color: "transparent"
             implicitWidth: win.rowWidth + win.pad * 2
@@ -503,14 +525,16 @@ ShellRoot {
             WlrLayershell.layer: WlrLayer.Overlay
 
             function enter(): void {
-                root.atEdge = true;
+                root.edgeScreen = modelData;
                 Hyprland.refreshMonitors();
                 if (!cooldown.running)
                     revealTimer.restart();
             }
 
             function leave(): void {
-                root.atEdge = false;
+                // The pointer may already be on another screen's strip
+                if (root.edgeScreen === modelData)
+                    root.edgeScreen = null;
                 revealTimer.stop();
             }
 
@@ -533,7 +557,7 @@ ShellRoot {
                 id: revealTimer
 
                 interval: 100
-                onTriggered: if (!root.open) root.show(strip.modelData)
+                onTriggered: if (!root.open || win.screen !== strip.modelData) root.show(strip.modelData)
             }
         }
     }
