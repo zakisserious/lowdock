@@ -1,48 +1,62 @@
 # lowdock
 
-A macOS-style dock for Hyprland that follows your [Caelestia](https://github.com/caelestia-dots/shell) theme.
+A macOS-style dock for Hyprland that takes its colours from your theme.
 It stays hidden until you rest the pointer on the bottom edge of the screen.
 
-![The dock with an icon magnified](assets/dock.png)
+![The dock appearing, magnifying icons, previewing windows and changing colour](assets/demo.gif)
 
-- **Follows your theme.** Uses Caelestia's live colours and transparency, and recolours as they change.
+- **Follows your theme.** Works with [Caelestia](https://github.com/caelestia-dots/shell), matugen, pywal or your
+  own colours, and recolours as they change.
+- **Window previews.** Rest on a running app to see its windows live, then click one to go to it or close it.
 - **Out of the way.** Reserves no screen space and never takes keyboard focus.
 - **Magnification, labels, running dots, unread badges and a launch bounce.**
 - **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit.
 - **Folders and Trash.** Click a folder to see its newest files. Drop files on a folder, the Trash or an app.
 - **Add anything.** Installed apps, websites, folders, scripts or commands.
+- **Multiple screens.** The dock opens on whichever screen you reach for.
 
-It is its own small [Quickshell](https://quickshell.org) config, so Caelestia updates don't affect it.
+It is its own small [Quickshell](https://quickshell.org) config, so it runs beside any bar or shell.
 
 ## Install
 
-You need Hyprland, Quickshell, Python 3, fuzzel and xdg-utils. A Caelestia setup normally has all of them.
+You need Hyprland, Quickshell 0.3 or newer, Python 3, fuzzel and xdg-utils. On Arch:
 
 ```sh
-git clone https://github.com/zakisserious/lowdock
-cd lowdock
-./install.sh
+sudo pacman -S --needed quickshell python fuzzel xdg-utils
 ```
 
+Then:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zakisserious/lowdock/main/install.sh | bash
+```
+
+Or clone this repository and run `./install.sh`.
+
 The installer copies the dock to `~/.config/quickshell/dock`, pins your default browser, file manager and
-terminal, and adds a few lines to your Hyprland config so it starts at login (a backup is made first).
+terminal, and adds a few lines to your Hyprland config so it starts at login (a backup is made first). It also
+adds a `lowdock` command to `~/.local/bin`:
 
-To update, run `git pull && ./install.sh`. Your settings are kept.
-
-To remove it, run `./uninstall.sh`. Add `--purge` to also delete your settings and the apps you added.
+| Command | What it does |
+|---|---|
+| `lowdock update` | Get the latest version. Your settings are kept |
+| `lowdock restart`, `start`, `stop` | Control the running dock |
+| `lowdock settings` | Open the settings file |
+| `lowdock uninstall` | Remove the dock. Add `--purge` to also delete your settings and the apps you added |
 
 ## Use
 
 | Input | Action |
 |---|---|
 | Rest the pointer on the bottom edge | Show the dock |
+| Rest on a running app | Preview its windows |
 | Left click | Open the app or switch to it; click again to cycle its windows |
 | Middle click | Open a new window |
 | Drag an icon | Reorder; drag a running app in among the pinned ones to keep it there |
 | Right click, or press and hold | Menu |
 | Drag an icon off the dock | Remove it |
 | Drag a divider up or down | Resize the icons |
-| Right click a divider | Hiding, magnification and settings |
+| Right click a divider | Hiding, magnification, previews and settings |
 | Drop files on an icon | Open them with that app, move them to that folder, or trash them |
 
 ![The right-click menu](assets/menu.png)
@@ -71,16 +85,55 @@ Edit `~/.config/quickshell/dock/dock.json`. Changes apply when you save.
 | `autoHide` | `false` keeps the dock on screen and makes room for it |
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
+| `previews` | Show an app's windows when you rest on it |
+| `colors` | Your own colours; see below |
+| `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it |
+
+## Colours
+
+Each colour comes from the first of these that has it:
+
+1. `colors` in `dock.json`
+2. `colors.json` beside it, which matugen or any other tool can write
+3. Caelestia's current scheme
+4. pywal (`~/.cache/wal/colors.json`)
+5. A built-in dark theme
+
+With Caelestia or pywal there is nothing to set up. For **matugen**, add this to `~/.config/matugen/config.toml`:
+
+```toml
+[templates.lowdock]
+input_path = '~/.config/quickshell/dock/matugen.json'
+output_path = '~/.config/quickshell/dock/colors.json'
+```
+
+To choose your own, set any of these in `dock.json`:
+
+```json
+"colors": {
+    "surface": "#1e1e2e",
+    "raised": "#313244",
+    "text": "#cdd6f4",
+    "muted": "#7f849c",
+    "line": "#45475a",
+    "accent": "#89b4fa",
+    "badge": "#f38ba8",
+    "onBadge": "#1e1e2e"
+}
+```
+
+`surface` is the dock, `raised` its menus and labels, `accent` the mark under the active app, `muted` the one
+under other running apps, and `line` the borders and dividers.
 
 ## Good to know
 
-- Tested on Hyprland 0.57 (Lua config) with Quickshell 0.3.2, on a single monitor.
+- Tested on Hyprland 0.57 (Lua config) with Quickshell 0.3.2. Multiple screens were tested with virtual ones.
 - With an older `hyprland.conf` setup, the installer adds autostart but not background blur, because the layer
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
-- Without Caelestia the dock still runs, in a default colour scheme.
+- The dock is always at the bottom, and needs Hyprland: other compositors aren't supported.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The bottom edge also reveals the dock over fullscreen windows.
 
 ## Licence
 
-[MIT](LICENSE). Not affiliated with Apple or the Caelestia project.
+[MIT](LICENSE). Not affiliated with Apple, Hyprland or Caelestia.
