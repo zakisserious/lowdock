@@ -88,6 +88,7 @@ ShellRoot {
         win.closePopup();
         closeTimer.stop();
         launching = "";
+        win.shoot();
         open = true;
     }
 
@@ -278,32 +279,65 @@ ShellRoot {
         }
     }
 
+    // Solid, see-through or liquid glass
+    function setLook(look: int): void {
+        set("glass", look === 2);
+        set("opacity", [1, 0.65, null][look]);
+    }
+
+    function usePreset(p: var): void {
+        set("colors", { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent });
+    }
+
     // Stays open, so colours can be tried one after another. Takes the opacity because config still
     // reads back the old one just after it is set to null.
     function colourMenu(opacity: var): var {
-        const pick = (colors, alpha) => {
-            set("colors", colors);
-            set("opacity", alpha);
+        const again = alpha => {
             win.menuRows = colourMenu(alpha);
             return true;
         };
         const current = config.colors.surface ?? "";
-        const seeThrough = (opacity ?? theme.caelestiaAlpha) < 1;
+        const seeThrough = !config.glass && (opacity ?? theme.caelestiaAlpha) < 1;
         return [
-            { text: "Follow My Theme", checked: !Object.keys(config.colors).length, run: () => pick({}, null) },
+            {
+                text: "Follow My Theme",
+                checked: !Object.keys(config.colors).length,
+                run: () => {
+                    set("colors", {});
+                    if (!config.glass)
+                        set("opacity", null);
+                    return again(null);
+                }
+            },
             {},
             ...theme.presets.map(p => ({
                         text: p.name,
                         swatch: p.swatch ?? p.accent,
                         checked: current === p.surface,
-                        run: () => pick({ surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent }, opacity)
+                        run: () => {
+                            usePreset(p);
+                            return again(opacity);
+                        }
                     })),
             {},
-            { text: "See-Through", checked: seeThrough, run: () => pick(config.colors, seeThrough ? 1 : 0.65) },
             {
-                text: "Choose My Own\u2026",
-                run: () => openSettings()
-            }
+                text: "See-Through",
+                checked: seeThrough,
+                run: () => {
+                    setLook(seeThrough ? 0 : 1);
+                    return again(seeThrough ? 1 : 0.65);
+                }
+            },
+            {
+                text: "Liquid Glass",
+                checked: config.glass,
+                run: () => {
+                    const look = config.glass ? 0 : 2;
+                    setLook(look);
+                    return again(look ? null : 1);
+                }
+            },
+            { text: "Choose My Own\u2026", run: () => openSettings() }
         ];
     }
 
@@ -384,7 +418,6 @@ ShellRoot {
         if (entry)
             rows.push({ text: "Open at Login", checked: config.openAtLogin.includes(id), run: () => toggleLogin(id) });
         rows.push(add);
-
         if (windows.length)
             rows.push({}, windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }, {
                 text: windows.length > 1 ? `Quit (${windows.length} windows)` : "Quit",
@@ -399,6 +432,10 @@ ShellRoot {
 
     function set(key: string, value: var): void {
         config[key] = value;
+        save();
+    }
+
+    function save(): void {
         configFile.writeAdapter();
     }
 
@@ -655,6 +692,7 @@ ShellRoot {
             property bool previews: true
             property var colors: ({}) // overrides for any of theme.defaults
             property var opacity: null // 0 to 1, or null to match Caelestia
+            property bool glass: false
 
             onAutoHideChanged: {
                 if (!autoHide)
@@ -786,6 +824,73 @@ ShellRoot {
     PanelWindow {
         id: win
 
+        // Liquid glass bends a picture of the screen taken just before the dock slides in. The dock
+        // waits for it, but not for long.
+        readonly property bool glass: config.glass && shot.hasContent
+        property bool shooting: false
+
+        function shoot(): void {
+            if (!config.glass)
+                return;
+            shooting = true;
+            shot.captureSource = null;
+            shotDelay.restart();
+            shotLimit.restart();
+        }
+
+        Timer {
+            id: shotDelay
+
+            interval: 35 // let the empty window reach the screen first
+            onTriggered: shot.captureSource = win.screen
+        }
+
+        Timer {
+            id: shotLimit
+
+            interval: 300
+            onTriggered: win.shooting = false
+        }
+
+        onVisibleChanged: if (!visible) shot.captureSource = null // no need to hold a screenful of memory
+
+        Connections {
+            target: config
+
+            function onGlassChanged(): void {
+                if (root.open)
+                    win.shoot();
+            }
+        }
+
+        // The screen, lined up with this window
+        ScreencopyView {
+            id: shot
+
+            readonly property var reserved: root.reservedOn(win.screen)
+
+            x: -reserved[0]
+            y: win.height - height + (config.autoHide ? 0 : reserved[3] - win.exclusiveZone)
+            width: win.screen?.width ?? 0
+            height: win.screen?.height ?? 0
+            onHasContentChanged: if (hasContent) win.shooting = false
+        }
+
+        ShaderEffectSource {
+            id: backdrop
+
+            width: shot.width
+            height: shot.height
+            visible: false
+            sourceItem: config.glass && win.visible ? shot : null
+            hideSource: true
+            mipmap: true
+        }
+
+        function onShot(item: Item): point {
+            return Qt.point(item.x - shot.x, item.y + dock.y - shot.y);
+        }
+
         readonly property real icon: config.iconSize
         readonly property real cell: icon + 10
         readonly property real pad: 8
@@ -821,7 +926,7 @@ ShellRoot {
 
         readonly property bool engaged: root.open && (hovering || popupOpen || previewId !== "" || dragId !== "")
         property real mag: engaged && !dragId && !resizeFrom ? 1 : 0
-        property real slide: root.open ? 1 : 0
+        property real slide: root.open && !(shooting && config.autoHide) ? 1 : 0
 
         function slotWidth(i: int): real {
             return root.isDivider(root.slots[i]) ? 17 : cell;
@@ -1075,6 +1180,7 @@ ShellRoot {
         Item {
             id: dock
 
+            opacity: win.shooting ? 0 : 1
             width: parent.width
             height: parent.height
             y: (1 - win.slide) * (win.pillHeight + win.margin + 2)
@@ -1087,9 +1193,17 @@ ShellRoot {
                 width: win.geometry.width + win.pad * 2
                 height: win.pillHeight
                 radius: 22
-                color: Qt.alpha(theme.surface, theme.alpha)
-                border.width: 1
+                color: win.glass ? "transparent" : Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
+                border.width: win.glass ? 0 : 1
                 border.color: Qt.alpha(theme.line, 0.6)
+
+                Glass {
+                    visible: win.glass
+                    backdrop: backdrop
+                    place: win.onShot(pill)
+                    tint: theme.surface
+                    tintAmount: config.opacity ?? 0.3
+                }
             }
 
             Repeater {
@@ -1151,7 +1265,7 @@ ShellRoot {
                         width: slot.windows.includes(root.activeWindow) ? 14 : 4
                         height: 4
                         radius: 2
-                        color: slot.windows.includes(root.activeWindow) ? theme.accent : theme.muted
+                        color: slot.windows.includes(root.activeWindow) ? theme.accent : win.glass ? theme.text : theme.muted
                     }
 
                     Rectangle {
@@ -1196,9 +1310,17 @@ ShellRoot {
                 width: labelText.implicitWidth + 24
                 height: 30
                 radius: 15
-                color: Qt.alpha(theme.raised, 0.95)
-                border.width: 1
+                color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.95)
+                border.width: win.glass ? 0 : 1
                 border.color: Qt.alpha(theme.line, 0.6)
+
+                Glass {
+                    visible: win.glass
+                    backdrop: backdrop
+                    place: win.onShot(label)
+                    tint: theme.raised
+                    tintAmount: 0.6
+                }
 
                 Text {
                     id: labelText
@@ -1263,9 +1385,18 @@ ShellRoot {
                 width: preview ? previewRow.width + 12 : stack ? 412 : 264
                 height: (preview ? previewRow.height : stack ? stackView.height : menuColumn.implicitHeight) + 12
                 radius: 14
-                color: Qt.alpha(theme.raised, 0.97)
-                border.width: 1
+                color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.97)
+                border.width: win.glass ? 0 : 1
                 border.color: Qt.alpha(theme.line, 0.6)
+
+                Glass {
+                    visible: win.glass
+                    backdrop: backdrop
+                    place: win.onShot(popup)
+                    tint: theme.raised
+                    tintAmount: 0.62
+                    blur: 14
+                }
 
                 HoverHandler {
                     id: popupHover
