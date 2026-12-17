@@ -1,11 +1,25 @@
 #!/usr/bin/env bash
 # Installs or updates the dock. Safe to re-run: your dock.json is never overwritten.
 #   ./install.sh [--no-start]
+# or, without downloading anything first:
+#   curl -fsSL https://raw.githubusercontent.com/zakisserious/lowdock/main/install.sh | bash
 set -euo pipefail
 
-src=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+self=${BASH_SOURCE[0]:-} # empty when piped from curl
+
+# In a function, so a download that is cut short runs nothing
+main() {
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 dest=$config/quickshell/dock
+bin=$HOME/.local/bin
+
+if [[ -n $self ]]; then
+    src=$(cd "$(dirname "$self")" && pwd)
+else
+    src=$(mktemp -d)
+    trap 'rm -rf "$src"' EXIT
+    curl -fsSL https://github.com/zakisserious/lowdock/archive/refs/heads/main.tar.gz | tar xz -C "$src" --strip-components=1
+fi
 
 missing=()
 for cmd in qs python3 fuzzel xdg-open; do
@@ -13,7 +27,7 @@ for cmd in qs python3 fuzzel xdg-open; do
 done
 if ((${#missing[@]})); then
     echo "Missing: ${missing[*]}" >&2
-    echo "On Arch: sudo pacman -S --needed python fuzzel xdg-utils, plus quickshell (comes with Caelestia)" >&2
+    echo "On Arch: sudo pacman -S --needed quickshell python fuzzel xdg-utils" >&2
     exit 1
 fi
 
@@ -32,7 +46,15 @@ fi
 
 mkdir -p "$dest"
 install -m 644 "$src/shell.qml" "$dest/shell.qml"
+install -m 644 "$src/matugen.json" "$dest/matugen.json"
 install -m 755 "$src/add-app.py" "$dest/add-app.py"
+install -m 755 "$src/uninstall.sh" "$dest/uninstall.sh"
+if [[ -e $bin/lowdock ]] && ! grep -q 'quickshell/dock' "$bin/lowdock"; then
+    echo "$bin/lowdock is a different program; leaving it alone, so there's no lowdock command."
+else
+    install -D -m 755 "$src/lowdock" "$bin/lowdock"
+    [[ :$PATH: == *":$bin:"* ]] || echo "Note: add $bin to your PATH to use the lowdock command."
+fi
 
 # First install: start with the default browser, file manager and terminal
 if [[ ! -e $dest/dock.json ]]; then
@@ -63,6 +85,9 @@ json.dump({
     "iconSize": 52,
     "magnify": True,
     "magnification": 1.6,
+    "previews": True,
+    "colors": {},
+    "opacity": None,
 }, open(path, "w"), indent=4)
 PY
 fi
@@ -110,3 +135,6 @@ if [[ ${1:-} != --no-start ]]; then
     qs -c dock -d -n >/dev/null
 fi
 echo "Done. Rest your pointer on the bottom edge of the screen."
+}
+
+main "$@"

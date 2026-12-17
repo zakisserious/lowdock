@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Controls the dock in ~/.config/quickshell/dock.
+set -euo pipefail
+
+dest=${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/dock
+
+case ${1:-} in
+    start) qs -c dock -d -n >/dev/null ;;
+    stop) qs -c dock kill ;;
+    restart)
+        qs -c dock kill >/dev/null 2>&1 || true
+        sleep 0.3
+        qs -c dock -d -n >/dev/null
+        ;;
+    settings) xdg-open "$dest/dock.json" ;;
+    update) curl -fsSL https://raw.githubusercontent.com/zakisserious/lowdock/main/install.sh | bash ;;
+    uninstall) exec "$dest/uninstall.sh" "${@:2}" ;;
+    *)
+        echo "Usage: lowdock start|stop|restart|settings|update|uninstall [--purge]"
+        [[ ${1:-help} == @(help|-h|--help) ]] || exit 1
+        ;;
+esac

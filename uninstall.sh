@@ -12,13 +12,16 @@ if [[ -e $dest/shell.qml ]] && ! grep -q 'quickshell-dock' "$dest/shell.qml"; th
 fi
 
 qs -c dock kill >/dev/null 2>&1 || true
-rm -f "$dest/shell.qml" "$dest/add-app.py"
+rm -f "$dest"/{shell.qml,add-app.py,matugen.json,uninstall.sh}
+if grep -qs 'quickshell/dock' "$HOME/.local/bin/lowdock"; then
+    rm -f "$HOME/.local/bin/lowdock"
+fi
 if [[ ${1:-} == --purge ]]; then
     for script in "$dest"/apps/dock-*.sh; do
         [[ -e $script ]] || continue
         rm -f "$data/applications/$(basename "$script" .sh).desktop" "$script"
     done
-    rm -f "$dest/dock.json"
+    rm -f "$dest"/{dock,colors}.json
     rmdir "$dest/apps" 2>/dev/null || true
 fi
 rmdir "$dest" 2>/dev/null || true
