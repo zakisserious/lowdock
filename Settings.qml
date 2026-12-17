@@ -12,10 +12,11 @@ PanelWindow {
     required property var theme
     required property var dock // the dock's window, which stays usable while this is open
 
-    readonly property var terminals: DesktopEntries.applications.values.filter(e => e.categories.includes("TerminalEmulator") && !e.noDisplay).map(e => ({
+    // One entry per command, the plainest: foot also installs "foot --server". Flatpaks can't be started by command name
+    readonly property var terminals: DesktopEntries.applications.values.filter(e => e.categories.includes("TerminalEmulator") && !e.noDisplay).sort((a, b) => a.command.length - b.command.length).map(e => ({
                 name: e.name,
                 command: e.command[0].split("/").pop()
-            }))
+            })).filter((t, i, all) => t.command !== "flatpak" && all.findIndex(o => o.command === t.command) === i).sort((a, b) => a.name.localeCompare(b.name))
     readonly property real alpha: config.glass ? config.opacity ?? 0.3 : theme.alpha
     // Apps kept off the dock. Quickshell's own windows aren't worth listing
     readonly property var keptOff: config.ignored.filter(id => id !== "org.quickshell")
