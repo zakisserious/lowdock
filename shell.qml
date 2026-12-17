@@ -96,15 +96,45 @@ ShellRoot {
 
     function hide(): void {
         settingsOpen = false;
-        if (!config.autoHide) {
+        if (!config.autoHide || resting) {
             win.closePopup();
             launching = "";
+            return;
+        }
+        if (restScreen) {
+            show(restScreen);
             return;
         }
         // If the pointer is still here (an app was clicked), don't pop straight back up
         if (win.hovering || atEdge)
             cooldown.restart();
         open = false;
+    }
+
+    // A screen with no windows in view, where the dock stays out until one opens. Ignored apps don't count:
+    // some keep an invisible window around.
+    readonly property ShellScreen restScreen: {
+        if (!config.autoHide || !config.showOnEmpty)
+            return null;
+        const empty = Hyprland.monitors.values.filter(m => m.activeWorkspace && !m.lastIpcObject.specialWorkspace?.name && !Hyprland.toplevels.values.some(t => t.workspace === m.activeWorkspace && !config.ignored.includes(t.wayland?.appId ?? t.lastIpcObject.class)));
+        const monitor = empty.find(m => open && m.name === win.screen?.name) ?? empty.find(m => m === Hyprland.focusedMonitor) ?? empty[0];
+        return Quickshell.screens.find(s => s.name === monitor?.name) ?? null;
+    }
+    readonly property bool resting: open && restScreen !== null && win.screen === restScreen
+
+    Timer {
+        interval: 300 // not for a workspace that is only passed through
+        running: root.restScreen !== null && !root.open
+        onTriggered: root.show(root.restScreen)
+    }
+
+    Connections {
+        target: Hyprland
+
+        function onRawEvent(event: HyprlandEvent): void {
+            if (event.name === "activespecial")
+                Hyprland.refreshMonitors();
+        }
     }
 
     // Space reserved by bars and frames: [left, top, right, bottom]
@@ -539,7 +569,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && config.autoHide && !root.settingsOpen && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -686,6 +716,7 @@ ShellRoot {
             property list<string> folders: ["~/Downloads"]
             property bool trash: true
             property bool autoHide: true
+            property bool showOnEmpty: true // stay out while no windows are in view
             property int iconSize: 52
             property bool magnify: true
             property real magnification: 1.6
@@ -808,6 +839,24 @@ ShellRoot {
     ThemeFile {
         path: `${Quickshell.env("XDG_CACHE_HOME") || root.home + "/.cache"}/wal/colors.json`
         read: json => theme.pywal = theme.fromPywal(json)
+    }
+
+    // A new wallpaper shows through the glass once it has faded in
+    FileView {
+        path: `${Quickshell.env("XDG_STATE_HOME") || root.home + "/.local/state"}/caelestia/wallpaper/path.txt`
+        watchChanges: true
+        printErrors: false
+        onFileChanged: {
+            reload();
+            wallpaperTimer.restart();
+        }
+    }
+
+    Timer {
+        id: wallpaperTimer
+
+        interval: 1500
+        onTriggered: if (root.open) win.shoot()
     }
 
     // Match the transparency of Caelestia's own panels
@@ -1061,7 +1110,17 @@ ShellRoot {
         margins.bottom: -frame
         exclusiveZone: config.autoHide ? 0 : pillHeight + margin
         WlrLayershell.namespace: "quickshell-dock"
-        WlrLayershell.layer: config.autoHide ? WlrLayer.Overlay : WlrLayer.Top
+        // While resting there are no windows to cover, only launchers and panels to stay behind
+        WlrLayershell.layer: !config.autoHide ? WlrLayer.Top : low ? WlrLayer.Bottom : WlrLayer.Overlay
+
+        // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
+        property bool low: false
+
+        Timer {
+            interval: 60
+            running: win.low !== root.resting
+            onTriggered: win.low = root.resting
+        }
 
         // Only the dock itself takes clicks; everything around it still reaches the app below.
         // While an icon or divider is held it takes the whole window, as Hyprland ends a drag that

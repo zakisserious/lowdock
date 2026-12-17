@@ -135,6 +135,13 @@ PanelWindow {
                 }
 
                 Toggle {
+                    enabled: panel.config.autoHide
+                    label: "Keep it out while no windows are open"
+                    on: panel.config.showOnEmpty
+                    onToggled: panel.shell.set("showOnEmpty", !on)
+                }
+
+                Toggle {
                     label: "Preview windows when resting on an app"
                     on: panel.config.previews
                     onToggled: panel.shell.set("previews", !on)
@@ -356,6 +363,7 @@ PanelWindow {
 
         width: parent.width
         height: 24
+        opacity: enabled ? 1 : 0.4
 
         Label {
             anchors.verticalCenter: parent.verticalCenter

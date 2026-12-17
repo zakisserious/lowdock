@@ -61,6 +61,7 @@ try:
             "folders": [downloads],
             "trash": True,
             "autoHide": True,
+            "showOnEmpty": True,
             "iconSize": 52,
             "magnify": True,
             "magnification": 1.6,

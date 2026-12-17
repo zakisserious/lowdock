@@ -1,7 +1,8 @@
 # lowdock
 
 A macOS-style dock for Hyprland that takes its colours from your theme.
-It stays hidden until you rest the pointer on the bottom edge of the screen.
+It stays out while the desktop is empty, and once a window opens it hides until you rest the pointer on the bottom
+edge of the screen.
 
 ![The dock appearing, magnifying icons, previewing windows and changing colour](assets/demo.gif)
 
@@ -97,6 +98,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
 | `autoHide` | `false` keeps the dock on screen and makes room for it |
+| `showOnEmpty` | Stay on screen while no windows are open there, if `autoHide` is on |
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `previews` | Show an app's windows when you rest on it |
@@ -152,7 +154,7 @@ under other running apps, and `line` the borders and dividers.
 - The dock is always at the bottom, and needs Hyprland: other compositors aren't supported.
 - Liquid glass bends a picture of the screen taken as the dock opens, so a video playing behind it looks frozen
   through the glass until the dock next opens.
-- It uses about 60 MB of memory, and no CPU while hidden. Moving along the dock takes around 15% of one core.
+- It uses about 60 MB of memory, and no CPU while hidden or resting. Moving along the dock takes around 15% of one core.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The bottom edge also reveals the dock over fullscreen windows.
 
