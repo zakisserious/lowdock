@@ -18,7 +18,9 @@ layout(std140, binding = 0) uniform buf {
     float tintAmount;
     float margin;     // space around the slab, for its shadow
     vec2 size;        // of the item, margin included
-    vec2 origin;      // the item's position on the picture
+    vec2 origin;      // where the item's top left corner is on the picture
+    vec2 axisX;       // which way the item's own x and y run on the picture; the dock may be turned on
+    vec2 axisY;       // its side, with names and menus turned back upright
     vec2 area;        // the picture's size
     vec4 tint;
 };
@@ -50,7 +52,9 @@ void main()
     // Profile of the curved rim: 0 where it meets the flat middle, 1 at the very edge
     float t = clamp(1.0 + d / bezel, 0.0, 1.0);
     float slope = 1.0 - sqrt(max(0.0, 1.0 - t * t));
-    vec2 at = origin + qt_TexCoord0 * size;
+    vec2 local = qt_TexCoord0 * size;
+    vec2 at = origin + axisX * local.x + axisY * local.y;
+    n = axisX * n.x + axisY * n.y; // from here on, directions are the screen's
     vec2 shift = -n * slope * bend;
     float spread = mix(blur, blur * 0.35, t);
 

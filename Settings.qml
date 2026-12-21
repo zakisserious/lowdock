@@ -141,6 +141,24 @@ PanelWindow {
                     onToggled: panel.shell.set("showOnEmpty", !on)
                 }
 
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Repeater {
+                        model: [["Left", "left"], ["Bottom", "bottom"], ["Right", "right"]]
+
+                        Button {
+                            required property var modelData
+
+                            width: (content.width - 16) / 3
+                            text: modelData[0]
+                            chosen: panel.config.position === modelData[1]
+                            onClicked: panel.shell.set("position", modelData[1])
+                        }
+                    }
+                }
+
                 Toggle {
                     label: "Preview windows when resting on an app"
                     on: panel.config.previews

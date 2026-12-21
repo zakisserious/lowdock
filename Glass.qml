@@ -1,20 +1,40 @@
 import QtQuick
 
-// Fills its parent with liquid glass. `backdrop` is a picture of the screen without the dock.
+// Fills its parent with liquid glass. `backdrop` is a picture of the screen without the dock, and
+// `picture` the item it was taken from, lined up with the screen.
 ShaderEffect {
+    id: glass
+
     required property var backdrop
-    required property point place // where the parent is on that picture
+    required property Item picture
+    // Anything that moves or turns the glass, so where it sits on the picture is worked out again
+    property var watch
     property real radius: parent.radius
     property color tint
     property real tintAmount: 0.3
 
     readonly property real margin: 22
-    readonly property real bezel: Math.min(18, parent.height * 0.42)
+    readonly property real bezel: Math.min(18, Math.min(parent.width, parent.height) * 0.42)
     readonly property real bend: bezel * 1.9
     property real blur: 7
     readonly property size size: Qt.size(width, height)
     readonly property size area: Qt.size(backdrop.width, backdrop.height)
-    readonly property point origin: Qt.point(place.x - margin, place.y - margin)
+
+    // Where this item's corner and axes land on the picture
+    readonly property var placed: {
+        watch;
+        x;
+        y;
+        width;
+        height;
+        const o = mapToItem(picture, 0, 0);
+        const ox = mapToItem(picture, 1, 0);
+        const oy = mapToItem(picture, 0, 1);
+        return { origin: o, x: Qt.point(ox.x - o.x, ox.y - o.y), y: Qt.point(oy.x - o.x, oy.y - o.y) };
+    }
+    readonly property point origin: placed.origin
+    readonly property point axisX: placed.x
+    readonly property point axisY: placed.y
 
     x: -margin
     y: -margin
