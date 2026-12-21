@@ -47,6 +47,9 @@ struct Config {
     icon_size: f32,
     magnification: f32,
     glass: bool,
+    /// Glass that follows every movement behind it. Windows can only allow that by leaving the dock out of
+    /// screen sharing, recordings and screenshots as well.
+    live_glass: bool,
     /// How strongly the glass is tinted, or how solid the dock is without it
     opacity: f32,
     stay: Stay,
@@ -55,7 +58,7 @@ struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { pinned: Vec::new(), icon_size: 50.0, magnification: 1.6, glass: true, opacity: 0.25, stay: Stay::Dodge, recycle_bin: true }
+        Self { pinned: Vec::new(), icon_size: 50.0, magnification: 1.6, glass: true, live_glass: false, opacity: 0.25, stay: Stay::Dodge, recycle_bin: true }
     }
 }
 
@@ -178,8 +181,11 @@ struct Dock {
     looked: Instant,
     pictured: Instant,
     behind: Option<(Picture, Picture, (f32, f32))>,
-    /// Whether the dock is left out of pictures of the screen, so the glass can be live
-    unseen: bool,
+    /// Whether Windows can leave the dock out of pictures of the screen; from Windows 10 2004
+    can_hide: bool,
+    /// Where windows were when last looked at, and whether they have changed since the glass was pictured
+    placed: Vec<(isize, [i32; 4], bool)>,
+    stale: bool,
     dirty: bool,
     room: i32,
     room_bottom: i32,
@@ -263,8 +269,19 @@ impl Dock {
         ((config.icon_size * config.magnification.max(1.0) + 24.0 + 8.0 + 120.0) * scale) as i32
     }
 
+    fn live(&self) -> bool {
+        self.config.glass && self.config.live_glass && self.can_hide
+    }
+
+    fn hide_from_pictures(&self, yes: bool) {
+        unsafe {
+            let _ = SetWindowDisplayAffinity(self.hwnd, if yes { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+        }
+    }
+
     /// Finds the screen and makes the window fit it
     fn place(&mut self) {
+        self.hide_from_pictures(self.live());
         unsafe {
             let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
             let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -523,6 +540,9 @@ impl Dock {
                 m.push(("Hide until I reach for it".into(), c.stay == Stay::Hide, Act::Set(|c| c.stay = Stay::Hide)));
                 m.push(gap());
                 m.push(("Liquid Glass".into(), c.glass, Act::Set(|c| (c.glass, c.opacity) = (true, 0.25))));
+                if c.glass && self.can_hide {
+                    m.push(("Live Glass (hides the dock from screen sharing)".into(), c.live_glass, Act::Set(|c| c.live_glass = !c.live_glass)));
+                }
                 m.push(("See-Through".into(), !c.glass && c.opacity < 1.0, Act::Set(|c| (c.glass, c.opacity) = (false, 0.65))));
                 m.push(("Solid".into(), !c.glass && c.opacity >= 1.0, Act::Set(|c| (c.glass, c.opacity) = (false, 1.0))));
                 m.push(gap());
@@ -591,6 +611,11 @@ impl Dock {
             if self.query.is_empty() && self.drag.is_none() {
                 self.refresh_items();
             }
+        }
+        let placed = desktop::placed(&self.windows);
+        if placed != self.placed {
+            self.placed = placed;
+            self.stale = true;
         }
         let full = desktop::bin_count() > 0;
         let theme = desktop::theme();
@@ -709,8 +734,8 @@ impl Dock {
             }
         }
         if self.slide > 0.0 {
-            // Without being left out of pictures, only before it has slid in
-            if self.config.glass && self.pictured.elapsed() > Duration::from_millis(33) && (self.unseen || self.behind.is_none()) {
+            let wait = if self.live() || self.behind.is_none() { 33 } else { 300 };
+            if self.config.glass && self.pictured.elapsed() > Duration::from_millis(wait) && (self.live() || self.behind.is_none() || self.stale && self.can_hide) {
                 self.look_behind();
             }
             if self.dirty {
@@ -731,6 +756,7 @@ impl Dock {
 
     fn look_behind(&mut self) {
         self.pictured = Instant::now();
+        self.stale = false;
         let busy = self.hot().is_some() || self.keys;
         let g = self.geometry();
         let pill = Rect::new(g.left - self.pad(), self.resting_area().y, g.width + self.pad() * 2.0, self.pill_height());
@@ -738,10 +764,24 @@ impl Dock {
         if busy {
             r = r.joined(&Rect::new(r.x - 80.0 * self.scale, 0.0, r.w + 160.0 * self.scale, self.sheet.h as f32));
         }
+        if !self.live() {
+            // A picture that is kept has to do for names, search and a wider dock too
+            r = Rect::new(0.0, 0.0, self.sheet.w as f32, self.sheet.h as f32);
+        }
         let x = r.x.max(0.0).floor();
         let r = Rect::new(x, r.y.max(0.0).floor(), (r.x + r.w).min(self.sheet.w as f32) - x, self.sheet.h as f32 - r.y.max(0.0).floor());
         let on_screen = Rect::new(r.x + self.at.left as f32, r.y + self.at.top as f32, r.w, r.h);
-        if let Some(p) = desktop::behind(&mut self.capture, &on_screen) {
+        // Out of sight of pictures only for as long as this one takes
+        let step_aside = !self.live() && self.can_hide;
+        if step_aside {
+            self.hide_from_pictures(true);
+            desktop::wait_for_screen();
+        }
+        let picture = desktop::behind(&mut self.capture, &on_screen);
+        if step_aside {
+            self.hide_from_pictures(false);
+        }
+        if let Some(p) = picture {
             let half = p.halved();
             // Nothing to draw again if nothing behind has changed
             if self.behind.as_ref().is_some_and(|b| b.0.px == half.px && b.2 == (r.x, r.y)) {
@@ -1040,8 +1080,7 @@ pub fn run() -> Result<()> {
         let class = WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: instance.into(), lpszClassName: w!("lowdock"), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
         RegisterClassW(&class);
         let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("lowdock"), w!("lowdock"), WS_POPUP, 0, 0, 10, 10, None, None, Some(instance.into()), None)?;
-        // LOWDOCK_SEEN lets pictures of the dock be taken, at the cost of the glass being still
-        let unseen = std::env::var_os("LOWDOCK_SEEN").is_none() && SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
+        let can_hide = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE).is_ok();
         let _ = RegisterHotKey(Some(hwnd), HOTKEY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'D' as u32);
 
         // The Start menu can take seconds to read
@@ -1090,7 +1129,9 @@ pub fn run() -> Result<()> {
             looked: now,
             pictured: now,
             behind: None,
-            unseen,
+            can_hide,
+            placed: Vec::new(),
+            stale: false,
             dirty: true,
             room: 0,
             room_bottom: 0,

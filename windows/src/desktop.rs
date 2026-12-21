@@ -254,6 +254,27 @@ pub fn in_the_way(windows: &[Window], area: &RECT, screen: &RECT) -> (bool, bool
     (over, full)
 }
 
+/// Where windows are, in which order, and whether they are minimised, to notice when that changes
+pub fn placed(windows: &[Window]) -> Vec<(isize, [i32; 4], bool)> {
+    let front = unsafe { GetForegroundWindow() }.0 as isize;
+    let mut all: Vec<_> = windows
+        .iter()
+        .map(|w| {
+            let r = bounds(w.hwnd());
+            (w.handle, [r.left, r.top, r.right, r.bottom], unsafe { IsIconic(w.hwnd()).as_bool() })
+        })
+        .collect();
+    all.push((front, [0; 4], false));
+    all
+}
+
+/// Until what was just asked for has reached the screen
+pub fn wait_for_screen() {
+    for _ in 0..2 {
+        let _ = unsafe { DwmFlush() };
+    }
+}
+
 fn from_bitmap(bitmap: HBITMAP) -> Option<Picture> {
     unsafe {
         let mut b = BITMAP::default();

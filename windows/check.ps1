@@ -43,6 +43,16 @@ $after = ([System.Windows.Forms.Screen]::AllScreens | Where-Object Primary).Work
 "Room for windows ended at $before, now at $after"
 Picture "rest"
 
+# Another window behind it, which the glass should pick up by itself
+$cover = New-Object System.Windows.Forms.Form
+$cover.FormBorderStyle = "None"; $cover.StartPosition = "Manual"; $cover.BackColor = "OrangeRed"; $cover.Text = "cover"
+$cover.Bounds = New-Object System.Drawing.Rectangle 0, 600, ([int]($screen.Bounds.Width / 2)), 120
+$cover.Show(); $cover.Refresh()
+for ($i = 0; $i -lt 20; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
+Picture "covered"
+$cover.Close(); [System.Windows.Forms.Application]::DoEvents()
+Start-Sleep 1
+
 $x = [int]($screen.Bounds.Width / 2) - 60
 [void][W]::SetCursorPos($x, $before - 45)
 Start-Sleep 1

@@ -24,8 +24,6 @@ jobs:
       - run: cargo build --release --locked
       - name: Run it and take pictures
         run: ./check.ps1
-        env:
-          LOWDOCK_SEEN: 1 # or the dock would be left out of the pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:

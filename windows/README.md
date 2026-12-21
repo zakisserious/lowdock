@@ -7,7 +7,8 @@ may warn about an unknown app; **More info**, then **Run anyway** gets past that
 
 **An early version.** It is checked on Windows Server 2025 by GitHub, but nobody has lived with it on a PC yet.
 
-- Liquid glass, live: Windows 10 (2004) and later can leave the dock out of its own picture of the screen
+- Liquid glass that picks up what is behind it as windows change. There is a fully live setting too, but Windows then
+  leaves the dock out of screen sharing, recordings and screenshots
 - Starts with the apps on your taskbar; drag to reorder, drag off to remove
 - Stays out until a window is in the way, always, or only when you reach for the edge
 - Ctrl+Alt+D and type: apps, open windows, sums, the web
