@@ -7,6 +7,7 @@ public static class W {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -66,6 +67,22 @@ Start-Sleep -Milliseconds 700
 foreach ($c in "note".ToCharArray()) { [void][W]::PostMessage($h, 0x0102, [IntPtr][int]$c, [IntPtr]0) }
 Start-Sleep -Milliseconds 700
 Picture "search"
+
+# Again with nothing else on the screen, for the README
+[void][W]::PostMessage($h, 0x0100, [IntPtr]27, [IntPtr]0)
+[void][W]::PostMessage($h, 0x0100, [IntPtr]27, [IntPtr]0)
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Id -ne $dock.Id } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 6) }
+Start-Sleep 2
+[void][W]::SetCursorPos($x, $before - 45)
+Start-Sleep 1
+Picture "clean-pointer"
+[void][W]::SetCursorPos(20, 300)
+Start-Sleep 1
+[void][W]::PostMessage($h, 0x0312, [IntPtr]1, [IntPtr]0)
+Start-Sleep -Milliseconds 700
+foreach ($c in "(12+8)*3.5".ToCharArray()) { [void][W]::PostMessage($h, 0x0102, [IntPtr][int]$c, [IntPtr]0) }
+Start-Sleep -Milliseconds 900
+Picture "clean-search"
 
 $dock.Refresh()
 if ($dock.HasExited) { throw "It stopped while in use: $($dock.ExitCode)" }
