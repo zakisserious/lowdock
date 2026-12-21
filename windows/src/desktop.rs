@@ -1,0 +1,529 @@
+//! What there is on this computer: installed apps, open windows, icons, and what is behind the dock.
+
+use crate::canvas::{Picture, Rect};
+use std::{collections::HashMap, ffi::c_void, path::Path};
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        Storage::FileSystem::WIN32_FIND_DATAW,
+        System::{Com::*, DataExchange::*, Memory::*, Registry::*, Threading::*},
+        UI::{Shell::PropertiesSystem::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn text(buffer: &[u16]) -> String {
+    String::from_utf16_lossy(&buffer[..buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len())])
+}
+
+/// An app that can be opened. `path` is a shortcut, a program, or shell:AppsFolder\<id>.
+#[derive(Clone, Debug, Default)]
+pub struct App {
+    pub name: String,
+    pub path: String,
+    /// The program behind it, in lower case, to match its windows
+    pub program: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    pub handle: isize,
+    pub title: String,
+    /// The program, or shell:AppsFolder\<id> for an app from the Store, in lower case
+    pub program: String,
+    pub path: String,
+}
+
+impl Window {
+    pub fn hwnd(&self) -> HWND {
+        HWND(self.handle as *mut c_void)
+    }
+}
+
+/// Where a shortcut leads
+fn target(link: &str) -> Option<String> {
+    unsafe {
+        let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let file: IPersistFile = shell.cast().ok()?;
+        file.Load(PCWSTR(wide(link).as_ptr()), STGM_READ).ok()?;
+        let mut out = [0u16; 1024];
+        shell.GetPath(&mut out, std::ptr::null_mut::<WIN32_FIND_DATAW>(), 0).ok()?;
+        Some(text(&out)).filter(|t| !t.is_empty())
+    }
+}
+
+pub fn app_from(path: &str) -> App {
+    let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let program = if path.to_lowercase().ends_with(".lnk") { target(path).unwrap_or_default() } else { path.to_string() };
+    App { name: stem, path: path.to_string(), program: program.to_lowercase() }
+}
+
+/// Whether two programs are the same one. Windows keeps copies of its own in more than one place.
+pub fn same(a: &str, b: &str) -> bool {
+    let name = |p: &str| p.rsplit('\\').next().unwrap_or_default().to_string();
+    let own = |p: &str| p.starts_with("c:\\windows\\");
+    !a.is_empty() && (a == b || own(a) && own(b) && name(a) == name(b))
+}
+
+fn folder(id: &GUID) -> Option<String> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        s
+    }
+}
+
+fn links(dir: &Path, deep: u32, out: &mut Vec<App>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            if deep > 0 {
+                links(&path, deep - 1, out);
+            }
+        } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
+            let app = app_from(&path.to_string_lossy());
+            let name = app.name.to_lowercase();
+            if !["uninstall", "readme", "release notes", "website"].iter().any(|w| name.contains(w)) {
+                out.push(app);
+            }
+        }
+    }
+}
+
+/// What the Start menu has, and apps from the Store
+pub fn installed() -> Vec<App> {
+    let mut all = Vec::new();
+    for id in [&FOLDERID_Programs, &FOLDERID_CommonPrograms] {
+        if let Some(dir) = folder(id) {
+            links(Path::new(&dir), 4, &mut all);
+        }
+    }
+    unsafe {
+        let store = || -> Result<Vec<App>> {
+            let item: IShellItem = SHCreateItemFromParsingName(w!("shell:AppsFolder"), None)?;
+            let list: IEnumShellItems = item.BindToHandler(None, &BHID_EnumItems)?;
+            let mut out = Vec::new();
+            loop {
+                let mut one = [None];
+                let mut got = 0;
+                if list.Next(&mut one, Some(&mut got)).is_err() || got == 0 {
+                    break;
+                }
+                let Some(i) = one[0].take() else { break };
+                let get = |kind| -> Result<String> {
+                    let p = i.GetDisplayName(kind)?;
+                    let s = p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(p.0 as *const c_void));
+                    Ok(s)
+                };
+                let (name, id) = (get(SIGDN_NORMALDISPLAY)?, get(SIGDN_PARENTRELATIVEPARSING)?);
+                // Store apps are <family>!<app>; the rest are in the Start menu already
+                if id.contains('!') {
+                    let path = format!("shell:AppsFolder\\{id}");
+                    out.push(App { name, program: path.to_lowercase(), path });
+                }
+            }
+            Ok(out)
+        };
+        all.extend(store().unwrap_or_default());
+    }
+    all.sort_by_key(|a| (a.name.to_lowercase(), a.path.clone()));
+    all.dedup_by_key(|a| a.name.to_lowercase());
+    all
+}
+
+/// Apps on the taskbar, to start with
+pub fn taskbar() -> Vec<App> {
+    let mut all = Vec::new();
+    if let Some(dir) = folder(&FOLDERID_RoamingAppData) {
+        links(&Path::new(&dir).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"), 0, &mut all);
+    }
+    let explorer = "C:\\Windows\\explorer.exe";
+    if !all.iter().any(|a| a.program.ends_with("explorer.exe")) && Path::new(explorer).exists() {
+        all.insert(0, App { name: "File Explorer".into(), ..app_from(explorer) });
+    }
+    all
+}
+
+pub fn config_dir() -> std::path::PathBuf {
+    Path::new(&folder(&FOLDERID_RoamingAppData).unwrap_or_else(|| ".".into())).join("lowdock")
+}
+
+/// The bounds that are drawn, without the invisible border Windows adds for resizing
+pub fn bounds(h: HWND) -> RECT {
+    let mut r = RECT::default();
+    unsafe {
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut c_void, size_of::<RECT>() as u32).is_err() {
+            let _ = GetWindowRect(h, &mut r);
+        }
+    }
+    r
+}
+
+fn cloaked(h: HWND) -> bool {
+    let mut c = 0u32;
+    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut c as *mut _ as *mut c_void, 4).is_ok() && c != 0 }
+}
+
+fn program_of(h: HWND) -> Option<String> {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut out = [0u16; 1024];
+        let mut n = out.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(out.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(process);
+        ok.ok()?;
+        Some(text(&out))
+    }
+}
+
+/// PKEY_AppUserModel_ID, which says which Store app a window belongs to
+fn store_id(h: HWND) -> Option<String> {
+    const KEY: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
+        let v = store.GetValue(&KEY).ok()?;
+        Some(v.to_string()).filter(|s| s.contains('!'))
+    }
+}
+
+/// Open windows that would be on the taskbar, oldest known first
+pub fn windows(known: &[Window]) -> Vec<Window> {
+    unsafe extern "system" fn each(h: HWND, out: LPARAM) -> BOOL {
+        unsafe {
+            let style = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+            let app = style & WS_EX_APPWINDOW.0 != 0;
+            if IsWindowVisible(h).as_bool() && (!owned || app) && (style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0 || app) && !cloaked(h) {
+                (*(out.0 as *mut Vec<HWND>)).push(h);
+            }
+        }
+        true.into()
+    }
+    let mut found: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)) };
+
+    let mut all: Vec<Window> = Vec::new();
+    for h in found {
+        let mut title = [0u16; 512];
+        unsafe { GetWindowTextW(h, &mut title) };
+        let title = text(&title);
+        if title.is_empty() {
+            continue;
+        }
+        // Working out the program is the slow part, and it can't change
+        if let Some(w) = known.iter().find(|w| w.handle == h.0 as isize) {
+            all.push(Window { title, ..w.clone() });
+            continue;
+        }
+        let Some(mut path) = program_of(h) else { continue };
+        if path.to_lowercase().ends_with("applicationframehost.exe") {
+            let Some(id) = store_id(h) else { continue };
+            path = format!("shell:AppsFolder\\{id}");
+        }
+        all.push(Window { handle: h.0 as isize, title, program: path.to_lowercase(), path });
+    }
+    all.sort_by_key(|w| known.iter().position(|k| k.handle == w.handle).unwrap_or(usize::MAX));
+    all
+}
+
+/// Whether a window in view is over part of the screen, and whether one covers a whole screen
+pub fn in_the_way(windows: &[Window], area: &RECT, screen: &RECT) -> (bool, bool) {
+    let (mut over, mut full) = (false, false);
+    for w in windows {
+        if unsafe { IsIconic(w.hwnd()).as_bool() || !IsWindowVisible(w.hwnd()).as_bool() } {
+            continue;
+        }
+        let r = bounds(w.hwnd());
+        over |= r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
+        let front = unsafe { GetForegroundWindow() } == w.hwnd();
+        full |= front && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom;
+    }
+    (over, full)
+}
+
+fn from_bitmap(bitmap: HBITMAP) -> Option<Picture> {
+    unsafe {
+        let mut b = BITMAP::default();
+        if GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut c_void)) == 0 || b.bmWidth <= 0 {
+            return None;
+        }
+        let mut p = Picture::new(b.bmWidth as usize, b.bmHeight.unsigned_abs() as usize);
+        let mut info = header(p.w as i32, p.h as i32);
+        let dc = GetDC(None);
+        let n = GetDIBits(dc, bitmap, 0, p.h as u32, Some(p.px.as_mut_ptr() as *mut c_void), &mut info, DIB_RGB_COLORS);
+        ReleaseDC(None, dc);
+        if n == 0 {
+            return None;
+        }
+        if p.px.iter().all(|c| *c == [0; 4]) {
+            return None;
+        }
+        if p.px.iter().all(|c| c[3] == 0) {
+            p.px.iter_mut().for_each(|c| c[3] = 255); // an icon from before there was alpha
+        }
+        for c in &mut p.px {
+            for i in 0..3 {
+                c[i] = c[i].min(c[3]);
+            }
+        }
+        Some(p)
+    }
+}
+
+pub fn icon(path: &str, size: i32) -> Option<Picture> {
+    unsafe {
+        let item: Result<IShellItemImageFactory> = SHCreateItemFromParsingName(PCWSTR(wide(path).as_ptr()), None);
+        if let Ok(bitmap) = item.and_then(|i| i.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)) {
+            let p = from_bitmap(bitmap);
+            let _ = DeleteObject(bitmap.into());
+            if p.is_some() {
+                return p;
+            }
+        }
+        // Out of the program itself, at its largest
+        let mut file = [0u16; 260];
+        let from = wide(path);
+        if from.len() <= file.len() && (path.to_lowercase().ends_with(".exe") || path.to_lowercase().ends_with(".ico")) {
+            file[..from.len()].copy_from_slice(&from);
+            let mut icons = [HICON::default()];
+            let n = PrivateExtractIconsW(&file, 0, size, size, Some(&mut icons), None, 0);
+            if n != 0 && n != u32::MAX && !icons[0].is_invalid() {
+                let p = from_icon(icons[0]);
+                let _ = DestroyIcon(icons[0]);
+                if p.is_some() {
+                    return p;
+                }
+            }
+        }
+        // As a plain icon
+        let mut info = SHFILEINFOW::default();
+        let got = SHGetFileInfoW(PCWSTR(wide(path).as_ptr()), Default::default(), Some(&mut info), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
+        if got == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let p = from_icon(info.hIcon);
+        let _ = DestroyIcon(info.hIcon);
+        p
+    }
+}
+
+fn from_icon(icon: HICON) -> Option<Picture> {
+    unsafe {
+        let mut i = ICONINFO::default();
+        GetIconInfo(icon, &mut i).ok()?;
+        let p = from_bitmap(i.hbmColor);
+        let _ = DeleteObject(i.hbmColor.into());
+        let _ = DeleteObject(i.hbmMask.into());
+        p
+    }
+}
+
+/// The Recycle Bin, empty or full
+pub fn bin(full: bool) -> Option<Picture> {
+    unsafe {
+        let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..Default::default() };
+        SHGetStockIconInfo(if full { SIID_RECYCLERFULL } else { SIID_RECYCLER }, SHGSI_ICON | SHGSI_SYSICONINDEX, &mut info).ok()?;
+        // The system's own list has it at 256 pixels
+        let big: Result<IImageList> = SHGetImageList(SHIL_JUMBO as i32);
+        let p = big.and_then(|l| l.GetIcon(info.iSysImageIndex, 0)).ok().and_then(|i| {
+            let p = from_icon(i);
+            let _ = DestroyIcon(i);
+            p
+        });
+        let p = p.or_else(|| from_icon(info.hIcon));
+        let _ = DestroyIcon(info.hIcon);
+        p
+    }
+}
+
+use windows::Win32::UI::Controls::IImageList;
+
+pub fn bin_count() -> i64 {
+    let mut q = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe { SHQueryRecycleBinW(None, &mut q).map(|_| q.i64NumItems).unwrap_or(0) }
+}
+
+pub fn open(path: &str) {
+    unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(wide(path).as_ptr()), None, None, SW_SHOWNORMAL);
+    }
+}
+
+pub fn go_to(w: &Window) {
+    unsafe {
+        if IsIconic(w.hwnd()).as_bool() {
+            let _ = ShowWindow(w.hwnd(), SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(w.hwnd());
+    }
+}
+
+pub fn copy(owner: HWND, s: &str) {
+    unsafe {
+        let data = wide(s);
+        if OpenClipboard(Some(owner)).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2) {
+            let to = GlobalLock(mem) as *mut u16;
+            if !to.is_null() {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), to, data.len());
+                let _ = GlobalUnlock(mem);
+                const CF_UNICODETEXT: u32 = 13;
+                let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0)));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+fn registry(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let (mut v, mut n) = (0u32, 4u32);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut c_void), Some(&mut n)).is_ok().then_some(v) }
+}
+
+/// Whether apps are light, and the accent colour
+pub fn theme() -> (bool, u32) {
+    let light = registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme")) == Some(1);
+    // Stored as alpha, blue, green, red
+    let a = registry(w!("Software\\Microsoft\\Windows\\DWM"), w!("AccentColor")).unwrap_or(0xffd47800);
+    (light, (a & 0xff) << 16 | a & 0xff00 | a >> 16 & 0xff)
+}
+
+const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+
+pub fn starts_at_login() -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"), RRF_RT_REG_SZ, None, None, None).is_ok() }
+}
+
+pub fn start_at_login(yes: bool) {
+    unsafe {
+        if !yes {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"));
+        } else if let Ok(exe) = std::env::current_exe() {
+            let v = wide(&format!("\"{}\"", exe.display()));
+            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"), REG_SZ.0, Some(v.as_ptr() as *const c_void), v.len() as u32 * 2);
+        }
+    }
+}
+
+fn header(w: i32, h: i32) -> BITMAPINFO {
+    BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    }
+}
+
+/// A picture that Windows can also draw in
+pub struct Sheet {
+    pub dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut [u8; 4],
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Sheet {
+    pub fn new(w: usize, h: usize) -> Result<Self> {
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(Some(dc), &header(w as i32, h as i32), DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let old = SelectObject(dc, bitmap.into());
+            Ok(Self { dc, bitmap, old, bits: bits as *mut [u8; 4], w, h })
+        }
+    }
+
+    pub fn pixels(&mut self) -> &mut [[u8; 4]] {
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts_mut(self.bits, self.w * self.h)
+        }
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+/// What is on the screen here. The dock asks to be left out of pictures, so it isn't in them.
+pub fn behind(sheet: &mut Option<Sheet>, r: &Rect) -> Option<Picture> {
+    let (w, h) = (r.w as usize & !1, r.h as usize & !1);
+    if sheet.as_ref().is_none_or(|s| s.w != w || s.h != h) {
+        *sheet = Sheet::new(w.max(2), h.max(2)).ok();
+    }
+    let s = sheet.as_mut()?;
+    unsafe {
+        let screen = GetDC(None);
+        let ok = BitBlt(s.dc, 0, 0, w as i32, h as i32, Some(screen), r.x as i32, r.y as i32, SRCCOPY);
+        ReleaseDC(None, screen);
+        ok.ok()?;
+    }
+    let mut p = Picture { w, h, px: s.pixels().to_vec() };
+    p.px.iter_mut().for_each(|c| c[3] = 255);
+    Some(p)
+}
+
+/// Words as pictures of ink, kept as they are needed every frame
+#[derive(Default)]
+pub struct Words(HashMap<(String, i32, i32), std::rc::Rc<Picture>>);
+
+impl Words {
+    pub fn get(&mut self, s: &str, size: f32, weight: i32) -> std::rc::Rc<Picture> {
+        let key = (s.to_string(), size.round() as i32, weight);
+        if let Some(p) = self.0.get(&key) {
+            return p.clone();
+        }
+        if self.0.len() > 200 {
+            self.0.clear();
+        }
+        let p = std::rc::Rc::new(Self::draw(s, key.1, weight).unwrap_or_else(|| Picture::new(1, 1)));
+        self.0.insert(key, p.clone());
+        p
+    }
+
+    fn draw(s: &str, size: i32, weight: i32) -> Option<Picture> {
+        unsafe {
+            let font = CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+            let mut line: Vec<u16> = s.encode_utf16().collect();
+            let probe = Sheet::new(1, 1).ok()?;
+            let old = SelectObject(probe.dc, font.into());
+            let mut r = RECT::default();
+            DrawTextW(probe.dc, &mut line, &mut r, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
+            SelectObject(probe.dc, old);
+            let mut sheet = Sheet::new(r.right.clamp(1, 4000) as usize, r.bottom.clamp(1, 400) as usize).ok()?;
+            let old = SelectObject(sheet.dc, font.into());
+            SetBkMode(sheet.dc, TRANSPARENT);
+            SetTextColor(sheet.dc, COLORREF(0xffffff));
+            DrawTextW(sheet.dc, &mut line, &mut r, DT_NOPREFIX | DT_SINGLELINE);
+            SelectObject(sheet.dc, old);
+            let _ = DeleteObject(font.into());
+            let mut p = Picture::new(sheet.w, sheet.h);
+            for (to, from) in p.px.iter_mut().zip(sheet.pixels().iter()) {
+                *to = [from[1]; 4];
+            }
+            Some(p)
+        }
+    }
+}

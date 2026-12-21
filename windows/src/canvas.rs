@@ -1,0 +1,317 @@
+//! Drawing into a picture with premultiplied blue, green, red, alpha pixels, which is what a layered
+//! window takes, and the glass itself.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn holds(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
+    pub fn grown(&self, by: f32) -> Self {
+        Self::new(self.x - by, self.y - by, self.w + by * 2.0, self.h + by * 2.0)
+    }
+
+    pub fn joined(&self, o: &Self) -> Self {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Self::new(x, y, (self.x + self.w).max(o.x + o.w) - x, (self.y + self.h).max(o.y + o.h) - y)
+    }
+}
+
+/// Straight colour, 0 to 1
+#[derive(Clone, Copy, Debug)]
+pub struct Colour(pub f32, pub f32, pub f32, pub f32);
+
+impl Colour {
+    pub fn hex(rgb: u32) -> Self {
+        let c = |shift: u32| ((rgb >> shift) & 255) as f32 / 255.0;
+        Self(c(16), c(8), c(0), 1.0)
+    }
+
+    pub fn alpha(self, a: f32) -> Self {
+        Self(self.0, self.1, self.2, a)
+    }
+}
+
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<[u8; 4]>,
+}
+
+impl Picture {
+    pub fn new(w: usize, h: usize) -> Self {
+        Self { w, h, px: vec![[0; 4]; w * h] }
+    }
+
+    fn at(&self, x: i32, y: i32) -> [f32; 4] {
+        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 {
+            return [0.0; 4];
+        }
+        self.px[y as usize * self.w + x as usize].map(f32::from)
+    }
+
+    /// Between pixels; clear outside
+    fn between(&self, x: f32, y: f32) -> [f32; 4] {
+        let (fx, fy) = (x.floor(), y.floor());
+        let (tx, ty) = (x - fx, y - fy);
+        let (ix, iy) = (fx as i32, fy as i32);
+        let (a, b, c, d) = (self.at(ix, iy), self.at(ix + 1, iy), self.at(ix, iy + 1), self.at(ix + 1, iy + 1));
+        std::array::from_fn(|i| (a[i] * (1.0 - tx) + b[i] * tx) * (1.0 - ty) + (c[i] * (1.0 - tx) + d[i] * tx) * ty)
+    }
+
+    /// As `between`, but repeating the edge outside
+    fn clamped(&self, x: f32, y: f32) -> [f32; 4] {
+        self.between(x.clamp(0.0, self.w as f32 - 1.001), y.clamp(0.0, self.h as f32 - 1.001))
+    }
+
+    /// Fits into a square of this many pixels, averaging
+    pub fn fitted(&self, size: usize) -> Self {
+        let mut out = Self::new(size, size);
+        let scale = self.w.max(self.h) as f32 / size as f32;
+        let (ox, oy) = ((size as f32 - self.w as f32 / scale) / 2.0, (size as f32 - self.h as f32 / scale) / 2.0);
+        let n = (scale.ceil() as usize).max(1);
+        for y in 0..size {
+            for x in 0..size {
+                let mut sum = [0.0f32; 4];
+                for j in 0..n {
+                    for i in 0..n {
+                        let at = |v: usize, k: usize, o: f32| (v as f32 - o + (k as f32 + 0.5) / n as f32) * scale - 0.5;
+                        let p = self.between(at(x, i, ox), at(y, j, oy));
+                        (0..4).for_each(|c| sum[c] += p[c]);
+                    }
+                }
+                out.px[y * size + x] = sum.map(|v| (v / (n * n) as f32 + 0.5) as u8);
+            }
+        }
+        out
+    }
+
+    /// Half the size
+    pub fn halved(&self) -> Self {
+        let (w, h) = ((self.w / 2).max(1), (self.h / 2).max(1));
+        let mut out = Self::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let (x0, y0) = (x * 2, y * 2);
+                let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+                let four = [self.px[y0 * self.w + x0], self.px[y0 * self.w + x1], self.px[y1 * self.w + x0], self.px[y1 * self.w + x1]];
+                out.px[y * w + x] = std::array::from_fn(|c| (four.iter().map(|p| p[c] as u32).sum::<u32>() / 4) as u8);
+            }
+        }
+        out
+    }
+
+    /// Three box blurs, which is close to a round one
+    pub fn blurred(&self, radius: usize) -> Self {
+        let mut a = Self { w: self.w, h: self.h, px: self.px.clone() };
+        for _ in 0..3 {
+            a = a.box_turned(radius).box_turned(radius);
+        }
+        a
+    }
+
+    /// Blurs along rows and swaps rows for columns, so doing it twice blurs both ways
+    fn box_turned(&self, radius: usize) -> Self {
+        let mut out = Self::new(self.h, self.w);
+        let n = (radius * 2 + 1) as u32;
+        for y in 0..self.h {
+            let row = &self.px[y * self.w..(y + 1) * self.w];
+            let get = |i: isize| row[i.clamp(0, self.w as isize - 1) as usize];
+            let mut sum = [0u32; 4];
+            for i in -(radius as isize)..=radius as isize {
+                let p = get(i);
+                (0..4).for_each(|c| sum[c] += p[c] as u32);
+            }
+            for x in 0..self.w {
+                out.px[x * self.h + y] = sum.map(|v| (v / n) as u8);
+                let (gone, come) = (get(x as isize - radius as isize), get(x as isize + radius as isize + 1));
+                (0..4).for_each(|c| sum[c] = sum[c] + come[c] as u32 - gone[c] as u32);
+            }
+        }
+        out
+    }
+}
+
+pub struct Canvas<'a> {
+    pub w: usize,
+    pub h: usize,
+    pub px: &'a mut [[u8; 4]],
+}
+
+/// How far outside a rounded rectangle a point is; below 0 inside. And which way is out.
+fn edge(r: &Rect, radius: f32, x: f32, y: f32) -> (f32, f32, f32) {
+    let (px, py) = (x - r.x - r.w / 2.0, y - r.y - r.h / 2.0);
+    let radius = radius.min(r.w / 2.0).min(r.h / 2.0);
+    let (qx, qy) = (px.abs() - r.w / 2.0 + radius, py.abs() - r.h / 2.0 + radius);
+    let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let d = out + qx.max(qy).min(0.0) - radius;
+    let (nx, ny) = if qx > 0.0 && qy > 0.0 {
+        (qx / out, qy / out)
+    } else if qx > qy {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    (d, nx * px.signum(), ny * py.signum())
+}
+
+fn smooth(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+impl Canvas<'_> {
+    pub fn clear(&mut self) {
+        self.px.fill([0; 4]);
+    }
+
+    /// Lays a premultiplied colour (0 to 255) over a pixel
+    fn over(&mut self, x: usize, y: usize, c: [f32; 4]) {
+        let p = &mut self.px[y * self.w + x];
+        let keep = 1.0 - c[3] / 255.0;
+        *p = std::array::from_fn(|i| (p[i] as f32 * keep + c[i] + 0.5).clamp(0.0, 255.0) as u8);
+    }
+
+    fn each(&mut self, r: &Rect, mut f: impl FnMut(f32, f32) -> Option<[f32; 4]>) {
+        let (x0, y0) = (r.x.floor().max(0.0) as usize, r.y.floor().max(0.0) as usize);
+        let (x1, y1) = (((r.x + r.w).ceil().max(0.0) as usize).min(self.w), ((r.y + r.h).ceil().max(0.0) as usize).min(self.h));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if let Some(c) = f(x as f32 + 0.5, y as f32 + 0.5) {
+                    self.over(x, y, c);
+                }
+            }
+        }
+    }
+
+    pub fn round(&mut self, r: Rect, radius: f32, colour: Colour) {
+        self.each(&r, |x, y| {
+            let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0) * colour.3;
+            (a > 0.0).then(|| [colour.2 * a, colour.1 * a, colour.0 * a, a].map(|v| v * 255.0))
+        });
+    }
+
+    pub fn outline(&mut self, r: Rect, radius: f32, width: f32, colour: Colour) {
+        self.each(&r, |x, y| {
+            let d = edge(&r, radius, x, y).0;
+            let a = (0.5 - d).clamp(0.0, 1.0).min((d + width + 0.5).clamp(0.0, 1.0)) * colour.3;
+            (a > 0.0).then(|| [colour.2 * a, colour.1 * a, colour.0 * a, a].map(|v| v * 255.0))
+        });
+    }
+
+    pub fn shadow(&mut self, r: Rect, radius: f32, size: f32) {
+        self.each(&r.grown(size), |x, y| {
+            let d = edge(&r, radius, x, y).0;
+            let a = 0.30 * (1.0 - (d - 1.0).max(0.0) / size).max(0.0).powi(3) * (d + 0.5).clamp(0.0, 1.0);
+            (a > 0.002).then(|| [0.0, 0.0, 0.0, a * 255.0])
+        });
+    }
+
+    pub fn picture(&mut self, p: &Picture, r: Rect, opacity: f32) {
+        let (sx, sy) = (p.w as f32 / r.w, p.h as f32 / r.h);
+        // More than one sample a pixel when shrinking, or edges sparkle as icons grow
+        let n = if sx > 1.2 { 2 } else { 1 };
+        self.each(&r, |x, y| {
+            let mut sum = [0.0f32; 4];
+            for j in 0..n {
+                for i in 0..n {
+                    let off = |k: usize| (k as f32 + 0.5) / n as f32 - 0.5;
+                    let c = p.between((x + off(i) - r.x) * sx - 0.5, (y + off(j) - r.y) * sy - 0.5);
+                    (0..4).for_each(|k| sum[k] += c[k]);
+                }
+            }
+            (sum[3] > 0.0).then(|| sum.map(|v| v * opacity / (n * n) as f32))
+        });
+    }
+
+    /// A picture whose alpha is how much of `colour` to lay down
+    pub fn ink(&mut self, p: &Picture, x: f32, y: f32, colour: Colour) {
+        let (x, y) = (x.round(), y.round());
+        self.each(&Rect::new(x, y, p.w as f32, p.h as f32), |px, py| {
+            let a = p.at((px - x) as i32, (py - y) as i32)[3] / 255.0 * colour.3;
+            (a > 0.0).then(|| [colour.2 * a, colour.1 * a, colour.0 * a, a].map(|v| v * 255.0))
+        });
+    }
+
+    /// Liquid glass, as in glass.frag: the rim bends what is behind like a lens, splits its colours a
+    /// little and catches the light, and the middle is blurred and tinted. `sharp` and `soft` are half
+    /// size pictures of what is behind, whose corner is at `from` on this canvas.
+    pub fn glass(&mut self, r: Rect, radius: f32, sharp: &Picture, soft: &Picture, from: (f32, f32), tint: Colour, amount: f32, scale: f32) {
+        let margin = 22.0 * scale;
+        self.shadow(r, radius, margin);
+        let bezel = (18.0 * scale).min(r.w.min(r.h) * 0.42);
+        let bend = bezel * 1.9;
+        self.each(&r, |x, y| {
+            let (d, nx, ny) = edge(&r, radius, x, y);
+            let inside = smooth(0.6, -0.6, d);
+            if inside <= 0.0 {
+                return None;
+            }
+            let t = (1.0 + d / bezel).clamp(0.0, 1.0);
+            let shift = (1.0 - (1.0 - t * t).max(0.0).sqrt()) * bend;
+            let look = |far: f32| {
+                let (u, v) = ((x - nx * shift * far - from.0) / 2.0 - 0.5, (y - ny * shift * far - from.1) / 2.0 - 0.5);
+                let (a, b) = (soft.clamped(u, v), if t > 0.0 { sharp.clamped(u, v) } else { [0.0; 4] });
+                let k = t * 0.65;
+                std::array::from_fn::<f32, 3, _>(|i| (a[i] * (1.0 - k) + b[i] * k) / 255.0)
+            };
+            // Red, green and blue bend by different amounts, but only where it shows
+            let mut c = look(1.0);
+            if t > 0.05 {
+                c = [look(1.14)[0], c[1], look(0.86)[2]];
+            }
+            let grey = c[2] * 0.2126 + c[1] * 0.7152 + c[0] * 0.0722;
+            let k = amount * (1.0 - 0.45 * t);
+            let facing = nx * -0.447 + ny * -0.894;
+            let rim = smooth(-2.2, -0.9, d) * (0.10 + 0.55 * facing.max(0.0).powf(1.5) + 0.28 * (-facing).max(0.0).powi(2));
+            let top = 0.05 * smooth(0.1, -1.0, (y - r.y - r.h / 2.0) / (r.h / 2.0));
+            let tint = [tint.2, tint.1, tint.0];
+            let c: [f32; 3] = std::array::from_fn(|i| {
+                let v = grey + (c[i] - grey) * 1.35;
+                (v * (1.0 - k) + tint[i] * k + rim + t * t * t * 0.07 + top).clamp(0.0, 1.0) * inside * 255.0
+            });
+            Some([c[0], c[1], c[2], inside * 255.0])
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blur_keeps_a_flat_colour() {
+        let p = Picture { w: 40, h: 20, px: vec![[10, 100, 200, 255]; 800] };
+        assert!(p.blurred(5).px.iter().all(|c| *c == [10, 100, 200, 255]));
+        assert_eq!((p.blurred(5).w, p.blurred(5).h), (40, 20));
+    }
+
+    #[test]
+    fn fitting_centres_and_keeps_shape() {
+        let p = Picture { w: 200, h: 100, px: vec![[255; 4]; 20000] };
+        let f = p.fitted(50);
+        assert_eq!(f.px[0], [0; 4]);
+        assert!(f.px[25 * 50 + 25][3] > 250);
+    }
+
+    #[test]
+    fn glass_is_solid_inside_and_clear_outside() {
+        let behind = Picture { w: 100, h: 50, px: vec![[80, 120, 40, 255]; 5000] };
+        let mut px = vec![[0u8; 4]; 200 * 100];
+        let mut c = Canvas { w: 200, h: 100, px: &mut px };
+        c.glass(Rect::new(50.0, 30.0, 100.0, 40.0), 12.0, &behind, &behind, (0.0, 0.0), Colour::hex(0), 0.0, 1.0);
+        assert_eq!(px[50 * 200 + 100][3], 255);
+        assert_eq!(px[0], [0; 4]);
+    }
+}
