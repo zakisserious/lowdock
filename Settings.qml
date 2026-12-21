@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Wayland
 
 // The Dock Settings popup. Changes show on the dock as they are made.
@@ -49,10 +48,11 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "quickshell-dock-settings"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
+    WlrLayershell.keyboardFocus: panel.shell.desk.name === "hyprland" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
 
     // Clicking anywhere else closes it
-    HyprlandFocusGrab {
+    Grab {
+        desk: panel.shell.desk
         active: panel.visible
         windows: [panel, panel.dock]
         onCleared: panel.dismissed()

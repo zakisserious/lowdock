@@ -1,7 +1,7 @@
 //@ pragma DefaultEnv QS_NO_RELOAD_POPUP=1
 pragma ComponentBehavior: Bound
 
-// macOS-style dock for Hyprland. Settings: ~/.config/lowdock/dock.json (applied on save).
+// A dock for Hyprland, KDE Plasma and other Wayland desktops. Settings: ~/.config/lowdock/dock.json (applied on save).
 // Colours come from Caelestia, matugen, pywal or dock.json; see "Settings and theme" below.
 // Rest the pointer on the edge of the screen it is on (bottom, left or right) to reveal it; move away to hide it.
 // See README.md for everything it does. add-app.py is the "Add an App" picker.
@@ -9,7 +9,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
@@ -25,18 +24,82 @@ ShellRoot {
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
     property var badges: ({}) // app id -> unread count
-    property var hiddenFrom: ({}) // window address -> workspace it was hidden from
-    readonly property var activeWindow: ToplevelManager.activeToplevel // the dock never takes focus
+    // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
+    // active, so keep to the last one meanwhile.
+    readonly property var activeWindow: desk.activeWindow ?? (keys || settingsOpen ? lastActive : null)
+    property var lastActive: null
     readonly property string home: Quickshell.env("HOME")
     readonly property string configDir: `${Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"}/lowdock`
     readonly property string trashDir: `${Quickshell.env("XDG_DATA_HOME") || home + "/.local/share"}/Trash`
+
+    // The desktop this runs on; see desktops/
+    readonly property var desk: deskLoader.item ?? noDesk
+
+    Connections {
+        target: root.desk
+
+        function onActiveWindowChanged(): void {
+            if (root.desk.activeWindow || !root.keys && !root.settingsOpen)
+                root.lastActive = root.desk.activeWindow;
+        }
+    }
+
+    // Until that has loaded
+    QtObject {
+        id: noDesk
+
+        readonly property string name: ""
+        readonly property var windows: []
+        readonly property var activeWindow: null
+        readonly property var focusedScreen: Quickshell.screens[0]
+        readonly property var attention: []
+        property bool watching
+
+        signal pictured(id: string, path: string)
+
+        function reservedOn(screen: var): var {
+            return [0, 0, 0, 0];
+        }
+
+        function placedOn(screen: var): var {
+            return null;
+        }
+
+        function covered(screen: var): bool {
+            return true;
+        }
+
+        function refresh(): void {}
+
+        function refreshScreens(): void {}
+    }
+
+    LazyLoader {
+        id: deskLoader
+
+        active: true
+        source: `desktops/${Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE") ? "Hyprland" : /KDE/i.test(Quickshell.env("XDG_CURRENT_DESKTOP") ?? "") ? "Plasma" : "Other"}.qml`
+    }
+
+    Binding {
+        target: root.desk
+        property: "watching"
+        value: root.open && config.glass || config.autoHide && config.showOnEmpty
+    }
+
+    Binding {
+        target: root.desk
+        property: "position"
+        value: config.position
+        when: root.desk.name === "other"
+    }
 
     // ---- Windows and slots ----
 
     readonly property var windowsByApp: {
         DesktopEntries.applications.values.length; // re-evaluate when entries (re)load
         const map = {};
-        for (const t of ToplevelManager.toplevels.values) {
+        for (const t of desk.windows) {
             if (!t.appId || config.ignored.includes(t.appId))
                 continue;
             const id = DesktopEntries.heuristicLookup(t.appId)?.id ?? t.appId;
@@ -94,7 +157,7 @@ ShellRoot {
         win.shoot();
         settleShot.restart();
         if (config.glass)
-            Hyprland.refreshToplevels();
+            desk.refresh();
         open = true;
     }
 
@@ -116,14 +179,28 @@ ShellRoot {
         open = false;
     }
 
-    // A screen with no windows in view, where the dock stays out until one opens. Ignored apps don't count:
-    // some keep an invisible window around.
+    // Whether a window in view on a screen is where the dock goes. Ignored apps don't count: some keep an
+    // invisible window around.
+    function blocked(screen: var): bool {
+        const placed = desk.covered(screen) ? null : desk.placedOn(screen);
+        if (!placed)
+            return true;
+        const r = desk.reservedOn(screen);
+        const deep = r[win.edge] + 8 + win.pillHeight;
+        const long = win.rowWidth + win.pad * 2;
+        const w = screen.width, h = screen.height;
+        const x = win.edge === 0 ? 0 : win.edge === 2 ? w - deep : (w + r[0] - r[2] - long) / 2;
+        const y = win.sideways ? (h + r[1] - r[3] - long) / 2 : h - deep;
+        const right = x + (win.sideways ? deep : long), bottom = y + (win.sideways ? long : deep);
+        return placed.some(p => !config.ignored.includes(p.appId) && (!p.known || p.fullscreen || p.x < right && p.x + p.width > x && p.y < bottom && p.y + p.height > y));
+    }
+
+    // A screen where nothing is in the dock's way, so it stays out
     readonly property ShellScreen restScreen: {
         if (!config.autoHide || !config.showOnEmpty)
             return null;
-        const empty = Hyprland.monitors.values.filter(m => m.activeWorkspace && !m.lastIpcObject.specialWorkspace?.name && !Hyprland.toplevels.values.some(t => t.workspace === m.activeWorkspace && !config.ignored.includes(t.wayland?.appId ?? t.lastIpcObject.class)));
-        const monitor = empty.find(m => open && m.name === win.screen?.name) ?? empty.find(m => m === Hyprland.focusedMonitor) ?? empty[0];
-        return Quickshell.screens.find(s => s.name === monitor?.name) ?? null;
+        const free = Quickshell.screens.filter(s => !blocked(s));
+        return free.find(s => open && s === win.screen) ?? free.find(s => s === desk.focusedScreen) ?? free[0] ?? null;
     }
     readonly property bool resting: open && restScreen !== null && win.screen === restScreen
 
@@ -133,21 +210,9 @@ ShellRoot {
         onTriggered: root.show(root.restScreen)
     }
 
-    Connections {
-        target: Hyprland
-
-        function onRawEvent(event: HyprlandEvent): void {
-            if (event.name === "activespecial")
-                Hyprland.refreshMonitors();
-            // Where windows are, for the live glass
-            else if (root.open && config.glass && ["openwindow", "closewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspacev2"].includes(event.name))
-                Hyprland.refreshToplevels();
-        }
-    }
-
     // Space reserved by bars and frames: [left, top, right, bottom]
     function reservedOn(screen: ShellScreen): var {
-        return Hyprland.monitors.values.find(m => m.name === screen?.name)?.lastIpcObject.reserved ?? [0, 0, 0, 0];
+        return desk.reservedOn(screen);
     }
 
     Component.onCompleted: {
@@ -179,7 +244,7 @@ ShellRoot {
 
         interval: 2000
         running: true
-        onTriggered: Hyprland.refreshMonitors()
+        onTriggered: root.desk.refreshScreens()
     }
 
     // ---- Actions ----
@@ -231,39 +296,19 @@ ShellRoot {
             entry.execute();
     }
 
-    // Hiding parks an app's windows on a special workspace, since Hyprland has no minimise
-    function hyprWindow(window: var): var {
-        return Hyprland.toplevels.values.find(h => h.wayland === window) ?? null;
-    }
-
     function isHidden(window: var): bool {
-        return hyprWindow(window)?.workspace?.name === "special:dock";
-    }
-
-    function moveWindow(address: string, workspace: string, follow: bool): void {
-        if (Hyprland.usingLua)
-            Hyprland.dispatch(`hl.dsp.window.move({ window = "address:0x${address}", workspace = "${workspace}", follow = ${follow} })`);
-        else
-            Hyprland.dispatch(`${follow ? "movetoworkspace" : "movetoworkspacesilent"} ${workspace},address:0x${address}`);
+        return desk.isHidden(window);
     }
 
     function hideApp(id: string): void {
-        for (const w of windowsByApp[id] ?? []) {
-            const h = hyprWindow(w);
-            if (!h || isHidden(w))
-                continue;
-            hiddenFrom[h.address] = h.workspace?.id ?? 0;
-            moveWindow(h.address, "special:dock", false);
-        }
+        for (const w of windowsByApp[id] ?? [])
+            if (!isHidden(w))
+                desk.hide(w);
         hide();
     }
 
     function unhide(window: var, follow: bool): void {
-        const address = hyprWindow(window).address;
-        const from = hiddenFrom[address] ?? 0;
-        // Special and unknown workspaces have ids below 1; use the current one for those
-        moveWindow(address, String(from > 0 ? from : Hyprland.focusedWorkspace?.id ?? 1), follow);
-        delete hiddenFrom[address];
+        desk.unhide(window, follow);
     }
 
     function fileUrl(path: string): string {
@@ -292,7 +337,7 @@ ShellRoot {
     }
 
     function focusedScreen(): ShellScreen {
-        return Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0];
+        return desk.focusedScreen;
     }
 
     function openSettings(): void {
@@ -686,7 +731,7 @@ ShellRoot {
 
             function enter(): void {
                 root.edgeScreen = modelData;
-                Hyprland.refreshMonitors();
+                root.desk.refreshScreens();
                 if (!cooldown.running)
                     revealTimer.restart();
             }
@@ -825,8 +870,8 @@ ShellRoot {
                 if (!autoHide)
                     root.show(win.screen ?? Quickshell.screens[0]);
                 else {
-                    aboveShot.captureSource = null;
-                    Hyprland.refreshMonitors();
+                    aboveShot.source = null;
+                    root.desk.refreshScreens();
                 }
             }
         }
@@ -980,7 +1025,7 @@ ShellRoot {
             if (!config.glass)
                 return;
             shooting = true;
-            shot.captureSource = null;
+            shot.source = null;
             shotDelay.restart();
             shotLimit.restart();
         }
@@ -988,22 +1033,22 @@ ShellRoot {
         Timer {
             id: shotDelay
 
-            interval: 35 // let the empty window reach the screen first
-            onTriggered: shot.captureSource = win.screen
+            interval: root.desk.name === "plasma" ? 200 : 35 // let the empty window reach the screen first
+            onTriggered: shot.source = win.screen
         }
 
         Timer {
             id: shotLimit
 
-            interval: 300
+            interval: 500
             onTriggered: win.shooting = false
         }
 
         // Nothing pictured is needed while hidden
         onVisibleChanged: {
             if (!visible) {
-                shot.captureSource = null;
-                aboveShot.captureSource = null;
+                shot.source = null;
+                aboveShot.source = null;
                 picturing = false;
             }
         }
@@ -1026,8 +1071,8 @@ ShellRoot {
             onTriggered: {
                 if (!root.open || config.autoHide)
                     return;
-                Hyprland.refreshMonitors(); // the picture is lined up by the space bars reserve
-                Hyprland.refreshToplevels(); // and windows have moved to make room
+                root.desk.refreshScreens(); // the picture is lined up by the space bars reserve
+                root.desk.refresh(); // and windows have moved to make room
                 settledShot.restart();
             }
         }
@@ -1047,7 +1092,7 @@ ShellRoot {
             if (!engaged || config.autoHide || !config.glass)
                 return;
             aboveShooting = true;
-            aboveShot.captureSource = null;
+            aboveShot.source = null;
             aboveDelay.restart();
             aboveLimit.restart();
         }
@@ -1056,7 +1101,7 @@ ShellRoot {
             id: aboveDelay
 
             interval: 1
-            onTriggered: aboveShot.captureSource = win.screen
+            onTriggered: aboveShot.source = win.screen
         }
 
         Timer {
@@ -1079,21 +1124,10 @@ ShellRoot {
         }
 
         // Windows behind the glass, drawn live through it
+        readonly property var placed: glass && root.open && visible ? root.desk.placedOn(screen) ?? [] : []
         readonly property var liveWindows: {
-            if (!glass || !root.open || !visible)
-                return [];
-            const m = scene.monitor;
-            const special = m?.lastIpcObject.specialWorkspace?.name;
             const a = glassArea;
-            return Hyprland.toplevels.values.filter(t => {
-                if (!t.wayland || !t.workspace || !(t.workspace === m?.activeWorkspace || special && t.workspace.name === special))
-                    return false;
-                const at = t.lastIpcObject.at, size = t.lastIpcObject.size;
-                if (!at || !size)
-                    return false;
-                const x = at[0] - (m?.lastIpcObject.x ?? 0), y = at[1] - (m?.lastIpcObject.y ?? 0);
-                return x < a.x + a.width && x + size[0] > a.x && y < a.y + a.height && y + size[1] > a.y;
-            });
+            return placed.filter(p => p.window && p.known && p.x < a.x + a.width && p.x + p.width > a.x && p.y < a.y + a.height && p.y + p.height > a.y).map(p => p.window);
         }
 
         // About 20 pictures a second is plenty behind blurred glass, and far cheaper than every frame.
@@ -1104,13 +1138,13 @@ ShellRoot {
         Timer {
             property int ticks: 0
 
-            interval: 50
+            interval: root.desk.name === "plasma" ? 100 : 50 // KWin sends each picture the long way round
             repeat: true
             running: win.liveWindows.length > 0
             onTriggered: {
                 win.liveTick();
                 if (++ticks % 20 === 0)
-                    Hyprland.refreshToplevels();
+                    root.desk.refresh();
             }
         }
 
@@ -1121,7 +1155,6 @@ ShellRoot {
             id: scene
 
             readonly property var reserved: root.reservedOn(win.screen)
-            readonly property var monitor: Hyprland.monitors.values.find(m => m.name === win.screen?.name) ?? null
 
             // Space other bars reserve on the dock's edge; an always-shown dock sits inside it
             readonly property real beyond: config.autoHide ? 0 : reserved[win.edge] - win.exclusiveZone
@@ -1133,9 +1166,10 @@ ShellRoot {
             width: win.screen?.width ?? 0
             height: win.screen?.height ?? 0
 
-            ScreencopyView {
+            Picture {
                 id: shot
 
+                desk: root.desk
                 anchors.fill: parent
                 onHasContentChanged: if (hasContent) win.shooting = false
             }
@@ -1151,9 +1185,10 @@ ShellRoot {
                 height: parent.height - (win.sideways ? 0 : skip)
                 clip: true
 
-                ScreencopyView {
+                Picture {
                     id: aboveShot
 
+                    desk: root.desk
                     x: -parent.x
                     width: scene.width
                     height: scene.height
@@ -1170,23 +1205,24 @@ ShellRoot {
                     id: live
 
                     required property var modelData
-                    readonly property var ipc: modelData.lastIpcObject
+                    readonly property var at: win.placed.find(p => p.window === modelData) ?? null
 
-                    x: (ipc.at?.[0] ?? 0) - (scene.monitor?.lastIpcObject.x ?? 0)
-                    y: (ipc.at?.[1] ?? 0) - (scene.monitor?.lastIpcObject.y ?? 0)
-                    width: ipc.size?.[0] ?? 0
-                    height: ipc.size?.[1] ?? 0
-                    // Floating windows over tiled ones, the latest used on top
-                    z: (modelData.workspace?.name.startsWith("special") ? 200 : 0) + (ipc.floating ? 100 - (ipc.focusHistoryID ?? 0) : 0)
+                    visible: at !== null
+                    x: at?.x ?? 0
+                    y: at?.y ?? 0
+                    width: at?.width ?? 0
+                    height: at?.height ?? 0
+                    z: at?.z ?? 0
                     radius: 10
                     color: "transparent"
 
-                    ScreencopyView {
+                    Picture {
                         id: liveView
 
                         anchors.fill: parent
-                        captureSource: live.modelData.wayland
-                        constraintSize: Qt.size(live.width / 2, live.height / 2) // the glass blurs it anyway
+                        desk: root.desk
+                        source: live.modelData
+                        limit: Qt.size(live.width / 2, live.height / 2) // the glass blurs it anyway
                     }
 
                     Connections {
@@ -1197,12 +1233,10 @@ ShellRoot {
                         // Only once the first picture has come; a window that has only just opened
                         // can't be pictured yet, so ask again now and then
                         function onLiveTick(): void {
-                            if (liveView.hasContent) {
-                                liveView.captureFrame();
-                            } else if (++misses % 10 === 0) {
-                                liveView.captureSource = null;
-                                liveView.captureSource = live.modelData.wayland;
-                            }
+                            if (liveView.hasContent)
+                                liveView.again();
+                            else if (++misses % 10 === 0)
+                                liveView.retry();
                         }
                     }
                 }
@@ -1419,10 +1453,11 @@ ShellRoot {
                 event.accepted = false;
         }
 
-        WlrLayershell.keyboardFocus: root.keys ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+        WlrLayershell.keyboardFocus: !root.keys ? WlrKeyboardFocus.None : root.desk.name === "hyprland" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
 
         // Clicking anywhere else ends it
-        HyprlandFocusGrab {
+        Grab {
+            desk: root.desk
             active: root.keys && win.visible
             windows: [win]
             onCleared: root.keys = false
@@ -1571,7 +1606,7 @@ ShellRoot {
         // Left alone on an empty workspace it drops a layer, still above any window, so that launchers and
         // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
         // them in front.
-        WlrLayershell.layer: !config.autoHide || low ? WlrLayer.Top : WlrLayer.Overlay
+        WlrLayershell.layer: (!config.autoHide || low) && !root.keys && !root.settingsOpen ? WlrLayer.Top : WlrLayer.Overlay
 
         property bool low: false
         readonly property bool lowWanted: root.resting && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
@@ -2221,7 +2256,7 @@ ShellRoot {
         readonly property real maxHeight: maxWidth * 0.6
 
         // Fitted to the window's shape
-        readonly property real ratio: capture.hasContent ? capture.implicitWidth / capture.implicitHeight : 1.7
+        readonly property real ratio: capture.ratio || 1.7
         readonly property real thumbWidth: Math.min(maxWidth, maxHeight * ratio)
 
         width: Math.max(150, thumbWidth) + 16
@@ -2251,13 +2286,16 @@ ShellRoot {
             border.color: theme.line
             contentUnderBorder: true
 
-            ScreencopyView {
+            Picture {
                 id: capture
 
-                captureSource: card.modelData
+                desk: root.desk
+                source: card.modelData
                 live: card.live
                 // Drawn large and shrunk with mipmaps, as shrinking in one step leaves text jagged
-                constraintSize: Qt.size(card.maxWidth / scale, card.maxHeight / scale)
+                limit: Qt.size(card.maxWidth / scale, card.maxHeight / scale)
+                width: thumb.width / scale
+                height: thumb.height / scale
                 scale: 0.25
                 transformOrigin: Item.TopLeft
                 layer.enabled: true
@@ -2275,8 +2313,7 @@ ShellRoot {
             running: !capture.hasContent && tries < 8
             onTriggered: {
                 tries++;
-                capture.captureSource = null;
-                capture.captureSource = card.modelData;
+                capture.retry();
             }
         }
 
