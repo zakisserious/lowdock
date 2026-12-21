@@ -112,7 +112,7 @@ ShellRoot {
     }
 
     // What the dock shows, left to right: pinned apps, other running apps, then folders ("@/path")
-    // and the Trash ("@trash"). Ids starting with "|" are dividers, "&media" is what's playing, and
+    // and the Trash ("@trash"). Ids starting with "|" are dividers, "&media" is what's playing, "&search" opens search, and
     // while searching there are answers ("=42") and web searches ("?words").
     readonly property list<string> slots: {
         if (finder.query)
@@ -124,6 +124,8 @@ ShellRoot {
             places.push("@trash");
         if (config.media && player)
             places.unshift("&media");
+        if (config.search)
+            places.unshift("&search");
         const apps = [...pinned, ...(running.length && pinned.length ? ["|"] : []), ...running];
         return [...apps, ...(apps.length && places.length ? ["|places"] : []), ...places];
     }
@@ -137,6 +139,8 @@ ShellRoot {
     }
 
     function nameOf(id: string): string {
+        if (id === "&search")
+            return "Search";
         if (id === "&media")
             return player?.trackTitle || player?.identity || "";
         if (id[0] === "=")
@@ -149,6 +153,8 @@ ShellRoot {
     }
 
     function iconOf(id: string): string {
+        if (id === "&search")
+            return Quickshell.iconPath("system-search", "edit-find");
         if (id === "&media")
             return player?.trackArtUrl || Quickshell.iconPath(DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.icon ?? "multimedia-player", "audio-x-generic");
         if (id[0] === "=")
@@ -355,6 +361,10 @@ ShellRoot {
     // ---- Actions ----
 
     function activate(id: string, newWindow: bool): void {
+        if (id === "&search") {
+            toggleKeys();
+            return;
+        }
         if (id === "&media") {
             player?.togglePlaying();
             return;
@@ -587,6 +597,11 @@ ShellRoot {
                 { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
+        if (id === "&search")
+            return [
+                { text: "Search", run: () => toggleKeys() },
+                { text: "Remove from Dock", run: () => set("search", false) }
+            ];
         if (id === "&media")
             return [
                 { text: player?.isPlaying ? "Pause" : "Play", run: () => player?.togglePlaying() },
@@ -1024,6 +1039,7 @@ ShellRoot {
             property string terminal: "foot" // for apps that run in a terminal
             property list<string> folders: ["~/Downloads"]
             property bool trash: true
+            property bool search: true // a button for it, beside the folders
             property bool media: true // what's playing, beside the folders
             property bool sounds: true // mark apps playing sound
             property bool attention: true // come up when an app wants to be looked at
@@ -1635,7 +1651,7 @@ ShellRoot {
 
         // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
         // a click on the dock
-        readonly property bool previewsAllowed: config.previews && root.open && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === ""
+        readonly property bool previewsAllowed: config.previews && root.open && !root.keys && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === ""
         readonly property string previewWanted: {
             if (!previewsAllowed)
                 return "";

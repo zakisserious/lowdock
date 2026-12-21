@@ -166,6 +166,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Show the search button"
+                    on: panel.config.search
+                    onToggled: panel.shell.set("search", !on)
+                }
+
+                Toggle {
                     label: "Show what's playing"
                     on: panel.config.media
                     onToggled: panel.shell.set("media", !on)

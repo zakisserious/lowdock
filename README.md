@@ -10,7 +10,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
   own colours, and recolours as they change.
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
-- **Type to search.** Press Super+Alt+D and type: the dock turns into the apps, open windows and sums you mean.
+- **Type to search.** Click the magnifier, or press Super+Alt+D, and type: the dock turns into the apps, open windows and sums you mean.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
@@ -130,6 +130,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
+| `search` | Show the search button |
 | `media` | Show what's playing |
 | `sounds` | Mark apps that are playing sound |
 | `attention` | Come up for a moment when an app wants to be looked at |
