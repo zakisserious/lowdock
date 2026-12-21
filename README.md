@@ -42,6 +42,7 @@ It is its own small [Quickshell](https://quickshell.org) config, so it runs besi
 **Arch**, as a normal package:
 
 ```sh
+sudo pacman -Syu --needed base-devel
 mkdir lowdock && cd lowdock
 curl -O https://raw.githubusercontent.com/zakisserious/lowdock/main/arch/PKGBUILD
 makepkg -si
@@ -49,6 +50,13 @@ lowdock enable
 ```
 
 [`PKGBUILD`](arch/PKGBUILD) is a short file you can read first. It installs what the dock needs along with it.
+The first line updates your system, as downloads fail when the package list is out of date.
+
+**On KDE** you need Plasma 6 on Wayland: `echo $XDG_SESSION_TYPE` should say `wayland`. Super (Meta)+Alt+D works once
+you have logged out and back in. Plasma's own panel stays; remove it or move it to the top if you'd rather not have
+both.
+
+**On Sway, niri and others**, `lowdock enable` prints two lines to add to your config yourself.
 
 **Anywhere else**, with Hyprland, Quickshell 0.3 or newer, Python 3, fuzzel and xdg-utils installed:
 
@@ -57,8 +65,8 @@ git clone https://github.com/zakisserious/lowdock ~/.config/quickshell/lowdock
 ~/.config/quickshell/lowdock/lowdock enable
 ```
 
-`enable` starts the dock and adds a few lines to your Hyprland config so it starts at login, after making a
-backup. The first time, your default browser, file manager and terminal are pinned.
+`enable` starts the dock and makes it start at login. On Hyprland it adds a few lines to your config, after making a
+backup; on KDE it adds an autostart entry and a shortcut. The first time, your default browser, file manager and terminal are pinned.
 
 | Command | What it does |
 |---|---|
