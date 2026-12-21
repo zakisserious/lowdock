@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=lowdock
+Comment=Lets the lowdock dock list, picture and switch windows in KDE Plasma
+Exec=/usr/lib/lowdock/lowdock-kwin
+Icon=user-desktop
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management
+X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2

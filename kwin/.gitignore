@@ -1,0 +1,5 @@
+lowdock-kwin
+window.c
+window-client.h
+desktop.c
+desktop-client.h
