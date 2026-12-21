@@ -7,6 +7,7 @@ config=${XDG_CONFIG_HOME:-$HOME/.config}
 hypr_files=("$config"/caelestia/hypr-user.lua "$config"/hypr/hyprland.lua
     "$config"/caelestia/hypr-user.conf "$config"/hypr/hyprland.conf)
 at_login='qs -c lowdock -d -n && qs -c lowdock ipc call dock login'
+use_keys='qs -c lowdock ipc call dock keys'
 
 start() {
     qs -c lowdock -d -n >/dev/null
@@ -42,6 +43,7 @@ enable() {
 hl.on("hyprland.start", function()
     hl.exec_cmd("$at_login")
 end)
+hl.bind("SUPER + ALT + D", hl.dsp.exec_cmd("$use_keys")) -- use the dock from the keyboard
 hl.layer_rule({ match = { namespace = "quickshell-dock" }, no_anim = true, blur = true, ignore_alpha = 0.5 })
 hl.layer_rule({ match = { namespace = "caelestia-drawers" }, order = -1 }) -- its launcher opens over the dock
 -- <<< lowdock <<<
@@ -51,6 +53,7 @@ LUA
 
 # >>> lowdock >>>
 exec-once = $at_login
+bind = SUPER ALT, D, exec, $use_keys # use the dock from the keyboard
 # <<< lowdock <<<
 CONF
         fi
@@ -58,7 +61,7 @@ CONF
     fi
     stop
     start
-    echo "Rest your pointer on the bottom edge of the screen."
+    echo "Rest your pointer on the bottom edge of the screen (or the side you chose), or press Super+Alt+D."
 }
 
 disable() {
@@ -88,8 +91,12 @@ settings() {
     fi
 }
 
+keys() {
+    $use_keys >/dev/null
+}
+
 case ${1:-help} in
-    enable | disable | start | stop | settings) "$1" ;;
+    enable | disable | start | stop | settings | keys) "$1" ;;
     restart)
         stop
         start
@@ -101,6 +108,7 @@ Usage: lowdock <command>
   enable     Start the dock now and at every login
   disable    Stop it, and don't start it at login
   settings   Open the settings popup
+  keys       Open the dock to use from the keyboard (Super+Alt+D once enabled)
   start, stop, restart
 HELP
         [[ ${1:-help} == @(help|-h|--help) ]] || exit 1

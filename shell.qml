@@ -21,6 +21,7 @@ ShellRoot {
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
     property bool settingsOpen: false
+    property bool keys: false // being used from the keyboard, after `lowdock keys`
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
     property var badges: ({}) // app id -> unread count
@@ -91,11 +92,15 @@ ShellRoot {
         closeTimer.stop();
         launching = "";
         win.shoot();
+        settleShot.restart();
+        if (config.glass)
+            Hyprland.refreshToplevels();
         open = true;
     }
 
     function hide(): void {
         settingsOpen = false;
+        keys = false;
         if (!config.autoHide || resting) {
             win.closePopup();
             launching = "";
@@ -134,6 +139,9 @@ ShellRoot {
         function onRawEvent(event: HyprlandEvent): void {
             if (event.name === "activespecial")
                 Hyprland.refreshMonitors();
+            // Where windows are, for the live glass
+            else if (root.open && config.glass && ["openwindow", "closewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspacev2"].includes(event.name))
+                Hyprland.refreshToplevels();
         }
     }
 
@@ -144,7 +152,7 @@ ShellRoot {
 
     Component.onCompleted: {
         if (!config.autoHide)
-            show(Quickshell.screens[0]);
+            show(focusedScreen());
     }
 
     // The dock's screen was unplugged
@@ -198,6 +206,7 @@ ShellRoot {
 
         if (!entryFor(id))
             return;
+        keys = false;
         launch(id);
         launching = id;
         closeTimer.restart();
@@ -282,10 +291,30 @@ ShellRoot {
         hide();
     }
 
+    function focusedScreen(): ShellScreen {
+        return Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0];
+    }
+
     function openSettings(): void {
+        keys = false;
         if (!open)
-            show(Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]);
+            show(focusedScreen());
         settingsOpen = true;
+    }
+
+    // The shortcut opens the dock on the active app, or closes it again
+    function toggleKeys(): void {
+        if (keys) {
+            hide();
+            return;
+        }
+        if (!open || win.screen !== focusedScreen())
+            show(focusedScreen());
+        win.closePopup();
+        settingsOpen = false;
+        keys = true;
+        const active = slots.findIndex(id => windowsByApp[id]?.includes(activeWindow));
+        win.select(active >= 0 ? active : win.nextSlot(-1, 1));
     }
 
     // Solid, see-through or liquid glass
@@ -471,6 +500,10 @@ ShellRoot {
             root.openSettings();
         }
 
+        function keys(): void {
+            root.toggleKeys();
+        }
+
         target: "dock"
     }
 
@@ -569,7 +602,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !root.keys && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -779,8 +812,10 @@ ShellRoot {
             onAutoHideChanged: {
                 if (!autoHide)
                     root.show(win.screen ?? Quickshell.screens[0]);
-                else
+                else {
+                    aboveShot.captureSource = null;
                     Hyprland.refreshMonitors();
+                }
             }
         }
     }
@@ -956,6 +991,7 @@ ShellRoot {
         onVisibleChanged: {
             if (!visible) {
                 shot.captureSource = null;
+                aboveShot.captureSource = null;
                 picturing = false;
             }
         }
@@ -969,32 +1005,184 @@ ShellRoot {
             }
         }
 
-        // The screen, lined up with this window
-        ScreencopyView {
-            id: shot
+        // Always shown, the dock is there when windows make room for it at login, so the first picture
+        // can catch them on the way. It's taken again once they have settled.
+        Timer {
+            id: settleShot
+
+            interval: 700
+            onTriggered: {
+                if (!root.open || config.autoHide)
+                    return;
+                Hyprland.refreshMonitors(); // the picture is lined up by the space bars reserve
+                settledShot.restart();
+            }
+        }
+
+        Timer {
+            id: settledShot
+
+            interval: 200
+            onTriggered: if (root.open && !config.autoHide) win.shoot()
+        }
+
+        // Menus, previews and names open over windows, which change while an always-shown dock waits.
+        // They get a fresh picture each time the pointer arrives, taken before any of them show.
+        property bool aboveShooting: false
+
+        onEngagedChanged: {
+            if (!engaged || config.autoHide || !config.glass)
+                return;
+            aboveShooting = true;
+            aboveShot.captureSource = null;
+            aboveDelay.restart();
+            aboveLimit.restart();
+        }
+
+        Timer {
+            id: aboveDelay
+
+            interval: 1
+            onTriggered: aboveShot.captureSource = win.screen
+        }
+
+        Timer {
+            id: aboveLimit
+
+            interval: 250
+            onTriggered: win.aboveShooting = false
+        }
+
+        // Where on the screen the glass is: the dock, its name label and any popup, with room for the
+        // bend at their edges
+        readonly property rect glassArea: {
+            const items = [pill, label, popup].filter(i => i.visible);
+            const left = Math.min(...items.map(i => i.x)) - 24;
+            const right = Math.max(...items.map(i => i.x + i.width)) + 24;
+            const top = Math.min(...items.map(i => i.y)) - 24;
+            const bottom = Math.max(...items.map(i => i.y + i.height)) + 24;
+            return Qt.rect(left - scene.x, top + dock.y - scene.y, right - left, bottom - top);
+        }
+
+        // Windows behind the glass, drawn live through it
+        readonly property var liveWindows: {
+            if (!glass || !root.open || !visible)
+                return [];
+            const m = scene.monitor;
+            const special = m?.lastIpcObject.specialWorkspace?.name;
+            const a = glassArea;
+            return Hyprland.toplevels.values.filter(t => {
+                if (!t.wayland || !t.workspace || !(t.workspace === m?.activeWorkspace || special && t.workspace.name === special))
+                    return false;
+                const at = t.lastIpcObject.at, size = t.lastIpcObject.size;
+                if (!at || !size)
+                    return false;
+                const x = at[0] - (m?.lastIpcObject.x ?? 0), y = at[1] - (m?.lastIpcObject.y ?? 0);
+                return x < a.x + a.width && x + size[0] > a.x && y < a.y + a.height && y + size[1] > a.y;
+            });
+        }
+
+        // About 20 pictures a second is plenty behind blurred glass, and far cheaper than every frame
+        signal liveTick
+
+        Timer {
+            interval: 50
+            repeat: true
+            running: win.liveWindows.length > 0
+            onTriggered: win.liveTick()
+        }
+
+        // What the glass bends: a still picture of the screen taken without the dock, with the windows
+        // behind it drawn live on top, so video and scrolling show through. Drawn only through the
+        // glass; left in sight, an old picture would show in the other looks.
+        Item {
+            id: scene
 
             readonly property var reserved: root.reservedOn(win.screen)
+            readonly property var monitor: Hyprland.monitors.values.find(m => m.name === win.screen?.name) ?? null
 
+            visible: config.glass
+            // Lined up with the screen
             x: -reserved[0]
             y: win.height - height + (config.autoHide ? 0 : reserved[3] - win.exclusiveZone)
             width: win.screen?.width ?? 0
             height: win.screen?.height ?? 0
-            onHasContentChanged: if (hasContent) win.shooting = false
+
+            ScreencopyView {
+                id: shot
+
+                anchors.fill: parent
+                onHasContentChanged: if (hasContent) win.shooting = false
+            }
+
+            // Above an always-shown dock's own strip, so the dock itself is left out
+            Item {
+                visible: !config.autoHide && aboveShot.hasContent
+                width: parent.width
+                height: parent.height - scene.reserved[3]
+                clip: true
+
+                ScreencopyView {
+                    id: aboveShot
+
+                    width: scene.width
+                    height: scene.height
+                    onHasContentChanged: if (hasContent) win.aboveShooting = false
+                }
+            }
+
+            Repeater {
+                model: ScriptModel {
+                    values: win.liveWindows
+                }
+
+                ClippingRectangle {
+                    id: live
+
+                    required property var modelData
+                    readonly property var ipc: modelData.lastIpcObject
+
+                    x: (ipc.at?.[0] ?? 0) - (scene.monitor?.lastIpcObject.x ?? 0)
+                    y: (ipc.at?.[1] ?? 0) - (scene.monitor?.lastIpcObject.y ?? 0)
+                    width: ipc.size?.[0] ?? 0
+                    height: ipc.size?.[1] ?? 0
+                    // Floating windows over tiled ones, the latest used on top
+                    z: (modelData.workspace?.name.startsWith("special") ? 200 : 0) + (ipc.floating ? 100 - (ipc.focusHistoryID ?? 0) : 0)
+                    radius: 10
+                    color: "transparent"
+
+                    ScreencopyView {
+                        id: liveView
+
+                        anchors.fill: parent
+                        captureSource: live.modelData.wayland
+                        constraintSize: Qt.size(live.width / 2, live.height / 2) // the glass blurs it anyway
+                    }
+
+                    Connections {
+                        target: win
+
+                        function onLiveTick(): void {
+                            liveView.captureFrame();
+                        }
+                    }
+                }
+            }
         }
 
         ShaderEffectSource {
             id: backdrop
 
-            width: shot.width
-            height: shot.height
+            width: scene.width
+            height: scene.height
             visible: false
-            sourceItem: config.glass && win.visible ? shot : null
+            sourceItem: config.glass && win.visible ? scene : null
             hideSource: true
             mipmap: true
         }
 
         function onShot(item: Item): point {
-            return Qt.point(item.x - shot.x, item.y + dock.y - shot.y);
+            return Qt.point(item.x - scene.x, item.y + dock.y - scene.y);
         }
 
         readonly property real icon: config.iconSize
@@ -1027,7 +1215,7 @@ ShellRoot {
         property point dragPos
         property var resizeFrom: null // { y, size } while the divider is being dragged
 
-        readonly property bool engaged: root.open && (hovering || popupOpen || previewId !== "" || dragId !== "")
+        readonly property bool engaged: root.open && (hovering || root.keys || popupOpen || previewId !== "" || dragId !== "")
         property real mag: engaged && !dragId && !resizeFrom ? 1 : 0
         property real slide: root.open && !(shooting && config.autoHide) ? 1 : 0
 
@@ -1063,6 +1251,127 @@ ShellRoot {
         function openStack(path: string): void {
             popupX = geometry.left + (geometry.centres[hot] ?? 0);
             stackPath = path;
+            stackGrid.currentIndex = 0;
+        }
+
+        // ---- Keyboard ----
+        // The chosen icon is the one under `cursor`, as if the pointer rested on it, so it magnifies
+        // and shows its name the same way.
+
+        property int menuIndex: -1 // menu row chosen from the keyboard
+
+        function select(i: int): void {
+            if (i >= 0)
+                cursor = root.slots.slice(0, i).reduce((sum, _, n) => sum + slotWidth(n), 0) + slotWidth(i) / 2;
+        }
+
+        // The next icon along, skipping dividers and wrapping round
+        function nextSlot(from: int, step: int): int {
+            const n = root.slots.length;
+            if (from < 0)
+                from = step > 0 ? -1 : n;
+            for (let k = 1; k <= n; k++) {
+                const i = ((from + step * k) % n + n) % n;
+                if (!root.isDivider(root.slots[i]))
+                    return i;
+            }
+            return -1;
+        }
+
+        function nextRow(from: int, step: int): int {
+            const n = menuRows.length;
+            for (let k = 1; k <= n; k++) {
+                const i = (((from < 0 && step < 0 ? 0 : from) + step * k) % n + n) % n;
+                if (menuRows[i].text)
+                    return i;
+            }
+            return -1;
+        }
+
+        // Rebuilt rows (the colour menu does this after each pick) keep the same row chosen
+        onMenuRowsChanged: if (!menuRows[menuIndex]?.text) menuIndex = root.keys ? nextRow(-1, 1) : -1
+        onMenuOpenChanged: menuIndex = menuOpen && root.keys ? nextRow(-1, 1) : -1
+
+        function key(event: var): void {
+            const k = event.key;
+            const shift = event.modifiers & Qt.ShiftModifier;
+            const enter = k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space;
+            event.accepted = true;
+
+            if (stackPath) {
+                if (k === Qt.Key_Left)
+                    stackGrid.moveCurrentIndexLeft();
+                else if (k === Qt.Key_Right)
+                    stackGrid.moveCurrentIndexRight();
+                else if (k === Qt.Key_Up)
+                    stackGrid.moveCurrentIndexUp();
+                else if (k === Qt.Key_Down)
+                    stackGrid.moveCurrentIndexDown();
+                else if (enter)
+                    stackGrid.currentItem?.open();
+                else if (k === Qt.Key_Escape)
+                    closePopup();
+                else
+                    event.accepted = false;
+                return;
+            }
+
+            if (menuOpen) {
+                if (k === Qt.Key_Up || k === Qt.Key_Backtab)
+                    menuIndex = nextRow(menuIndex, -1);
+                else if (k === Qt.Key_Down || k === Qt.Key_Tab)
+                    menuIndex = nextRow(menuIndex, 1);
+                else if (enter && menuRows[menuIndex]?.text) {
+                    if (!menuRows[menuIndex].run())
+                        closePopup();
+                } else if (k === Qt.Key_Escape || k === Qt.Key_Left || k === Qt.Key_Right)
+                    closePopup();
+                else
+                    event.accepted = false;
+                return;
+            }
+
+            if (k === Qt.Key_Left || k === Qt.Key_Backtab || k === Qt.Key_Tab && shift)
+                select(nextSlot(hot, -1));
+            else if (k === Qt.Key_Right || k === Qt.Key_Tab)
+                select(nextSlot(hot, 1));
+            else if (k === Qt.Key_Home)
+                select(nextSlot(-1, 1));
+            else if (k === Qt.Key_End)
+                select(nextSlot(-1, -1));
+            else if (enter && hot >= 0)
+                root.activate(root.slots[hot], shift);
+            else if ((k === Qt.Key_Up || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
+                openMenu(geometry.left + (geometry.centres[hot] ?? 0));
+            else if (k === Qt.Key_Escape)
+                root.hide();
+            else if (event.text.length === 1 && event.text.trim()) {
+                // Jump to the next app whose name starts with the letter typed
+                const letter = event.text.toLowerCase();
+                const n = root.slots.length;
+                for (let j = 1; j <= n; j++) {
+                    const i = (Math.max(hot, 0) + j) % n;
+                    if (!root.isDivider(root.slots[i]) && root.nameOf(root.slots[i]).toLowerCase().startsWith(letter)) {
+                        select(i);
+                        break;
+                    }
+                }
+            } else
+                event.accepted = false;
+        }
+
+        WlrLayershell.keyboardFocus: root.keys ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+
+        // Clicking anywhere else ends it
+        HyprlandFocusGrab {
+            active: root.keys && win.visible
+            windows: [win]
+            onCleared: root.keys = false
+        }
+
+        Item {
+            focus: true
+            Keys.onPressed: event => win.key(event)
         }
 
         // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
@@ -1152,7 +1461,31 @@ ShellRoot {
         Behavior on mag { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
         Behavior on slide { NumberAnimation { duration: 260; easing.type: root.open ? Easing.OutCubic : Easing.InCubic } }
 
-        visible: root.open || slide > 0
+        // Hyprland doesn't place a window again when it starts or stops reserving space, so the dock's
+        // window is made afresh whenever hiding is turned on or off
+        property bool remaking: false
+
+        Timer {
+            id: remake
+
+            interval: 60
+            onTriggered: {
+                win.remaking = false;
+                if (root.open)
+                    win.shoot();
+            }
+        }
+
+        Connections {
+            target: config
+
+            function onAutoHideChanged(): void {
+                win.remaking = true;
+                remake.restart();
+            }
+        }
+
+        visible: !remaking && (root.open || slide > 0)
         color: "transparent"
         implicitHeight: Math.min(760, (screen?.height ?? 1080) - 40) // room for a tall menu
         anchors.left: true
@@ -1226,7 +1559,9 @@ ShellRoot {
             onEntered: {
                 last = Qt.point(mouseX, mouseY);
                 win.drift = Qt.point(0, 0);
-                if (!win.popupOpen)
+                // Bringing the dock forward can report the pointer entering without it moving, which
+                // shouldn't take the icon chosen from the keyboard
+                if (!win.popupOpen && !root.keys)
                     win.cursor = mouseX - win.rowLeft;
                 win.hovering = true;
             }
@@ -1257,9 +1592,10 @@ ShellRoot {
                     handled = true;
                     return;
                 }
+                const moved = mouse.x !== last.x || mouse.y !== last.y;
                 win.drift = Qt.point(win.drift.x * 0.7 + mouse.x - last.x, win.drift.y * 0.7 + mouse.y - last.y);
                 last = Qt.point(mouse.x, mouse.y);
-                if (!win.popupOpen) // hold still while choosing from a menu
+                if (!win.popupOpen && (moved || !root.keys)) // hold still while choosing from a menu
                     win.cursor = mouse.x - win.rowLeft;
                 win.hovering = true;
                 if (win.pressedId && !win.dragId && Math.hypot(mouse.x - win.pressedAt, mouse.y - win.pressedY) > 10)
@@ -1362,13 +1698,26 @@ ShellRoot {
                         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                     }
 
+                    // The icon chosen from the keyboard, which may not be magnified
+                    Rectangle {
+                        visible: root.keys && win.hot === slot.index
+                        x: -width / 2
+                        y: -slot.size - 6 - slot.bounce
+                        width: slot.size + 12
+                        height: slot.size + 12
+                        radius: 12 + slot.size * 0.12
+                        color: Qt.alpha(theme.text, 0.16)
+                        border.width: 1.5
+                        border.color: Qt.alpha(theme.accent, 0.9)
+                    }
+
                     Rectangle {
                         visible: slot.separator
                         x: -0.5
                         y: -height
                         width: 1
                         height: win.icon
-                        color: theme.line
+                        color: Qt.alpha(theme.text, 0.3) // the line colour vanishes against a see-through dock
                     }
 
                     Image {
@@ -1431,7 +1780,7 @@ ShellRoot {
 
                 readonly property string appId: win.hot >= 0 ? root.slots[win.hot] ?? "" : ""
 
-                visible: appId !== "" && !popup.visible && !win.dragId
+                visible: appId !== "" && !popup.visible && !win.dragId && !win.aboveShooting
                 x: win.geometry.left + (win.geometry.centres[win.hot] ?? 0) - width / 2
                 y: pill.y + pill.height - 14 - win.icon * (win.geometry.scales[win.hot] ?? 1) - height - 10
                 width: labelText.implicitWidth + 24
@@ -1506,7 +1855,7 @@ ShellRoot {
                 readonly property bool stack: win.stackPath !== ""
                 readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
-                visible: win.popupOpen || preview
+                visible: (win.popupOpen || preview) && !win.aboveShooting
                 // Previews glide from app to app
                 property bool settled: false
 
@@ -1667,6 +2016,7 @@ ShellRoot {
 
                     MenuRow {
                         width: parent.width
+                        index: -1
                         modelData: ({ text: "Open in File Manager", run: () => root.openFolder(root.fileUrl(win.stackPath)) })
                     }
                 }
@@ -1855,10 +2205,19 @@ ShellRoot {
             return picture ? "image-x-generic" : "text-x-generic";
         }
 
+        function open(): void {
+            if (fileIsDir) {
+                root.openFolder(root.fileUrl(filePath));
+            } else {
+                Quickshell.execDetached(["xdg-open", filePath]);
+                root.hide();
+            }
+        }
+
         width: 100
         height: 104
         radius: 10
-        color: Qt.alpha(theme.text, itemMouse.containsMouse ? 0.12 : 0)
+        color: Qt.alpha(theme.text, itemMouse.containsMouse || root.keys && GridView.isCurrentItem ? 0.12 : 0)
 
         Image {
             id: preview
@@ -1893,14 +2252,7 @@ ShellRoot {
 
             anchors.fill: parent
             hoverEnabled: true
-            onClicked: {
-                if (item.fileIsDir) {
-                    root.openFolder(root.fileUrl(item.filePath));
-                } else {
-                    Quickshell.execDetached(["xdg-open", item.filePath]);
-                    root.hide();
-                }
-            }
+            onClicked: item.open()
         }
     }
 
@@ -1908,11 +2260,12 @@ ShellRoot {
         id: row
 
         required property var modelData
+        required property int index
         readonly property bool divider: !modelData.text
 
         implicitHeight: divider ? 9 : 30
         radius: 8
-        color: Qt.alpha(theme.text, !divider && rowMouse.containsMouse ? 0.12 : 0)
+        color: Qt.alpha(theme.text, !divider && (rowMouse.containsMouse || win.menuOpen && index >= 0 && win.menuIndex === index) ? 0.12 : 0)
 
         Rectangle {
             visible: row.divider
