@@ -7,8 +7,8 @@ Scope {
     id: desk
 
     readonly property string name: "plasma"
+    readonly property bool canHide: true
     readonly property bool pictures: true
-    readonly property bool screenPictures: true
     property var windows: []
     readonly property var activeWindow: windows.find(w => w.activated) ?? null
     readonly property var focusedScreen: Quickshell.screens.find(s => s.name === focused) ?? Quickshell.screens[0]

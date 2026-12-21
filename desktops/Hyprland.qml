@@ -12,8 +12,8 @@ Scope {
     id: desk
 
     readonly property string name: "hyprland"
+    readonly property bool canHide: true
     readonly property bool pictures: true // of windows
-    readonly property bool screenPictures: true // for the glass
     readonly property var windows: ToplevelManager.toplevels.values
     readonly property var activeWindow: ToplevelManager.activeToplevel
     readonly property var focusedScreen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]

@@ -8,8 +8,9 @@ Scope {
     id: desk
 
     readonly property string name: "other"
-    readonly property bool pictures: true
-    readonly property bool screenPictures: true
+    readonly property bool pictures: false
+    // Sway and niri have no minimise
+    readonly property bool canHide: !Quickshell.env("SWAYSOCK") && !Quickshell.env("NIRI_SOCKET")
     readonly property var windows: ToplevelManager.toplevels.values
     readonly property var activeWindow: ToplevelManager.activeToplevel
     readonly property var focusedScreen: activeWindow?.screens[0] ?? Quickshell.screens[0]

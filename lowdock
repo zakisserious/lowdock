@@ -21,8 +21,49 @@ stop() {
     done
 }
 
+# KDE Plasma starts what is in autostart, and has its own place for shortcuts
+kde=${XDG_CURRENT_DESKTOP:-}
+kde_files=("$config"/autostart/lowdock.desktop "${XDG_DATA_HOME:-$HOME/.local/share}"/applications/lowdock-keys.desktop)
+
+enable_kde() {
+    mkdir -p "${kde_files[@]%/*}"
+    cat >"${kde_files[0]}" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=lowdock
+Exec=sh -c "$at_login"
+X-KDE-autostart-phase=2
+OnlyShowIn=KDE;
+DESKTOP
+    cat >"${kde_files[1]}" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=lowdock: search and use the dock
+Exec=$use_keys
+NoDisplay=true
+X-KDE-Shortcuts=Meta+Alt+D
+DESKTOP
+    [[ -x /usr/lib/lowdock/lowdock-kwin ]] || echo "Without /usr/lib/lowdock/lowdock-kwin the dock can't see your windows. Install the package, or build it in kwin/."
+    stop
+    start
+    echo "The dock starts with Plasma from now on. Rest your pointer on the bottom edge of the screen, or press Meta+Alt+D"
+    echo "(after you next log in; or set it now in System Settings, Shortcuts)."
+}
+
 enable() {
     local f hypr=
+    if [[ $kde == *KDE* ]]; then
+        enable_kde
+        return
+    fi
+    if [[ -n ${SWAYSOCK:-}${NIRI_SOCKET:-} ]]; then
+        echo "Add these to your config yourself, as Sway's and niri's differ from Hyprland's:"
+        echo "  at start:     $at_login"
+        echo "  on a shortcut: $use_keys"
+        stop
+        start
+        return
+    fi
     for f in "${hypr_files[@]}"; do
         if [[ -e $f ]]; then
             hypr=$f
@@ -67,6 +108,9 @@ CONF
 disable() {
     local f
     stop
+    for f in "${kde_files[@]}"; do
+        [[ -e $f ]] && rm "$f" && echo "Removed $f"
+    done
     for f in "${hypr_files[@]}"; do
         [[ -e $f ]] || continue
         if grep -q '>>> lowdock >>>' "$f"; then

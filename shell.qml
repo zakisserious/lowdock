@@ -50,6 +50,8 @@ ShellRoot {
         id: noDesk
 
         readonly property string name: ""
+        readonly property bool pictures: false
+        readonly property bool canHide: false
         readonly property var windows: []
         readonly property var activeWindow: null
         readonly property var focusedScreen: Quickshell.screens[0]
@@ -192,6 +194,13 @@ ShellRoot {
                 console.warn("Ignoring unreadable used.json:", e);
             }
         }
+    }
+
+    Process {
+        id: usedFolder
+
+        command: ["mkdir", "-p", usedFile.path.replace(/\/[^/]*$/, "")]
+        onExited: usedFile.setText(JSON.stringify(finder.used))
     }
 
     Sounds {
@@ -372,7 +381,7 @@ ShellRoot {
 
         if (keys && entryFor(id)) {
             finder.opened(id);
-            usedFile.setText(JSON.stringify(finder.used));
+            usedFolder.running = true;
         }
         const windows = windowsByApp[id] ?? [];
         if (titled && !newWindow) {
@@ -657,7 +666,7 @@ ShellRoot {
             });
 
         if (windows.length)
-            rows.push({}, windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }, {
+            rows.push({}, ...!desk.canHide ? [] : [windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }], {
                 text: windows.length > 1 ? `Quit (${windows.length} windows)` : "Quit",
                 run: () => {
                     for (const w of [...(windowsByApp[id] ?? [])])
@@ -1631,7 +1640,7 @@ ShellRoot {
             if (!previewsAllowed)
                 return "";
             const id = popupHover.hovered ? previewId : hovering && hot >= 0 ? root.slots[hot] : "";
-            return id === "&media" || root.windowsByApp[id]?.length ? id : "";
+            return id === "&media" || root.desk.pictures && root.windowsByApp[id]?.length ? id : "";
         }
 
         // Recent pointer movement, and whether it is heading up towards the previews
