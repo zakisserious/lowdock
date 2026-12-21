@@ -36,7 +36,8 @@ Start-Process notepad
 $dock = Start-Process target/release/lowdock.exe -PassThru
 Start-Sleep 5
 if ($dock.HasExited) { throw "It stopped by itself: $($dock.ExitCode)" }
-$h = [W]::FindWindow("lowdock", $null)
+$h = [W]::FindWindow("lowdock", "lowdock")
+if ($h -eq [IntPtr]::Zero) { throw "No dock window" }
 "Window: $h, visible: $([W]::IsWindowVisible($h))"
 $after = ([System.Windows.Forms.Screen]::AllScreens | Where-Object Primary).WorkingArea.Bottom
 "Room for windows ended at $before, now at $after"
