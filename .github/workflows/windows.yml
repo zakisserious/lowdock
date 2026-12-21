@@ -22,24 +22,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked
       - run: cargo build --release --locked
-      - name: Run it and take a picture
-        run: |
-          Start-Process notepad
-          $dock = Start-Process target/release/lowdock.exe -PassThru
-          Start-Sleep 6
-          if ($dock.HasExited) { throw "It stopped by itself: $($dock.ExitCode)" }
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
-          $i.Save("$pwd/screen.png")
-          "Memory: {0:N0} MB, CPU: {1:N1} s in 6 s" -f ($dock.WorkingSet64 / 1MB), $dock.TotalProcessorTime.TotalSeconds
-          Stop-Process $dock
+      - name: Run it and take pictures
+        run: ./check.ps1
         env:
-          LOWDOCK_SEEN: 1 # or the dock would be left out of the picture
+          LOWDOCK_SEEN: 1 # or the dock would be left out of the pictures
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: lowdock-windows
           path: |
             windows/target/release/lowdock.exe
-            windows/screen.png
+            windows/*.png
