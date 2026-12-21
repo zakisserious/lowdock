@@ -2,7 +2,10 @@
 
 The same dock, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program, no installer.
 
-**An early version.** It has been run in Wine and not yet lived with on a real Windows PC.
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.1.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+may warn about an unknown app; **More info**, then **Run anyway** gets past that.
+
+**An early version.** It is checked on Windows Server 2025 by GitHub, but nobody has lived with it on a PC yet.
 
 - Liquid glass, live: Windows 10 (2004) and later can leave the dock out of its own picture of the screen
 - Starts with the apps on your taskbar; drag to reorder, drag off to remove
@@ -19,5 +22,3 @@ Not there yet: window previews, music and sound, the left and right edges, and m
 ```
 cargo build --release
 ```
-
-or take `lowdock.exe` from the latest [Windows run](https://github.com/zakisserious/lowdock/actions/workflows/windows.yml).
