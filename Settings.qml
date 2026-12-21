@@ -136,7 +136,7 @@ PanelWindow {
 
                 Toggle {
                     enabled: panel.config.autoHide
-                    label: "Keep it out while no windows are open"
+                    label: "Keep it out until a window is in its way"
                     on: panel.config.showOnEmpty
                     onToggled: panel.shell.set("showOnEmpty", !on)
                 }
@@ -163,6 +163,24 @@ PanelWindow {
                     label: "Preview windows when resting on an app"
                     on: panel.config.previews
                     onToggled: panel.shell.set("previews", !on)
+                }
+
+                Toggle {
+                    label: "Show what's playing"
+                    on: panel.config.media
+                    onToggled: panel.shell.set("media", !on)
+                }
+
+                Toggle {
+                    label: "Mark apps that are playing sound"
+                    on: panel.config.sounds
+                    onToggled: panel.shell.set("sounds", !on)
+                }
+
+                Toggle {
+                    label: "Come up when an app wants attention"
+                    on: panel.config.attention
+                    onToggled: panel.shell.set("attention", !on)
                 }
 
                 Toggle {

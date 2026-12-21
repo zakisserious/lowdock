@@ -10,6 +10,7 @@ import QtQuick
 import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import Quickshell.Widgets
 
@@ -109,13 +110,18 @@ ShellRoot {
     }
 
     // What the dock shows, left to right: pinned apps, other running apps, then folders ("@/path")
-    // and the Trash ("@trash"). Ids starting with "|" are dividers.
+    // and the Trash ("@trash"). Ids starting with "|" are dividers, "&media" is what's playing, and
+    // while searching there are answers ("=42") and web searches ("?words").
     readonly property list<string> slots: {
+        if (finder.query)
+            return finder.results;
         const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windowsByApp[id]);
         const running = Object.keys(windowsByApp).filter(id => !pinned.includes(id));
         const places = config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home));
         if (config.trash)
             places.push("@trash");
+        if (config.media && player)
+            places.unshift("&media");
         const apps = [...pinned, ...(running.length && pinned.length ? ["|"] : []), ...running];
         return [...apps, ...(apps.length && places.length ? ["|places"] : []), ...places];
     }
@@ -129,12 +135,24 @@ ShellRoot {
     }
 
     function nameOf(id: string): string {
+        if (id === "&media")
+            return player?.trackTitle || player?.identity || "";
+        if (id[0] === "=")
+            return `${id.slice(1)}  \u2014  Enter copies it`;
+        if (id[0] === "?")
+            return `Search the web for \u201c${id.slice(1)}\u201d`;
         if (id === "@trash")
             return "Trash";
         return isPlace(id) ? id.split("/").pop() || "/" : entryFor(id)?.name ?? id;
     }
 
     function iconOf(id: string): string {
+        if (id === "&media")
+            return player?.trackArtUrl || Quickshell.iconPath(DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.icon ?? "multimedia-player", "audio-x-generic");
+        if (id[0] === "=")
+            return Quickshell.iconPath("accessories-calculator", "application-x-executable");
+        if (id[0] === "?")
+            return Quickshell.iconPath("system-search", "web-browser");
         if (id === "@trash")
             return Qt.resolvedUrl(trashFiles.count ? "trash-full.svg" : "trash.svg").toString();
         if (isPlace(id))
@@ -146,6 +164,84 @@ ShellRoot {
     function entryFor(id: string): DesktopEntry {
         DesktopEntries.applications.values.length;
         return DesktopEntries.byId(id);
+    }
+
+    // ---- Search, sound and what's playing ----
+
+    Search {
+        id: finder
+
+        shell: root
+        onQueryChanged: win.select(0)
+        onResultsChanged: if (query) win.select(0)
+    }
+
+    onKeysChanged: finder.query = ""
+
+    // How often each app has been opened from the dock, so the usual ones come first
+    FileView {
+        id: usedFile
+
+        path: `${Quickshell.env("XDG_STATE_HOME") || root.home + "/.local/state"}/lowdock/used.json`
+        blockLoading: true
+        printErrors: false
+        onLoaded: {
+            try {
+                finder.used = JSON.parse(text());
+            } catch (e) {
+                console.warn("Ignoring unreadable used.json:", e);
+            }
+        }
+    }
+
+    Sounds {
+        id: sounds
+
+        shell: root
+        active: config.sounds && root.open
+    }
+
+    // The one playing, or else the one that last was
+    property var lastPlayer: null
+    readonly property var player: {
+        const all = Mpris.players.values.filter(p => p.trackTitle);
+        return all.find(p => p.isPlaying) ?? (all.includes(lastPlayer) ? lastPlayer : null) ?? all[0] ?? null;
+    }
+    onPlayerChanged: if (player?.isPlaying) lastPlayer = player
+
+    // Players say how far they have got only when asked
+    Timer {
+        interval: 3000
+        repeat: true
+        triggeredOnStart: true
+        running: root.open && config.media && (root.player?.isPlaying ?? false)
+        onTriggered: root.player?.positionChanged()
+    }
+
+    // Apps that want to be looked at
+    readonly property var wanting: {
+        const ids = desk.attention.map(w => Object.keys(windowsByApp).find(id => windowsByApp[id].includes(w)));
+        for (const id in badges)
+            if (badges[id].urgent)
+                ids.push(id);
+        return ids.filter(id => id);
+    }
+
+    // A hidden dock comes up for a moment to say so, but not over something full screen
+    onWantingChanged: {
+        const news = wanting.filter(id => !toldOf.includes(id));
+        toldOf = wanting;
+        if (news.length && !open && config.attention && !desk.placedOn(desk.focusedScreen)?.some(p => p.fullscreen)) {
+            peek.restart();
+            show(desk.focusedScreen);
+        }
+    }
+    property var toldOf: []
+
+    Timer {
+        id: peek
+
+        interval: 2600
     }
 
     function show(screen: ShellScreen): void {
@@ -250,6 +346,21 @@ ShellRoot {
     // ---- Actions ----
 
     function activate(id: string, newWindow: bool): void {
+        if (id === "&media") {
+            player?.togglePlaying();
+            return;
+        }
+        if (id[0] === "=") {
+            Quickshell.clipboardText = id.slice(1);
+            hide();
+            return;
+        }
+        if (id[0] === "?") {
+            Quickshell.execDetached(["xdg-open", "https://duckduckgo.com/?q=" + encodeURIComponent(id.slice(1))]);
+            hide();
+            return;
+        }
+        const titled = finder.query ? finder.titled(id) : null;
         if (id === "@trash") {
             openFolder("trash:///");
             return;
@@ -259,7 +370,15 @@ ShellRoot {
             return;
         }
 
+        if (keys && entryFor(id)) {
+            finder.opened(id);
+            usedFile.setText(JSON.stringify(finder.used));
+        }
         const windows = windowsByApp[id] ?? [];
+        if (titled && !newWindow) {
+            focusWindow(titled);
+            return;
+        }
         if (windows.length && !newWindow) {
             for (const w of windows.slice(1))
                 if (isHidden(w))
@@ -275,6 +394,18 @@ ShellRoot {
         launch(id);
         launching = id;
         closeTimer.restart();
+    }
+
+    // Scrolling on an icon goes through the app's windows, and on what's playing changes the volume
+    function scroll(id: string, step: int): void {
+        if (id === "&media") {
+            if (player?.volumeSupported)
+                player.volume = Math.max(0, Math.min(1, player.volume - step * 0.05));
+            return;
+        }
+        const windows = (windowsByApp[id] ?? []).filter(w => !isHidden(w));
+        if (windows.length)
+            windows[((windows.indexOf(activeWindow) + step) % windows.length + windows.length) % windows.length].activate();
     }
 
     function focusWindow(window: var): void {
@@ -325,7 +456,7 @@ ShellRoot {
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
         const paths = files.map(u => decodeURIComponent(u.slice(7)));
-        if (!files.length || isDivider(id))
+        if (!files.length || isDivider(id) || /^[&=?]/.test(id))
             return;
         if (id === "@trash")
             Quickshell.execDetached(["gio", "trash", "--", ...paths]);
@@ -447,6 +578,18 @@ ShellRoot {
                 { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
+        if (id === "&media")
+            return [
+                { text: player?.isPlaying ? "Pause" : "Play", run: () => player?.togglePlaying() },
+                { text: "Next", run: () => player?.next() },
+                { text: "Previous", run: () => player?.previous() },
+                {},
+                { text: `Go to ${player?.identity ?? "Player"}`, run: () => raisePlayer() },
+                { text: "Remove from Dock", run: () => set("media", false) }
+            ];
+        if (id[0] === "=" || id[0] === "?")
+            return [{ text: id[0] === "=" ? "Copy" : "Search", run: () => activate(id, false) }];
+
         if (id === "@trash") {
             const n = trashFiles.count;
             const rows = [{ text: "Open", run: () => openFolder("trash:///") }];
@@ -497,6 +640,9 @@ ShellRoot {
         if (entry)
             rows.push({});
 
+        if (sounds.byApp[id])
+            rows.push({ text: "Mute", checked: sounds.muted(id), run: () => sounds.toggle(id) }, {});
+
         rows.push({ text: config.pinned.includes(id) ? "Remove from Dock" : "Keep in Dock", run: () => togglePin(id) });
         if (entry)
             rows.push({ text: "Open at Login", checked: config.openAtLogin.includes(id), run: () => toggleLogin(id) });
@@ -520,6 +666,17 @@ ShellRoot {
                 }
             });
         return rows;
+    }
+
+    function raisePlayer(): void {
+        const id = DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.id;
+        if (windowsByApp[id]?.length) {
+            focusWindow(windowsByApp[id][0]);
+            return;
+        }
+        if (player?.canRaise)
+            player.raise();
+        hide();
     }
 
     function set(key: string, value: var): void {
@@ -647,7 +804,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !root.keys && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !root.keys && !peek.running && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -674,7 +831,7 @@ ShellRoot {
         onExited: trashFiles.folder = root.fileUrl(`${root.trashDir}/files`)
     }
 
-    // Apps announce unread counts with the Unity launcher signal
+    // Apps announce unread counts, progress and urgency with the Unity launcher signal
     Process {
         running: true
         command: ["busctl", "--user", "--json=short", "monitor", "--match=type='signal',interface='com.canonical.Unity.LauncherEntry',member='Update'"]
@@ -688,7 +845,10 @@ ShellRoot {
                     const old = root.badges[id] ?? { count: 0, visible: false };
                     const badge = {
                         count: props.count?.data ?? old.count,
-                        visible: props["count-visible"]?.data ?? old.visible
+                        visible: props["count-visible"]?.data ?? old.visible,
+                        progress: props.progress?.data ?? old.progress ?? 0,
+                        working: props["progress-visible"]?.data ?? old.working ?? false,
+                        urgent: props.urgent?.data ?? old.urgent ?? false
                     };
                     root.badges = Object.assign({}, root.badges, { [id]: badge });
                 } catch (e) {
@@ -855,6 +1015,9 @@ ShellRoot {
             property string terminal: "foot" // for apps that run in a terminal
             property list<string> folders: ["~/Downloads"]
             property bool trash: true
+            property bool media: true // what's playing, beside the folders
+            property bool sounds: true // mark apps playing sound
+            property bool attention: true // come up when an app wants to be looked at
             property bool autoHide: true
             property string position: "bottom" // or "left" or "right"
             property bool showOnEmpty: true // stay out while no windows are in view
@@ -1114,7 +1277,7 @@ ShellRoot {
         // Where on the screen the glass is: the dock, its name label and any popup, with room for the
         // bend at their edges
         readonly property rect glassArea: {
-            const items = [pill, label, popup].filter(i => i.visible);
+            const items = [pill, label, popup, field].filter(i => i.visible);
             const left = Math.min(...items.map(i => i.x)) - 24;
             const right = Math.max(...items.map(i => i.x + i.width)) + 24;
             const top = Math.min(...items.map(i => i.y)) - 24;
@@ -1432,24 +1595,17 @@ ShellRoot {
                 select(nextSlot(-1, 1));
             else if (k === Qt.Key_End)
                 select(nextSlot(-1, -1));
-            else if (enter && hot >= 0)
+            else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query))
                 root.activate(root.slots[hot], shift);
             else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
                 openMenu(geometry.left + (geometry.centres[hot] ?? 0));
             else if (k === Qt.Key_Escape)
-                root.hide();
-            else if (event.text.length === 1 && event.text.trim()) {
-                // Jump to the next app whose name starts with the letter typed
-                const letter = event.text.toLowerCase();
-                const n = root.slots.length;
-                for (let j = 1; j <= n; j++) {
-                    const i = (Math.max(hot, 0) + j) % n;
-                    if (!root.isDivider(root.slots[i]) && root.nameOf(root.slots[i]).toLowerCase().startsWith(letter)) {
-                        select(i);
-                        break;
-                    }
-                }
-            } else
+                finder.query ? finder.query = "" : root.hide();
+            else if (k === Qt.Key_Backspace)
+                finder.query = event.modifiers & Qt.ControlModifier ? "" : finder.query.slice(0, -1);
+            else if (event.text && event.text >= " " && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
+                finder.query += event.text;
+            else
                 event.accepted = false;
         }
 
@@ -1475,7 +1631,7 @@ ShellRoot {
             if (!previewsAllowed)
                 return "";
             const id = popupHover.hovered ? previewId : hovering && hot >= 0 ? root.slots[hot] : "";
-            return root.windowsByApp[id]?.length ? id : "";
+            return id === "&media" || root.windowsByApp[id]?.length ? id : "";
         }
 
         // Recent pointer movement, and whether it is heading up towards the previews
@@ -1706,7 +1862,7 @@ ShellRoot {
                     const id = root.slots[win.slotAt(win.cursor)] ?? "";
                     if (root.isDivider(id))
                         win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                    else if (id && !root.isPlace(id))
+                    else if (id && !/^[@&=?]/.test(id))
                         win.pressedId = id;
                     win.pressedAt = mouse.x;
                     win.pressedY = mouse.y;
@@ -1759,6 +1915,17 @@ ShellRoot {
                     root.endDrag(false);
                 }
                 onExited: win.hovering = false
+
+                property real wheeled: 0
+
+                onWheel: wheel => {
+                    wheeled += wheel.angleDelta.y || wheel.angleDelta.x;
+                    if (Math.abs(wheeled) < 120)
+                        return;
+                    if (win.hot >= 0 && !win.popupOpen)
+                        root.scroll(root.slots[win.hot], wheeled > 0 ? -1 : 1);
+                    wheeled = 0;
+                }
                 onClicked: mouse => {
                     if (handled)
                         return;
@@ -1814,6 +1981,10 @@ ShellRoot {
                         required property string modelData
                         required property int index
 
+                        readonly property bool media: modelData === "&media"
+                        readonly property bool working: media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
+                        readonly property real progress: media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
+                        readonly property bool wanted: root.wanting.includes(modelData)
                         readonly property bool separator: root.isDivider(modelData)
                         readonly property var windows: root.windowsByApp[modelData] ?? []
                         readonly property real size: win.icon * (win.geometry.scales[index] ?? 1)
@@ -1825,7 +1996,14 @@ ShellRoot {
                         x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0)
                         y: pill.y + pill.height - (dragged ? 24 : 14)
                         z: dragged ? 1 : 0
-                        scale: dragged ? 1.15 : 1
+                        scale: dragged ? 1.15 : arrived ? 1 : 0.4
+                        opacity: arrived ? 1 : 0
+
+                        // New icons grow into place
+                        property bool arrived: false
+                        Component.onCompleted: arrived = true
+                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
+                        Behavior on opacity { NumberAnimation { duration: 120 } }
 
                         Behavior on x {
                             enabled: win.dragId !== "" && !slot.dragged
@@ -1857,7 +2035,7 @@ ShellRoot {
                         Image {
                             id: iconImage
 
-                            visible: !slot.separator
+                            visible: !slot.separator && !(slot.media && root.player?.trackArtUrl)
                             x: -width / 2
                             y: -height - slot.bounce
                             width: slot.size
@@ -1881,10 +2059,10 @@ ShellRoot {
                             width: slot.windows.includes(root.activeWindow) ? 14 : 4
                             height: 4
                             radius: 2
-                            color: slot.windows.includes(root.activeWindow) ? theme.accent : win.glass ? theme.text : theme.muted
+                            color: slot.wanted ? theme.badge : slot.windows.includes(root.activeWindow) ? theme.accent : win.glass ? theme.text : theme.muted
                         }
 
-                        // The icon's square, upright, for the badge on its corner
+                        // The icon's square, upright, for what goes on its corners
                         Item {
                             id: iconSquare
 
@@ -1896,6 +2074,55 @@ ShellRoot {
                                 Scale { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; yScale: win.flipped ? -1 : 1 },
                                 Rotation { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; angle: -win.turn }
                             ]
+
+                            ClippingRectangle {
+                                visible: slot.media && !!root.player?.trackArtUrl
+                                anchors.fill: parent
+                                anchors.margins: parent.width * 0.06
+                                radius: width * 0.22
+                                color: theme.raised
+                                opacity: root.player?.isPlaying ? 1 : 0.6
+
+                                Image {
+                                    anchors.fill: parent
+                                    asynchronous: true
+                                    source: slot.media ? root.player?.trackArtUrl ?? "" : ""
+                                    sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
+                                    fillMode: Image.PreserveAspectCrop
+                                }
+                            }
+
+                            // How far a download, or the song, has got
+                            Rectangle {
+                                visible: slot.working
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: parent.height - height - 1
+                                width: parent.width * 0.84
+                                height: 6
+                                radius: 3
+                                color: Qt.alpha(theme.surface, 0.85)
+
+                                Rectangle {
+                                    x: 1
+                                    y: 1
+                                    width: Math.max(4, (parent.width - 2) * Math.max(0, Math.min(1, slot.progress)))
+                                    height: 4
+                                    radius: 2
+                                    color: theme.accent
+
+                                    Behavior on width { NumberAnimation { duration: 200 } }
+                                }
+                            }
+
+                            SoundMark {
+                                x: -5
+                                y: -4
+                                streams: sounds.byApp[slot.modelData] ?? []
+                                muted: sounds.muted(slot.modelData)
+                                active: win.visible
+                                color: theme.raised
+                                ink: theme.text
+                            }
 
                             Rectangle {
                                 visible: (slot.badge?.visible ?? false) && slot.badge.count > 0
@@ -1917,6 +2144,16 @@ ShellRoot {
                                     font.weight: Font.DemiBold
                                 }
                         }
+                        }
+
+                        SequentialAnimation {
+                            running: slot.wanted && win.visible
+                            loops: 4
+                            onStopped: slot.bounce = 0
+
+                            NumberAnimation { target: slot; property: "bounce"; to: 26; duration: 210; easing.type: Easing.OutQuad }
+                            NumberAnimation { target: slot; property: "bounce"; to: 0; duration: 210; easing.type: Easing.InQuad }
+                            PauseAnimation { duration: 120 }
                         }
 
                         SequentialAnimation {
@@ -1966,6 +2203,79 @@ ShellRoot {
                         color: theme.text
                         font.family: "Rubik"
                         font.pixelSize: 13
+                    }
+                }
+
+                // What is being typed
+                Rectangle {
+                    id: field
+
+                    readonly property real across: Math.max(170, fieldRow.width + 36)
+
+                    visible: root.keys && !popup.visible && !win.aboveShooting
+                    x: win.rowLeft + win.rowWidth / 2 - width / 2
+                    y: pill.y + pill.height - 14 - win.icon * win.maxScale - 40 - (win.sideways ? 180 : 14) - height
+                    width: win.sideways ? 38 : across
+                    height: win.sideways ? across : 38
+                    radius: 19
+                    color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.97)
+                    border.width: win.glass ? 0 : 1
+                    border.color: Qt.alpha(theme.line, 0.6)
+
+                    Glass {
+                        visible: win.glass
+                        backdrop: backdrop
+                        picture: scene
+                        watch: [field.x, field.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
+                        tint: theme.raised
+                        tintAmount: 0.66
+                        blur: 14
+                    }
+
+                    Row {
+                        id: fieldRow
+
+                        anchors.centerIn: parent
+                        spacing: 1
+                        transform: [
+                            Scale { origin.x: fieldRow.width / 2; origin.y: fieldRow.height / 2; yScale: win.flipped ? -1 : 1 },
+                            Rotation { origin.x: fieldRow.width / 2; origin.y: fieldRow.height / 2; angle: -win.turn }
+                        ]
+
+                        Text {
+                            text: finder.query
+                            textFormat: Text.PlainText
+                            color: theme.text
+                            font.family: "Rubik"
+                            font.pixelSize: 16
+                            font.weight: Font.Medium
+                        }
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 1.5
+                            height: 18
+                            color: theme.accent
+
+                            SequentialAnimation on opacity {
+                                running: field.visible
+                                loops: Animation.Infinite
+
+                                PauseAnimation { duration: 500 }
+                                NumberAnimation { to: 0; duration: 80 }
+                                PauseAnimation { duration: 400 }
+                                NumberAnimation { to: 1; duration: 80 }
+                            }
+                        }
+
+                        Text {
+                            visible: !finder.query
+                            leftPadding: 4
+                            text: "Type to search"
+                            color: theme.muted
+                            font.family: "Rubik"
+                            font.pixelSize: 15
+                        }
                     }
                 }
 
@@ -2091,7 +2401,17 @@ ShellRoot {
                             height: parent.height - 12
                             clip: true
 
-                            // One row of cards per app, so the next app's can fade in over the last one's
+                            MediaCard {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            z: current ? 1 : 0
+                            player: root.player
+                            theme: theme
+                            current: win.previewId === "&media"
+                            onCurrentChanged: if (current) win.previewGroup = this
+                            onRaised: root.raisePlayer()
+                        }
+
+                        // One row of cards per app, so the next app's can fade in over the last one's
                             Repeater {
                                 model: ScriptModel {
                                     values: win.picturing && config.previews ? Object.keys(root.windowsByApp) : []

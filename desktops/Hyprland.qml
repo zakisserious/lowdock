@@ -17,7 +17,9 @@ Scope {
     readonly property var windows: ToplevelManager.toplevels.values
     readonly property var activeWindow: ToplevelManager.activeToplevel
     readonly property var focusedScreen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]
-    readonly property var attention: [] // windows asking to be looked at
+    property var attention: [] // windows asking to be looked at
+
+    onActiveWindowChanged: attention = attention.filter(w => w !== activeWindow && windows.includes(w))
 
     property bool watching: false // whether it matters that positions are kept up to date
     property var hiddenFrom: ({}) // window address -> workspace it was hidden from
@@ -108,7 +110,11 @@ Scope {
         target: Hyprland
 
         function onRawEvent(event: HyprlandEvent): void {
-            if (event.name === "activespecial")
+            if (event.name === "urgent") {
+                const w = Hyprland.toplevels.values.find(t => t.address === event.data.trim())?.wayland;
+                if (w && w !== desk.activeWindow && !desk.attention.includes(w))
+                    desk.attention = [...desk.attention, w];
+            } else if (event.name === "activespecial")
                 Hyprland.refreshMonitors();
             else if (desk.watching && ["openwindow", "closewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspacev2"].includes(event.name))
                 Hyprland.refreshToplevels();
