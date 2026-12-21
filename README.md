@@ -1,8 +1,8 @@
 # lowdock
 
-A macOS-style dock for Hyprland that takes its colours from your theme.
-It stays out while the desktop is empty, and once a window opens it hides until you rest the pointer on the edge
-of the screen. It goes at the bottom, left or right.
+A dock with real glass, that is also your launcher, your music controls and your calculator. For **Hyprland**,
+**KDE Plasma** and other Wayland desktops, with a [Windows version](windows) on the way.
+It stays out until a window is in its way, then hides until you rest the pointer on the edge of the screen.
 
 ![The dock appearing, magnifying icons, previewing windows and changing colour](assets/demo.gif)
 
@@ -10,16 +10,30 @@ of the screen. It goes at the bottom, left or right.
   own colours, and recolours as they change.
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
+- **Type to search.** Press Super+Alt+D and type: the dock turns into the apps, open windows and sums you mean.
+- **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
+- **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
+- **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
 - **Window previews.** Rest on a running app to see its windows live, then click one to go to it or close it.
-- **Out of the way.** Reserves no screen space and only takes keyboard focus when you ask it to.
-- **Keyboard control.** Super+Alt+D opens it on the app you're in. Arrows, Enter, a letter to jump to an app.
+- **Polite.** Reserves no screen space and only takes keyboard focus when you ask it to.
 - **Bottom, left or right.** Icons, names, menus and previews stay upright on the side.
-- **Magnification, labels, running dots, unread badges and a launch bounce.**
+- **Magnification, labels, running dots, unread badges, download progress, and a bounce when an app wants you.**
 - **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit.
 - **Folders and Trash.** Click a folder to see its newest files. Drop files on a folder, the Trash or an app.
 - **Add anything.** Installed apps, websites, folders, scripts or commands.
 - **Multiple screens.** The dock opens on whichever screen you reach for.
+
+![Typing a sum into the dock](assets/search.png)
+![What's playing, and which app is making sound](assets/playing.png)
+
+| | Hyprland | KDE Plasma | Sway, niri and others |
+|---|---|---|---|
+| Dock, menus, folders, search, music, sound | Yes | Yes | Yes |
+| Liquid glass | Live | Live | Still picture |
+| Window previews | Yes | Yes | No |
+| Gets out of the way of | Windows over it | Windows over it | Any window |
+| Hide an app's windows | Yes | Yes | Where the desktop can minimise |
 
 It is its own small [Quickshell](https://quickshell.org) config, so it runs beside any bar or shell.
 
@@ -66,6 +80,7 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 | Rest on a running app | Preview its windows |
 | Left click | Open the app or switch to it; click again to cycle its windows |
 | Middle click | Open a new window |
+| Scroll on an icon | Go through its windows, or change the volume of what's playing |
 | Drag an icon | Reorder; drag a running app in among the pinned ones to keep it there |
 | Right click, or press and hold | Menu |
 | Drag an icon off the dock | Remove it |
@@ -89,8 +104,8 @@ app you're in.
 | Key | Action |
 |---|---|
 | Left and Right (Up and Down on the side), Tab | Move along the dock |
-| A letter | Jump to the next app whose name starts with it |
-| Enter, Space | Open or switch to it; Shift+Enter opens a new window |
+| Type | Search apps and the titles of open windows, or work out a sum. Last comes a web search |
+| Enter | Open or switch to it; Shift+Enter opens a new window. On an answer, copy it |
 | Up (away from the edge on the side), Menu | Its menu; then Up, Down and Enter |
 | Escape, or the shortcut again | Close |
 
@@ -115,9 +130,12 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
+| `media` | Show what's playing |
+| `sounds` | Mark apps that are playing sound |
+| `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |
 | `autoHide` | `false` keeps the dock on screen and makes room for it |
-| `showOnEmpty` | Stay on screen while no windows are open there, if `autoHide` is on |
+| `showOnEmpty` | Stay on screen until a window is in the way, if `autoHide` is on |
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `previews` | Show an app's windows when you rest on it |
@@ -167,13 +185,16 @@ under other running apps, and `line` the borders and dividers.
 
 ## Good to know
 
-- Tested on Hyprland 0.57 (Lua config) with Quickshell 0.3.2. Multiple screens were tested with virtual ones.
+- Tested on Hyprland 0.57 (Lua config), KWin 6.8 and Sway 1.12, with Quickshell 0.3.2. KWin and Sway were run on
+  their own without a screen, not as a whole desktop someone uses every day. Please report what's wrong.
+- On KDE a small helper, `lowdock-kwin`, lists and pictures windows. KWin only answers programs with a desktop file
+  that asks for it, so it needs the package rather than a clone.
 - With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
-- It needs Hyprland: other compositors aren't supported yet.
+- On Sway, niri and the like, a bar is taken to be at the top, as they don't say where one is.
 - Liquid glass shows windows behind it live, about 20 times a second, and the rest of the screen (wallpaper, bars)
   as it was when the dock opened.
-- It uses about 60 MB of memory, and no CPU while hidden or resting. Moving along the dock takes around 15% of one
+- It uses about 65 MB of memory, and no CPU while hidden or resting. Moving along the dock takes around 15% of one
   core, and live glass over a changing window about 2% more.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The edge also reveals the dock over fullscreen windows.
