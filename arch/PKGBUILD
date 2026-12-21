@@ -1,22 +1,32 @@
 # Maintainer: zakisserious <147680120+zakisserious@users.noreply.github.com>
 pkgname=lowdock
-pkgver=1.1.1
+pkgver=1.2.0
 pkgrel=1
-pkgdesc="macOS-style dock for Hyprland that follows your theme, with liquid glass and window previews"
-arch=('any')
+pkgdesc="Dock for Hyprland, KDE Plasma and other Wayland desktops, with live glass, search and window previews"
+arch=('x86_64' 'aarch64')
 url="https://github.com/zakisserious/lowdock"
 license=('MIT')
-depends=('bash' 'fuzzel' 'glib2' 'hyprland' 'python' 'qt6-declarative' 'qt6-svg' 'quickshell' 'xdg-utils')
+depends=('bash' 'fuzzel' 'glib2' 'python' 'qt6-declarative' 'qt6-svg' 'quickshell' 'systemd-libs' 'wayland' 'xdg-utils')
+makedepends=('plasma-wayland-protocols')
 optdepends=('gtk3: drop files on an app to open them'
             'xdg-user-dirs: find a renamed Downloads folder')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1b216ef131a64dfba3026e7f3831dfdfa14326c81dac335e7a4370d878e399b1')
+sha256sums=('b56cd1fc54440ceee6966ddb8f9722709f784a697d759fa39b7e85f3c7bcf5c2')
+
+build() {
+  make -C "$pkgname-$pkgver/kwin"
+}
 
 package() {
   cd "$pkgname-$pkgver"
   local dest="$pkgdir/etc/xdg/quickshell/lowdock"
   install -Dm644 -t "$dest" ./*.qml glass.frag.qsb trash.svg trash-full.svg matugen.json
+  install -Dm644 -t "$dest/desktops" desktops/*.qml
   install -Dm755 -t "$dest" add-app.py first-run.py
+  # KWin shares its windows only with programs that have a desktop file
+  install -Dm755 kwin/lowdock-kwin "$pkgdir/usr/lib/lowdock/lowdock-kwin"
+  install -Dm644 kwin/lowdock-kwin.js "$pkgdir/usr/lib/lowdock/lowdock-kwin.js"
+  install -Dm644 -t "$pkgdir/usr/share/applications" kwin/lowdock-kwin.desktop
   install -Dm755 lowdock "$pkgdir/usr/bin/lowdock"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
