@@ -2,10 +2,13 @@
 
 The same dock, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program, no installer.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.1.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.1.1/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that.
 
 **An early version.** It is checked on Windows Server 2025 by GitHub, but nobody has lived with it on a PC yet.
+
+![The dock on Windows, with an icon under the pointer](../assets/windows-pointer.png)
+![Working out a sum](../assets/windows-search.png)
 
 - Liquid glass that picks up what is behind it as windows change. There is a fully live setting too, but Windows then
   leaves the dock out of screen sharing, recordings and screenshots

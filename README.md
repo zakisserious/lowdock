@@ -1,8 +1,10 @@
 # lowdock
 
 A dock with real glass, that is also your launcher, your music controls and your calculator. For **Hyprland**,
-**KDE Plasma** and other Wayland desktops, with a [Windows version](windows) on the way.
+**KDE Plasma** and other Wayland desktops, with an early [version for Windows](windows).
 It stays out until a window is in its way, then hides until you rest the pointer on the edge of the screen.
+
+![The dock with a magnified icon, its glass bending the wallpaper](assets/dock.png)
 
 ![The dock appearing, magnifying icons, previewing windows and changing colour](assets/demo.gif)
 
@@ -34,6 +36,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
 | Window previews | Yes | Yes | No |
 | Gets out of the way of | Windows over it | Windows over it | Any window |
 | Hide an app's windows | Yes | Yes | Where the desktop can minimise |
+
+<img src="assets/left.png" width="380" alt="The dock on the left of the screen">
 
 It is its own small [Quickshell](https://quickshell.org) config, so it runs beside any bar or shell.
 
@@ -79,6 +83,13 @@ backup; on KDE it adds an autostart entry and a shortcut. The first time, your d
 
 **To remove it**, run `lowdock disable`, then `sudo pacman -R lowdock` or delete the folder you cloned. Your settings stay
 in `~/.config/lowdock`; delete that too if you don't want them.
+
+### Windows
+
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.1.1/lowdock.exe)** and run
+it; there is nothing to install. It is an early version with less in it: see [its own page](windows).
+
+![The dock on Windows](assets/windows-pointer.png)
 
 ## Use
 
