@@ -1,6 +1,6 @@
 //! Puts the Windows taskbar away while the dock runs, and always gives it back.
 
-use crate::{desktop::wide, tray};
+use crate::{desktop::wide, icons, tray};
 use windows::{
     Win32::{
         Foundation::*,
@@ -30,12 +30,15 @@ fn state(set: Option<u32>) -> u32 {
 pub struct Taskbar {
     /// How it was, while it is away
     before: Option<u32>,
+    /// Whether the desktop's icons were arranged by Windows then
+    arranged: bool,
+    icons: Option<std::thread::JoinHandle<()>>,
     watch: Option<HWINEVENTHOOK>,
 }
 
 impl Taskbar {
     pub fn new() -> Self {
-        Self { before: None, watch: None }
+        Self { before: None, arranged: false, icons: None, watch: None }
     }
 
     /// Says whether anything changed. Called often, as Windows brings the taskbar back by itself at times.
@@ -44,10 +47,14 @@ impl Taskbar {
             (true, None) => {
                 let before = state(None);
                 self.before = Some(before);
-                watch(before);
+                self.finish();
+                let icons = icons::now();
+                self.arranged = icons.arranged;
+                watch(before, icons.arranged);
                 // Hiding itself, it gives its room to windows
                 state(Some(ABS_AUTOHIDE));
                 hide(true);
+                self.icons = Some(icons::hold(icons, false));
                 let shell = tray::real(w!("Shell_TrayWnd")).first().map_or(0, |h| {
                     let mut pid = 0;
                     unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
@@ -65,11 +72,19 @@ impl Taskbar {
                 if let Some(w) = self.watch.take() {
                     let _ = unsafe { UnhookWinEvent(w) };
                 }
-                restore(before);
+                self.finish();
+                self.icons = Some(restore(before, self.arranged));
                 self.before = None;
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Waits until the icons on the desktop are back in place
+    pub fn finish(&mut self) {
+        if let Some(i) = self.icons.take() {
+            let _ = i.join();
         }
     }
 }
@@ -111,21 +126,25 @@ unsafe extern "system" fn on_shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i3
     }
 }
 
-fn restore(before: u32) {
+fn restore(before: u32, arranged: bool) -> std::thread::JoinHandle<()> {
+    let icons = icons::now();
+    let arranged = arranged || icons.arranged;
     hide(false);
     state(Some(before));
+    icons::hold(icons, arranged)
 }
 
 /// Another copy of this program that waits for this one to end, however that happens
-fn watch(before: u32) {
+fn watch(before: u32, arranged: bool) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).args(["--watch", &std::process::id().to_string(), &before.to_string()]).spawn();
+        let _ = std::process::Command::new(exe).args(["--watch", &std::process::id().to_string(), &before.to_string(), &arranged.to_string()]).spawn();
     }
 }
 
 /// What that copy does
-pub fn watcher(pid: u32, before: u32) {
+pub fn watcher(pid: u32, before: u32, arranged: bool) {
     unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
             WaitForSingleObject(p, INFINITE);
             let _ = CloseHandle(p);
@@ -134,7 +153,7 @@ pub fn watcher(pid: u32, before: u32) {
         std::thread::sleep(std::time::Duration::from_millis(400));
         let again = FindWindowW(PCWSTR(wide("lowdock").as_ptr()), None).is_ok_and(|h| !h.is_invalid());
         if !again {
-            restore(before);
+            let _ = restore(before, arranged).join();
         }
     }
 }

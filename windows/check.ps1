@@ -14,6 +14,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
     public struct R { public int L, T, Rt, B; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     public struct P { public int X, Y; }
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
@@ -217,6 +218,29 @@ if ($dock.HasExited) { throw "It stopped while in use: $($dock.ExitCode)" }
 "Memory: {0:N0} MB, CPU: {1:N1} s" -f ($dock.WorkingSet64 / 1MB), $dock.TotalProcessorTime.TotalSeconds
 [void]$dock.CloseMainWindow(); Stop-Process $dock -ErrorAction SilentlyContinue; Wait-A 2
 Expect "the taskbar is back at the end" (Taskbar-Shown)
+
+# The icons on the desktop stay where they are: arranged by Windows or by hand, coming, going and crashing
+function Icons { (cargo test --locked say_icons -- --ignored --nocapture 2>$null | Select-String "icons: .*").Matches.Value }
+$desk = [Environment]::GetFolderPath("Desktop")
+1..45 | ForEach-Object { "x" | Set-Content "$desk/Icon $_.txt" }; Wait-A 3
+foreach ($a in "0", "1") {
+    $env:ICONS_ARRANGED = $a; if ($a -eq "0") { $env:ICONS_LOOSE = "1" }
+    $was = Icons
+    Remove-Item Env:ICONS_ARRANGED, Env:ICONS_LOOSE -ErrorAction SilentlyContinue
+    "icons before: $was"
+    foreach ($end in "quit", "crash") {
+        $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
+        $in = Icons
+        Expect "icons stay when the dock starts (arranged $a, $end)" ($was -and ($in -replace "arranged=\w+") -eq ($was -replace "arranged=\w+"))
+        if ($end -eq "quit") { [void][W]::PostMessage([W]::FindWindow("lowdock", "lowdock"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } else { Stop-Process $dock }
+        Wait-A 4
+        $after = Icons
+        Expect "icons stay when it ends (arranged $a, $end)" ($was -and $after -eq $was)
+        if ($in -ne $was -or $after -ne $was) { "icons during: $in"; "icons after:  $after" }
+    }
+}
+Get-Process lowdock -ErrorAction SilentlyContinue | Stop-Process
+Expect "the taskbar is back after all that" (Taskbar-Shown)
 $tray.Dispose()
 Stop-Transcript | Out-Null
 if ($script:bad) { throw "Wrong: $($script:bad -join '; ')" }

@@ -2086,12 +2086,21 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
             with(|d| d.place(None));
         }
+        // Signing out. Windows remembers the taskbar and the icons, so they are given back first.
+        WM_ENDSESSION if w.0 != 0 => {
+            with(|d| {
+                d.config.replace_taskbar = false; // only here, not in the file
+                d.taskbar.keep(false);
+                d.taskbar.finish();
+            });
+        }
         WM_DESTROY => {
             with(|d| {
                 d.close_settings();
                 d.give_room_back();
                 d.tray = None;
                 d.taskbar.keep(false);
+                d.taskbar.finish();
             });
             unsafe {
                 let _ = RevokeDragDrop(hwnd);
@@ -2110,11 +2119,11 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
 
 pub fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if let [_, watch, pid, before] = &args[..]
+    if let [_, watch, pid, before, arranged] = &args[..]
         && watch == "--watch"
     {
         if let (Ok(pid), Ok(before)) = (pid.parse(), before.parse()) {
-            taskbar::watcher(pid, before);
+            taskbar::watcher(pid, before, arranged == "true");
         }
         return Ok(());
     }

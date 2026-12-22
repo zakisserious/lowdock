@@ -12,6 +12,8 @@ mod dock;
 #[cfg(windows)]
 mod drop;
 #[cfg(windows)]
+mod icons;
+#[cfg(windows)]
 mod media;
 #[cfg(windows)]
 mod sound;
