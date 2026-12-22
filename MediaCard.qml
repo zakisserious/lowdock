@@ -8,6 +8,8 @@ Item {
     required property var player
     required property var theme
     property bool current: false
+    property bool showBars: false
+    property var node: null // its sound
 
     signal raised
 
@@ -89,76 +91,22 @@ Item {
         }
     }
 
-    Row {
+    MediaButtons {
         x: 100
         y: 44
-        spacing: 2
+        player: card.player
+        theme: card.theme
+    }
 
-        Repeater {
-            model: [
-                { icon: "back", can: card.player?.canGoPrevious ?? false, run: () => card.player.previous() },
-                { icon: card.player?.isPlaying ? "pause" : "play", can: card.player?.canTogglePlaying ?? false, run: () => card.player.togglePlaying() },
-                { icon: "next", can: card.player?.canGoNext ?? false, run: () => card.player.next() }
-            ]
-
-            Rectangle {
-                id: button
-
-                required property var modelData
-
-                width: 34
-                height: 28
-                radius: 9
-                opacity: modelData.can ? 1 : 0.35
-                color: Qt.alpha(card.theme.text, modelData.can && mouse.containsMouse ? 0.14 : 0)
-
-                Canvas {
-                    id: glyph
-
-                    readonly property string icon: button.modelData.icon
-                    readonly property color ink: card.theme.text
-
-                    anchors.centerIn: parent
-                    width: 16
-                    height: 14
-                    onIconChanged: requestPaint()
-                    onInkChanged: requestPaint()
-                    onPaint: {
-                        const c = getContext("2d");
-                        c.reset();
-                        c.fillStyle = ink;
-                        const arrow = (x, w, way) => {
-                            c.beginPath();
-                            c.moveTo(way > 0 ? x : x + w, 1);
-                            c.lineTo(way > 0 ? x + w : x, 7);
-                            c.lineTo(way > 0 ? x : x + w, 13);
-                            c.fill();
-                        };
-                        if (icon === "play") {
-                            arrow(3, 11, 1);
-                        } else if (icon === "pause") {
-                            c.fillRect(3, 1, 3.6, 12);
-                            c.fillRect(9.4, 1, 3.6, 12);
-                        } else if (icon === "next") {
-                            arrow(1, 10, 1);
-                            c.fillRect(12, 1, 2.6, 12);
-                        } else {
-                            arrow(5, 10, -1);
-                            c.fillRect(1.4, 1, 2.6, 12);
-                        }
-                    }
-                }
-
-                MouseArea {
-                    id: mouse
-
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: button.modelData.can
-                    onClicked: button.modelData.run()
-                }
-            }
-        }
+    Bars {
+        visible: active
+        x: 218
+        y: 45
+        width: 100
+        height: 21
+        active: card.showBars && card.current && (card.player?.isPlaying ?? false)
+        node: card.node
+        ink: card.theme.accent
     }
 
     Item {

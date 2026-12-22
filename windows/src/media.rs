@@ -48,13 +48,49 @@ pub enum Ask {
 
 pub struct Media {
     pub now: Arc<Mutex<Option<Playing>>>,
-    ask: Sender<Ask>,
+    /// Every player, while the dock is in use
+    pub all: Arc<Mutex<Vec<Playing>>>,
+    /// To the one this names, or else the one shown
+    ask: Sender<(Option<String>, Ask)>,
     wanted: Arc<AtomicBool>,
+    closer: Arc<AtomicBool>,
+}
+
+/// Whether a player, by the name Windows has for it, is this program. Both in lower case.
+pub fn plays(id: &str, program: &str) -> bool {
+    let name = program.rsplit('\\').next().unwrap_or(program);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    // From the Store: a name, who made it, and the app in it
+    if let Some((family, _)) = id.split_once('!') {
+        let package = family.split('_').next().unwrap_or(family);
+        return program.contains(&format!("\\{package}_"));
+    }
+    // Firefox and what is made from it have a number for where they are installed
+    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return ["firefox", "zen", "librewolf", "waterfox", "floorp"].contains(&name);
+    }
+    let last = id.rsplit('\\').next().unwrap_or(id);
+    if let Some(exe) = last.strip_suffix(".exe") {
+        return exe == name;
+    }
+    // "Chrome", "Chrome.UserData.Profile1", "Brave", "MSEdge"
+    let stem = last.split(['.', '_']).next().unwrap_or(last);
+    !stem.is_empty() && stem == name
 }
 
 const SECOND: f32 = 10_000_000.0;
 
-fn read(s: &Session, last: &mut Option<(String, Option<Arc<Picture>>, u32)>) -> Result<Playing> {
+fn is_playing(s: &Session) -> bool {
+    s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == Status::Playing)
+}
+
+fn sessions(m: &Manager) -> Vec<Session> {
+    let Ok(all) = m.GetSessions() else { return Vec::new() };
+    (0..all.Size().unwrap_or(0)).filter_map(|i| all.GetAt(i).ok()).collect()
+}
+
+/// Without `last` there is no cover, which takes longest
+fn read(s: &Session, last: Option<&mut Option<(String, Option<Arc<Picture>>, u32)>>) -> Result<Playing> {
     let props = s.TryGetMediaPropertiesAsync()?.join()?;
     let info = s.GetPlaybackInfo()?;
     let time = s.GetTimelineProperties()?;
@@ -62,6 +98,8 @@ fn read(s: &Session, last: &mut Option<(String, Option<Arc<Picture>>, u32)>) -> 
     let (title, artist) = (props.Title()?.to_string(), props.Artist()?.to_string());
     let key = format!("{title}\n{artist}");
     // The cover often comes after the title, so keep asking until there is one, for some seconds
+    let mut none = Some((key.clone(), None, 10));
+    let last = last.unwrap_or(&mut none);
     let tries = last.as_ref().filter(|l| l.0 == key).map_or(0, |l| l.2);
     if last.as_ref().is_none_or(|l| l.0 != key || l.1.is_none() && tries < 10) {
         let cover = || -> Result<Vec<u8>> {
@@ -91,17 +129,16 @@ fn read(s: &Session, last: &mut Option<(String, Option<Arc<Picture>>, u32)>) -> 
 
 /// The one playing, or else the one Windows shows
 fn pick(m: &Manager) -> Option<Session> {
-    let all = m.GetSessions().ok()?;
-    let playing = (0..all.Size().unwrap_or(0)).filter_map(|i| all.GetAt(i).ok()).find(|s| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == Status::Playing));
-    playing.or_else(|| m.GetCurrentSession().ok())
+    sessions(m).into_iter().find(is_playing).or_else(|| m.GetCurrentSession().ok())
 }
 
 impl Media {
     pub fn start() -> Self {
         let now = Arc::new(Mutex::new(None));
-        let (ask, asked) = channel();
-        let wanted = Arc::new(AtomicBool::new(true));
-        let (out, on) = (now.clone(), wanted.clone());
+        let all: Arc<Mutex<Vec<Playing>>> = Arc::default();
+        let (ask, asked) = channel::<(Option<String>, Ask)>();
+        let (wanted, closer) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let (out, on, each, near) = (now.clone(), wanted.clone(), all.clone(), closer.clone());
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             let Ok(manager) = Manager::RequestAsync().and_then(|m| m.join()) else { return };
@@ -111,12 +148,13 @@ impl Media {
                 while !on.load(Ordering::Relaxed) {
                     (last, raw) = (None, None);
                     *out.lock().unwrap() = None;
+                    each.lock().unwrap().clear();
                     if asked.recv().is_err() {
                         return;
                     }
                 }
                 let session = pick(&manager);
-                let mut p = session.as_ref().and_then(|s| read(s, &mut last).ok()).filter(|p| !p.title.is_empty());
+                let mut p = session.as_ref().and_then(|s| read(s, Some(&mut last)).ok()).filter(|p| !p.title.is_empty());
                 // Players say where they are only now and then; count on from the last time it changed
                 if let Some(p) = &mut p {
                     match raw {
@@ -125,10 +163,19 @@ impl Media {
                     }
                 }
                 *out.lock().unwrap() = p;
-                match asked.recv_timeout(Duration::from_millis(700)) {
-                    Ok(Ask::Wake) => {}
-                    Ok(a) => {
-                        if let Some(s) = &session {
+                let close = near.load(Ordering::Relaxed);
+                let found = if close { sessions(&manager).iter().filter_map(|s| read(s, None).ok()).collect() } else { Vec::new() };
+                *each.lock().unwrap() = found;
+                match asked.recv_timeout(Duration::from_millis(if close { 350 } else { 700 })) {
+                    Ok((_, Ask::Wake)) => {}
+                    Ok((app, a)) => {
+                        // A browser can have more than one. What plays is what is meant, and a paused one if nothing does.
+                        let named = app.and_then(|a| {
+                            let mut its: Vec<Session> = sessions(&manager).into_iter().filter(|s| s.SourceAppUserModelId().is_ok_and(|i| i.to_string() == a)).collect();
+                            let at = its.iter().position(is_playing).unwrap_or(0);
+                            (at < its.len()).then(|| its.swap_remove(at))
+                        });
+                        if let Some(s) = named.as_ref().or(session.as_ref()) {
                             let _ = match a {
                                 Ask::Previous => s.TrySkipPreviousAsync(),
                                 Ask::Toggle => s.TryTogglePlayPauseAsync(),
@@ -145,7 +192,25 @@ impl Media {
                 }
             }
         });
-        Self { now, ask, wanted }
+        Self { now, all, ask, wanted, closer }
+    }
+
+    /// Whether every player is of interest, and not only the one shown
+    pub fn look_closer(&self, yes: bool) {
+        if self.closer.swap(yes, Ordering::Relaxed) != yes && yes {
+            self.ask(Ask::Wake);
+        }
+    }
+
+    /// What this program plays, or has paused
+    pub fn of(&self, program: &str) -> Option<Playing> {
+        let all = self.all.lock().unwrap();
+        let its = || all.iter().filter(|p| plays(&p.app.to_lowercase(), program));
+        its().find(|p| p.playing).or_else(|| its().next()).cloned()
+    }
+
+    pub fn ask_of(&self, app: String, a: Ask) {
+        let _ = self.ask.send((Some(app), a));
     }
 
     /// Whether what's playing is shown anywhere. Until it is, Windows isn't asked for it.
@@ -156,6 +221,23 @@ impl Media {
     }
 
     pub fn ask(&self, a: Ask) {
-        let _ = self.ask.send(a);
+        let _ = self.ask.send((None, a));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plays;
+
+    #[test]
+    fn knows_whose_player_it_is() {
+        let (spotify, store) = ("c:\\users\\me\\appdata\\roaming\\spotify\\spotify.exe", "c:\\program files\\windowsapps\\spotifyab.spotifymusic_1.250.0_x64__zpdnekdrzrea0\\spotify.exe");
+        let (chrome, firefox, edge) = ("c:\\program files\\google\\chrome\\application\\chrome.exe", "c:\\program files\\mozilla firefox\\firefox.exe", "c:\\program files (x86)\\microsoft\\edge\\application\\msedge.exe");
+        for (id, program) in [("spotify.exe", spotify), ("spotify", spotify), ("spotifyab.spotifymusic_zpdnekdrzrea0!spotify", store), ("chrome", chrome), ("chrome.userdata.profile1", chrome), ("308046b0af4a39cb", firefox), ("msedge", edge)] {
+            assert!(plays(id, program), "{id} is {program}");
+        }
+        for (id, program) in [("chrome", edge), ("spotify.exe", chrome), ("308046b0af4a39cb", chrome), ("spotifyab.spotifymusic_zpdnekdrzrea0!spotify", chrome), ("", chrome)] {
+            assert!(!plays(id, program), "{id} isn't {program}");
+        }
     }
 }

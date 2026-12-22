@@ -1,0 +1,116 @@
+//! Live pictures of windows for the previews. Windows itself draws them, as it does for its taskbar: the graphics
+//! card has them already, so they cost the dock nothing, and there is one of a minimised window too.
+
+use crate::canvas::Rect;
+use std::ffi::c_void;
+use windows::{
+    Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::*},
+    core::{BOOL, w},
+};
+
+/// One window seen through another that is only as large as the picture, so that its corners are round
+struct Thumb {
+    of: isize,
+    glass: HWND,
+    id: isize,
+    at: (i32, i32, i32, i32),
+}
+
+impl Drop for Thumb {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DwmUnregisterThumbnail(self.id);
+            let _ = DestroyWindow(self.glass);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Thumbs {
+    all: Vec<Thumb>,
+    /// Windows there is no picture of, which aren't asked for again
+    none: Vec<isize>,
+    /// Where each belongs, noted while the popup is drawn
+    pub places: Vec<(isize, Rect)>,
+}
+
+impl Thumbs {
+    pub fn clear(&mut self) {
+        self.all.clear();
+        self.none.clear();
+        self.places.clear();
+    }
+
+    pub fn windows(&self) -> impl Iterator<Item = HWND> + '_ {
+        self.all.iter().map(|t| t.glass)
+    }
+
+    /// How large the window is, if there is a picture of it
+    pub fn size(&mut self, dock: HWND, of: isize) -> Option<(f32, f32)> {
+        if self.none.contains(&of) {
+            return None;
+        }
+        if !self.all.iter().any(|t| t.of == of) {
+            match open(dock, of) {
+                Some(t) => self.all.push(t),
+                None => self.none.push(of),
+            }
+        }
+        let t = self.all.iter().find(|t| t.of == of)?;
+        let z = unsafe { DwmQueryThumbnailSourceSize(t.id) }.ok()?;
+        // Of one that was minimised before anything asked for it there may be only its title
+        (z.cx >= 100 && z.cy >= 60).then_some((z.cx as f32, z.cy as f32))
+    }
+
+    /// Puts them over the popup, whose window is at `corner` on the screen, and says whether one is new
+    pub fn place(&mut self, corner: POINT) -> bool {
+        let mut new = false;
+        let places = std::mem::take(&mut self.places);
+        self.all.retain(|t| places.iter().any(|p| p.0 == t.of));
+        for (of, r) in places {
+            let Some(t) = self.all.iter_mut().find(|t| t.of == of) else { continue };
+            let (x, y) = (r.x.round() as i32, r.y.round() as i32);
+            let at = (x + corner.x, y + corner.y, (r.x + r.w).round() as i32 - x, (r.y + r.h).round() as i32 - y);
+            if at == t.at {
+                continue;
+            }
+            new |= t.at.2 == 0;
+            t.at = at;
+            let how = DWM_THUMBNAIL_PROPERTIES {
+                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE,
+                rcDestination: RECT { left: 0, top: 0, right: at.2, bottom: at.3 },
+                opacity: 255,
+                fVisible: BOOL(1),
+                ..Default::default()
+            };
+            unsafe {
+                let _ = DwmUpdateThumbnailProperties(t.id, &how);
+                let _ = SetWindowPos(t.glass, None, at.0, at.1, at.2, at.3, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+        new
+    }
+}
+
+fn open(dock: HWND, of: isize) -> Option<Thumb> {
+    // Clicks go through it to the dock, which it belongs to and so stays above
+    let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    unsafe {
+        let glass = CreateWindowExW(style, w!("Static"), None, WS_POPUP, 0, 0, 1, 1, Some(dock), None, None, None).ok()?;
+        let _ = SetLayeredWindowAttributes(glass, COLORREF(0), 255, LWA_ALPHA);
+        // Windows 10 knows neither the corners nor the border, and has square windows anyway
+        let set = |what, value: u32| {
+            let _ = DwmSetWindowAttribute(glass, what, &value as *const u32 as *const c_void, 4);
+        };
+        set(DWMWA_TRANSITIONS_FORCEDISABLED, 1);
+        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+        set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+        match DwmRegisterThumbnail(glass, HWND(of as *mut c_void)) {
+            Ok(id) => Some(Thumb { of, glass, id, at: Default::default() }),
+            Err(_) => {
+                let _ = DestroyWindow(glass);
+                None
+            }
+        }
+    }
+}

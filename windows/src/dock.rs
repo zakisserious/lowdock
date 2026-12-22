@@ -29,7 +29,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, channel},
     },
     time::{Duration, Instant},
 };
@@ -64,6 +64,8 @@ pub enum Kind {
     Countdown,
     /// One of search::ACTIONS
     Do(usize),
+    /// One of settings::PAGES
+    Setting(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -278,43 +280,6 @@ impl Room {
     }
 }
 
-/// Pictures windows for the previews, on a thread of its own, as a stuck window would hold it up
-pub struct Pictures {
-    pub now: Arc<Mutex<HashMap<isize, Arc<Picture>>>>,
-    want: Sender<(Vec<isize>, usize)>,
-}
-
-impl Pictures {
-    fn start() -> Self {
-        let now: Arc<Mutex<HashMap<isize, Arc<Picture>>>> = Arc::default();
-        let (want, wanted) = channel::<(Vec<isize>, usize)>();
-        let out = now.clone();
-        std::thread::spawn(move || {
-            let mut list = (Vec::new(), 0);
-            loop {
-                let wait = if list.0.is_empty() { Duration::from_secs(3600) } else { Duration::from_millis(160) };
-                match wanted.recv_timeout(wait) {
-                    Ok(l) => list = l,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(_) => return,
-                }
-                while let Ok(l) = wanted.try_recv() {
-                    list = l;
-                }
-                for h in &list.0 {
-                    if let Some(p) = desktop::picture_window(*h, list.1) {
-                        out.lock().unwrap().insert(*h, Arc::new(p));
-                    }
-                }
-                if list.0.is_empty() {
-                    out.lock().unwrap().clear();
-                }
-            }
-        });
-        Self { now, want }
-    }
-}
-
 pub struct Panel {
     hwnd: HWND,
     sheet: Sheet,
@@ -324,6 +289,11 @@ pub struct Panel {
 pub struct Dock {
     pub hwnd: HWND,
     pub config: Config,
+    /// The sound of the preview with this key, and when its bars last moved
+    wave: Option<(String, crate::wave::Wave, Instant)>,
+    pub bars: [f32; crate::wave::BARS],
+    /// Where the bars are, and what is behind them
+    pub bars_at: Option<(Rect, (usize, usize, Picture), Colour)>,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -333,7 +303,7 @@ pub struct Dock {
     /// Where the window was when all of it was last shown
     pub shown_at: Option<POINT>,
     /// The empty dock as last drawn, and what it was drawn with
-    pub kept: Option<([f32; 8], (usize, usize, Picture))>,
+    pub kept: RefCell<Vec<crate::view::Layer>>,
     pub size: (f32, f32),
     capture: Option<Sheet>,
     capture_status: Option<Sheet>,
@@ -360,11 +330,13 @@ pub struct Dock {
     pub at_login: bool,
     /// Until when to wait with asking about that, if it's still to be asked
     ask_login: Option<Instant>,
+    /// Websites whose icon has been asked for
+    sites_asked: std::collections::HashSet<String>,
     start_apps: bool,
 
     media: Media,
     sounds: Sounds,
-    pub pictures: Pictures,
+    pub views: crate::thumbs::Thumbs,
     taskbar: Taskbar,
     tray: Option<Tray>,
     pub status: Status,
@@ -634,6 +606,12 @@ impl Dock {
         self.media.now.lock().unwrap().clone()
     }
 
+    /// What the app with this key plays, or has paused
+    pub fn media_of(&self, key: &str) -> Option<Playing> {
+        let program = &self.items.iter().find(|i| i.kind == Kind::App && i.key() == key)?.app.program;
+        self.media.of(program).filter(|p| p.can[1])
+    }
+
     pub fn loudness(&self, item: &Item) -> Option<(f32, bool)> {
         if !self.config.sounds || item.kind != Kind::App {
             return None;
@@ -645,6 +623,13 @@ impl Dock {
     fn marks(&self) -> Vec<(usize, u8, bool)> {
         let one = |(i, item)| self.loudness(item).filter(|l| l.1 || l.0 > 0.01).map(|(loud, muted)| (i, if muted { 0 } else { (loud * 9.0).round() as u8 }, muted));
         let mut all: Vec<_> = self.items.iter().enumerate().filter_map(one).collect();
+        // The buttons of what the preview is of
+        if let Popup::Preview { key, .. } = &self.popup {
+            if key == "&media" {
+                all.extend(self.playing().map(|p| (p.now() as usize, 0, p.playing)));
+            }
+            all.extend(self.media_of(key).map(|p| (usize::MAX, p.can.iter().fold(0, |n, c| n * 2 + *c as u8), p.playing)));
+        }
         // And how far what's playing is
         all.extend(self.playing().filter(|_| self.config.media).map(|p| (p.title.len(), (p.now() / p.length.max(1.0) * 40.0) as u8, p.playing)));
         all
@@ -675,8 +660,8 @@ impl Dock {
 
     fn hide_from_pictures(&self, yes: bool) {
         unsafe {
-            for h in &self.all {
-                let _ = SetWindowDisplayAffinity(*h, if yes { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+            for h in self.all.iter().copied().chain(self.views.windows()) {
+                let _ = SetWindowDisplayAffinity(h, if yes { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
             }
         }
     }
@@ -717,7 +702,7 @@ impl Dock {
             self.behind_all = false;
         }
         self.stale = true;
-        self.kept = None;
+        self.kept.take();
         self.status.beside = (f32::NAN, 0.0, 0.0);
         self.dirty = true;
     }
@@ -857,6 +842,9 @@ impl Dock {
         self.pins.iter().for_each(|a| consider(a, true));
         self.installed.iter().for_each(|a| consider(a, false));
         self.items.iter().filter(|i| !i.pinned && !i.windows.is_empty()).for_each(|i| consider(&i.app, false));
+        if !self.adding {
+            found.extend(crate::settings::find(&wanted).into_iter().map(|(score, n)| (score, Item::plain(Kind::Setting(n), crate::settings::PAGES[n].0))));
+        }
         found.sort_by_key(|(s, i)| (u32::MAX - s, i.app.name.to_lowercase()));
         let mut items: Vec<Item> = Vec::new();
         let q = self.query.trim();
@@ -919,6 +907,19 @@ impl Dock {
             return p.clone();
         }
         let full = self.bin_full;
+        let site = if item.kind == Kind::App { crate::sites::address(&key) } else { None };
+        if let Some(address) = site {
+            match crate::sites::known(&address) {
+                crate::sites::Known::Icon(p) => {
+                    let p = Some(Rc::new(p.fitted(size)));
+                    self.icons.insert(sized, p.clone());
+                    return p;
+                }
+                // Once, while the dock runs. Until it's there, and if there is none, it's the browser's.
+                crate::sites::Known::No if self.sites_asked.insert(address.clone()) => crate::sites::ask(&address),
+                _ => {}
+            }
+        }
         let raw = if item.kind == Kind::Bin { desktop::bin(full) } else { desktop::icon(&key, 256).or_else(|| desktop::icon(&item.app.program, 256)) };
         let p = raw.map(|p| Rc::new(p.trimmed().fitted(size)));
         self.icons.insert(sized, p.clone());
@@ -963,7 +964,7 @@ impl Dock {
             self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
-            let _ = self.pictures.want.send((Vec::new(), 0));
+            self.views.clear();
             self.dirty = true;
         }
     }
@@ -1027,7 +1028,9 @@ impl Dock {
         if moved {
             self.place(None);
         }
-        self.media.want(self.config.media);
+        let near = self.open && (self.hovering || matches!(self.popup, Popup::Preview { .. }));
+        self.media.want(self.config.media || near && self.config.previews);
+        self.media.look_closer(near && self.config.previews);
         let host = self.config.replace_taskbar;
         if host != self.tray.is_some() {
             self.tray = host.then(Tray::start);
@@ -1047,7 +1050,7 @@ impl Dock {
             let found = config::found_colors();
             if found != self.config.found_colors {
                 self.config.found_colors = found;
-                self.kept = None;
+                self.kept.take();
                 self.dirty = true;
             }
             if let Some(c) = self.config.edited(&mut self.file.0) {
@@ -1273,7 +1276,9 @@ impl Dock {
         if !over_popup && self.asking_login() && Self::pressed_anywhere() {
             self.close_popup();
         }
-        if over_popup && moved {
+        // On a preview nothing changes until the pointer gets to something else
+        let on = |p: (f32, f32)| self.hits.iter().rposition(|h| h.0.holds(p.0, p.1));
+        if over_popup && moved && (!matches!(self.popup, Popup::Preview { .. }) || on(was) != on(self.pointer)) {
             self.dirty = true;
             self.point_at_start();
             // One thing lit, whether the pointer or a key got there
@@ -1395,8 +1400,6 @@ impl Dock {
         }
         self.close_popup();
         if let Some(i) = self.items.iter().position(|i| !wanted.is_empty() && i.key() == wanted) {
-            let handles = self.items[i].windows.iter().map(|w| w.handle).collect();
-            let _ = self.pictures.want.send((handles, (340.0 * self.scale) as usize));
             self.popup = Popup::Preview { key: wanted, along: self.middle(i) };
             self.dirty = true;
         }
@@ -1476,7 +1479,7 @@ impl Dock {
                 self.moved = Instant::now();
                 // Only when a mark would look different: something plays most of the time
                 let marks = self.marks();
-                if marks != self.marks || matches!(self.popup, Popup::Preview { .. }) {
+                if marks != self.marks {
                     self.marks = marks;
                     self.dirty = true;
                 }
@@ -1494,6 +1497,9 @@ impl Dock {
             }
             if self.dirty {
                 self.draw();
+                if self.views.place(self.at) && self.live() {
+                    self.hide_from_pictures(true);
+                }
                 // It keeps out of the dock's way, so it moves when the dock grows, not once the pointer gets there
                 let r = self.resting();
                 let grown = self.status.beside != (r.x, r.w, r.h);
@@ -1511,11 +1517,13 @@ impl Dock {
         } else if self.dirty {
             self.dirty = false;
             self.behind = None;
+            self.kept.take();
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.draw_status();
         }
+        self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
         let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open;
@@ -1634,7 +1642,7 @@ impl Dock {
             }
             let soft = half.blurred((2.0 * self.scale).round().max(1.0) as usize);
             self.behind = Some((half, soft, (r.x, r.y)));
-            self.kept = None;
+            self.kept.take();
             self.dirty = true;
         }
     }
@@ -1686,6 +1694,7 @@ impl Dock {
                 }
                 desktop::power(*n);
             }
+            Kind::Setting(n) => desktop::open(&crate::settings::path(*n)),
             Kind::Drive => desktop::open(&item.app.path),
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
@@ -1877,8 +1886,8 @@ impl Dock {
             if c.replace_taskbar {
                 m.extend([row("Start", Act::Start), row("Quick Settings", Act::QuickSettings), row("Notifications and Calendar", Act::Notifications), gap()]);
             }
-            if let Some(v) = self.updates.version() {
-                m.extend([row(format!("Get lowdock {v}\u{2026}"), Act::Update), gap()]);
+            if let Some(label) = self.updates.label() {
+                m.extend([row(label, Act::Update), gap()]);
             }
             m.push(row("Quit lowdock", Act::Leave));
             return m;
@@ -1917,7 +1926,7 @@ impl Dock {
                 ]
             }
             Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
-            Kind::Timer(_) | Kind::Do(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
+            Kind::Timer(_) | Kind::Do(_) | Kind::Setting(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
             Kind::Drive => vec![
                 row("Open", Act::Activate(i.unwrap_or(0))),
                 row("Eject", Act::Eject(item.app.path.clone())),
@@ -2057,7 +2066,7 @@ impl Dock {
             Act::QuickSettings => taskbar::windows_key(Some(VK_A)),
             Act::Notifications => taskbar::windows_key(Some(VK_N)),
             Act::OpenBin => desktop::open("shell:RecycleBinFolder"),
-            Act::Update => self.updates.open(),
+            Act::Update => self.updates.go(),
             Act::Empty => unsafe {
                 let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION);
             },
@@ -2138,11 +2147,43 @@ impl Dock {
         }
     }
 
+    /// Starts and stops listening, and moves the bars. The rest of the dock is left as it is for that.
+    fn follow_wave(&mut self) {
+        let key = match &self.popup {
+            Popup::Preview { key, .. } if self.config.visualizer && self.bars_at.is_some() => key.clone(),
+            _ => {
+                self.wave = None;
+                self.bars = Default::default();
+                return;
+            }
+        };
+        if self.wave.as_ref().is_none_or(|w| w.0 != key) {
+            let w = if key == "&media" {
+                self.playing().and_then(|p| self.windows.iter().find(|w| media::plays(&p.app.to_lowercase(), &w.program)))
+            } else {
+                self.items.iter().find(|i| i.key() == key).and_then(|i| i.windows.first())
+            };
+            let pid = w.and_then(|w| {
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(w.hwnd(), Some(&mut pid)) };
+                (pid != 0).then_some(pid)
+            });
+            self.wave = Some((key, crate::wave::Wave::of(pid), Instant::now()));
+        }
+        let Some(wave) = self.wave.as_mut().filter(|w| w.2.elapsed() > Duration::from_millis(30)) else { return };
+        wave.2 = Instant::now();
+        let now = *wave.1.now.lock().unwrap();
+        if now == self.bars {
+            return;
+        }
+        self.bars = now;
+        self.move_bars();
+    }
+
     fn go_to_player(&mut self) {
         let Some(p) = self.playing() else { return };
         let id = p.app.to_lowercase();
-        let stem = id.rsplit('\\').next().unwrap_or(&id).split(['.', '!', '_']).next().unwrap_or(&id).to_string();
-        let w = self.windows.iter().find(|w| w.program.contains(&id)).or_else(|| self.windows.iter().find(|w| w.program.rsplit('\\').next().is_some_and(|n| n.contains(&stem))));
+        let w = self.windows.iter().find(|w| media::plays(&id, &w.program));
         match w {
             Some(w) => desktop::go_to(w),
             None if id.contains('!') => desktop::open(&format!("shell:AppsFolder\\{}", p.app)),
@@ -2323,6 +2364,10 @@ impl Dock {
             Do::Close(w) => unsafe {
                 let _ = PostMessageW(Some(w.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
+            Do::Play(app, k) => {
+                let a = [media::Ask::Previous, media::Ask::Toggle, media::Ask::Next].into_iter().nth(k).unwrap_or(media::Ask::Toggle);
+                self.media.ask_of(app, a);
+            }
             Do::Previous => self.media.ask(media::Ask::Previous),
             Do::Toggle => self.media.ask(media::Ask::Toggle),
             Do::Next => self.media.ask(media::Ask::Next),
@@ -2340,7 +2385,7 @@ impl Dock {
             Do::Letter(n) => self.jump_in_start(n),
             Do::Update => {
                 self.hide();
-                self.updates.open();
+                self.updates.go();
             }
             Do::Place(i) => self.open_place(i),
             Do::PcSettings => {
@@ -2823,6 +2868,13 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(|d| match w.0 {
                 0 => d.open_settings(),
                 3 => d.toggle_start(true),
+                // An update has come to nothing. With one that works the dock is restarted.
+                5 => d.updates.state = crate::updates::State::Failed,
+                // A website's icon has come
+                4 => {
+                    d.icons.clear();
+                    d.dirty = true;
+                }
                 1 => {
                     if d.keys { d.leave() } else { d.start_keys() }
                 }
@@ -2917,6 +2969,27 @@ pub fn run() -> Result<()> {
                 crate::apps::save_icons(args.get(2).and_then(|n| n.parse().ok()).unwrap_or(42).clamp(16, 256));
             }
             "newest" => crate::updates::ask(),
+            "site" => {
+                let _ = unsafe { OleInitialize(None) };
+                if args.get(2).is_some_and(|a| crate::sites::fetch(a)) {
+                    tell(TOLD, 4, 0);
+                }
+            }
+            "update" => {
+                // The dock that is open may be another copy
+                let mine = || {
+                    let mut pid = 0;
+                    unsafe { GetWindowThreadProcessId(there()?, Some(&mut pid)) };
+                    let exe = std::env::current_exe().ok()?.to_string_lossy().to_lowercase();
+                    Some(sound::program(pid)? == exe)
+                };
+                let (mine, exe) = (mine() == Some(true), std::env::current_exe());
+                if !crate::updates::update() {
+                    tell(TOLD, 5, 0);
+                } else if let Ok(exe) = exe.as_ref().map_err(|_| ()).and_then(|e| if mine { Ok(e) } else { Err(()) }) {
+                    let _ = std::process::Command::new(exe).arg("restart").spawn();
+                }
+            }
             "settings" => tell(TOLD, 0, 0),
             "keys" => tell(TOLD, 1, 0),
             "menu" => tell(TOLD, 3, 0),
@@ -3006,15 +3079,19 @@ pub fn run() -> Result<()> {
         }
         let mut dock = Dock {
             hwnd,
+            sites_asked: Default::default(),
             ask_login: (!at_login && !config.asked_login).then_some(now + Duration::from_secs(2)),
             config,
+            wave: None,
+            bars: Default::default(),
+            bars_at: None,
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),
             at: POINT::default(),
             sheet: None,
             shown_at: None,
-            kept: None,
+            kept: Default::default(),
             size: (0.0, 0.0),
             capture: None,
             capture_status: None,
@@ -3039,7 +3116,7 @@ pub fn run() -> Result<()> {
             start_apps: args.iter().any(|a| a == "--login"),
             media: Media::start(),
             sounds: Sounds::start(),
-            pictures: Pictures::start(),
+            views: Default::default(),
             taskbar: Taskbar::new(),
             tray: None,
             status: Status::new(status),

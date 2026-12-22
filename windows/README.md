@@ -3,12 +3,12 @@
 The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
 nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.5.1/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.6.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that. The first time, it asks
 whether to start when you sign in; **Start with Windows** in the settings changes that later. If you move the program or
 replace it, open it once from its new place and Windows will start it from there.
 
-![The Start menu, the dock and the clock, in place of the taskbar](../assets/windows-start.png)
+![Finding Windows settings from the Start menu](../assets/windows-start.gif)
 ![Finding an app by typing over the dock](../assets/windows-search.png)
 
 **An early version.** It is checked on Windows Server 2025 by GitHub with every change, but few people have lived with
@@ -61,7 +61,7 @@ the titles of windows, and it stays on your computer unless you [send it](https:
 
 ## What it does
 
-![A window preview](../assets/windows-preview.png)
+![A live window preview, pausing the song from it and going on to the next](../assets/windows-previews.gif)
 
 Everything in [the main README](../README.md#use): previews, folders, music, sound marks, search, menus, colours, any
 edge, and dropping files. The shortcut is **Ctrl+Alt+D**. Right-click a divider for Task Manager and the settings,
@@ -72,8 +72,15 @@ kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
 ### Newer versions
 
 Once a day, lowdock asks GitHub which version is the newest, and says so in the Start menu and in the menu of a divider.
-It sends nothing but its own name, and installs nothing by itself. **Say when there is a newer version** in the settings
-(`updates` in `dock.json`) turns that off.
+Click **Update to lowdock** there and it gets the new version, checks that it is the file that was published, takes its
+place and starts again with your settings. It does so only when you click, and sends nothing but its own name.
+**Say when there is a newer version** in the settings (`updates` in `dock.json`) turns that off.
+
+### Websites and Windows' settings
+
+Type an address in the search and pin it, and it shows the website's own icon. lowdock gets that from the website itself,
+once, and keeps it in `%APPDATA%\lowdock\sites`. Typing also finds the pages of Windows' settings, such as "bluetooth" or
+"restore point", by their English names.
 
 ### What differs from Linux
 

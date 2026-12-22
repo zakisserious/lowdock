@@ -319,7 +319,7 @@ ShellRoot {
         id: sounds
 
         shell: root
-        active: config.sounds && root.open
+        active: (config.sounds || config.visualizer && win.previewId !== "") && root.open
     }
 
     // The one playing, or else the one that last was
@@ -329,6 +329,16 @@ ShellRoot {
         return all.find(p => p.isPlaying) ?? (all.includes(lastPlayer) ? lastPlayer : null) ?? all[0] ?? null;
     }
     onPlayerChanged: if (player?.isPlaying) lastPlayer = player
+
+    function appOfPlayer(p: var): string {
+        return DesktopEntries.heuristicLookup(p?.desktopEntry || p?.identity || "")?.id ?? "";
+    }
+
+    // What an app plays, or has paused. A browser can have more than one.
+    function playerOf(id: string): var {
+        const its = Mpris.players.values.filter(p => p.canTogglePlaying && appOfPlayer(p) === id);
+        return its.find(p => p.isPlaying) ?? its[0] ?? null;
+    }
 
     // Players say how far they have got only when asked
     Timer {
@@ -985,7 +995,7 @@ ShellRoot {
     }
 
     function raisePlayer(): void {
-        const id = DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.id;
+        const id = appOfPlayer(player);
         if (windowsByApp[id]?.length) {
             focusWindow(windowsByApp[id][0]);
             return;
@@ -1415,6 +1425,7 @@ ShellRoot {
             property list<string> startPinned: [] // on its first page; those on the dock if there are none
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
+            property bool visualizer: true // bars that move with the sound, in the preview of what plays it
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
             property bool clock: false // the time and the system tray, for a desktop without a bar
@@ -2686,7 +2697,7 @@ ShellRoot {
                             SoundMark {
                                 x: -5
                                 y: -4
-                                streams: sounds.byApp[slot.modelData] ?? []
+                                streams: config.sounds ? sounds.byApp[slot.modelData] ?? [] : []
                                 muted: sounds.muted(slot.modelData)
                                 active: win.visible
                                 calm: !win.engaged
@@ -2978,6 +2989,8 @@ ShellRoot {
                             player: config.media ? root.player : null
                             theme: theme
                             current: win.previewId === "&media"
+                            showBars: config.visualizer
+                            node: current ? sounds.byApp[root.appOfPlayer(player)]?.[0] ?? null : null
                             onCurrentChanged: if (current) win.previewGroup = this
                             onRaised: root.raisePlayer()
                         }
@@ -2988,7 +3001,7 @@ ShellRoot {
                                     values: win.picturing && config.previews ? Object.keys(root.windowsByApp) : []
                                 }
 
-                                Row {
+                                Column {
                                     id: group
 
                                     required property string modelData
@@ -2997,6 +3010,7 @@ ShellRoot {
                                     readonly property var windows: (root.windowsByApp[modelData] ?? []).slice(0, Math.floor(win.previewRoom / 176))
                                     readonly property real cardWidth: Math.min(340, win.previewRoom / Math.max(1, windows.length) - 16)
                                     readonly property bool current: win.previewId === modelData
+                                    readonly property var player: root.playerOf(modelData)
 
                                     function claim(): void {
                                         if (current)
@@ -3013,16 +3027,48 @@ ShellRoot {
 
                                     Behavior on opacity { NumberAnimation { duration: group.current ? 120 : 200; easing.type: group.current ? Easing.OutQuad : Easing.InQuad } }
 
-                                    Repeater {
-                                        model: ScriptModel {
-                                            values: group.windows
+                                    Row {
+                                        id: cards
+
+                                        Repeater {
+                                            model: ScriptModel {
+                                                values: group.windows
+                                            }
+
+                                            PreviewCard {
+                                                app: group.modelData
+                                                enabled: group.current
+                                                live: group.visible
+                                                maxWidth: group.cardWidth
+                                            }
+                                        }
+                                    }
+
+                                    // Its controls, if it plays something. The bars keep their place when it is
+                                    // paused, so that the same button starts it again.
+                                    Row {
+                                        visible: !!group.player
+                                        enabled: group.current
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        height: 36
+                                        spacing: 10
+
+                                        Bars {
+                                            visible: config.visualizer
+                                            y: 1
+                                            width: Math.min(130, cards.width - groupButtons.width - 30)
+                                            height: 21
+                                            active: visible && group.current && (group.player?.isPlaying ?? false)
+                                            node: sounds.byApp[group.modelData]?.[0] ?? null
+                                            ink: active ? theme.accent : theme.muted
                                         }
 
-                                        PreviewCard {
-                                            app: group.modelData
-                                            enabled: group.current
-                                            live: group.visible
-                                            maxWidth: group.cardWidth
+                                        MediaButtons {
+                                            id: groupButtons
+
+                                            player: group.player
+                                            theme: theme
+                                            all: false
                                         }
                                     }
                                 }

@@ -450,6 +450,7 @@ impl Dock {
             Kind::App => (if searching { "App" } else { "" }.into(), None),
             Kind::File => (item.app.path.rsplit('\\').nth(1).unwrap_or("File").into(), Some(item.app.path.clone())),
             Kind::Web(_) => ("Web".into(), None),
+            Kind::Setting(_) => ("Setting".into(), None),
             _ => Default::default(),
         }
     }
@@ -621,8 +622,7 @@ impl Dock {
             }
         }
         let wide = self.say(c, &name, x + 46.0 * s, mid, 13.5, 600, t.text, 150.0 * s, Side::Left);
-        if let Some(v) = self.updates.version() {
-            let says = format!("Get lowdock {v}");
+        if let Some(says) = self.updates.label() {
             let ink = self.words.get(&says, 12.0 * s, 600);
             let at = Rect::new(x + 60.0 * s + wide, mid - 13.0 * s, ink.w as f32 + 24.0 * s, 26.0 * s);
             c.round(at, 13.0 * s, t.accent.alpha(if self.over(&at) { 0.4 } else { 0.24 }));

@@ -1,19 +1,19 @@
 //! Whether there is a newer version. Asked of GitHub at most once a day, by a copy of the program that ends
-//! right after, so that nothing Windows loads for it stays in memory. It is only told; nothing is installed.
+//! right after, so that nothing Windows loads for it stays in memory. It is only told, until someone asks for it.
 
-use crate::desktop::{self, wide};
+use crate::{
+    desktop,
+    sites::{self, Site},
+};
 use std::{
     os::windows::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use windows::{
-    Win32::{
-        Networking::WinHttp::*,
-        System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW},
-    },
-    core::*,
+use windows::Win32::{
+    Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash},
+    System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW},
 };
 
 type Version = [u32; 3];
@@ -25,6 +25,15 @@ const MOST: usize = 2 << 20;
 pub struct Updates {
     newer: Option<Version>,
     looked: Option<Instant>,
+    pub state: State,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+pub enum State {
+    #[default]
+    Resting,
+    Working,
+    Failed,
 }
 
 fn file() -> PathBuf {
@@ -64,6 +73,10 @@ impl Updates {
             return;
         }
         let first = self.looked.replace(Instant::now()).is_none();
+        // The one before, which was still running when this took its place
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::remove_file(beside(&exe, ".old"));
+        }
         let found = std::fs::read_to_string(file()).ok().and_then(|s| version(&s));
         self.newer = found.filter(|v| Some(*v) > version(env!("CARGO_PKG_VERSION")));
         let age = std::fs::metadata(file()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
@@ -71,62 +84,105 @@ impl Updates {
         if !first && age.is_none_or(|a| a > DAY) {
             // Whether or not it works, not again until tomorrow
             let _ = std::fs::write(file(), found.map(write).unwrap_or_default());
-            if let Ok(exe) = std::env::current_exe() {
-                let mut c = Command::new(exe);
-                c.arg("newest").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-                let _ = c.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0).spawn();
-            }
+            run("newest");
         }
     }
 
-    pub fn open(&self) {
-        if let Some(v) = self.version() {
-            desktop::open(&format!("https://github.com/zakisserious/lowdock/releases/tag/windows-v{v}"));
+    /// What to call it in a menu
+    pub fn label(&self) -> Option<String> {
+        let v = self.version()?;
+        Some(match self.state {
+            State::Resting => format!("Update to lowdock {v}"),
+            State::Working => "Updating\u{2026}".into(),
+            State::Failed => format!("Couldn't update. Get lowdock {v}\u{2026}"),
+        })
+    }
+
+    /// Updates, or shows where to get it if that didn't work
+    pub fn go(&mut self) {
+        let Some(v) = self.version() else { return };
+        match self.state {
+            State::Resting => self.state = if run("update") { State::Working } else { State::Failed },
+            State::Working => {}
+            State::Failed => {
+                desktop::open(&format!("https://github.com/zakisserious/lowdock/releases/tag/windows-v{v}"));
+                self.state = State::Resting;
+            }
         }
     }
+}
+
+fn run(what: &str) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut c = Command::new(exe);
+    c.arg(what).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0).spawn().is_ok()
 }
 
 /// What that copy does
 pub fn ask() {
-    if let Some(v) = unsafe { fetch() }.ok().and_then(|json| newest(&json)) {
+    if let Some(v) = list().and_then(|json| newest(&json)) {
         let _ = std::fs::write(file(), write(v));
     }
 }
 
-struct Handle(*mut core::ffi::c_void);
-
-impl Handle {
-    fn new(h: *mut core::ffi::c_void) -> Result<Self> {
-        if h.is_null() { Err(Error::from_thread()) } else { Ok(Self(h)) }
-    }
+/// The list of versions, as GitHub has it
+fn list() -> Option<Vec<u8>> {
+    let site = Site::read("https://api.github.com/repos/zakisserious/lowdock/releases?per_page=20")?;
+    // It gets the name of the program, and nothing about the computer or who uses it
+    sites::get(&site, MOST).ok().map(|g| g.0)
 }
 
-impl Drop for Handle {
-    fn drop(&mut self) {
-        let _ = unsafe { WinHttpCloseHandle(self.0) };
-    }
+fn hash(bytes: &[u8]) -> Option<String> {
+    let mut out = [0u8; 32];
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut out) }.is_ok().then(|| out.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-unsafe fn fetch() -> Result<Vec<u8>> {
-    unsafe {
-        // GitHub wants a name. It gets this one, and nothing about the computer or who uses it.
-        let session = Handle::new(WinHttpOpen(w!("lowdock"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(session.0, 10000, 10000, 10000, 10000)?;
-        let server = Handle::new(WinHttpConnect(session.0, w!("api.github.com"), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
-        let path = wide("/repos/zakisserious/lowdock/releases?per_page=20");
-        let request = Handle::new(WinHttpOpenRequest(server.0, w!("GET"), PCWSTR(path.as_ptr()), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
-        let (mut out, mut part) = (Vec::new(), vec![0u8; 16384]);
-        loop {
-            let mut got = 0;
-            WinHttpReadData(request.0, part.as_mut_ptr() as *mut _, part.len() as u32, &mut got)?;
-            if got == 0 || out.len() > MOST {
-                return Ok(out);
-            }
-            out.extend_from_slice(&part[..got as usize]);
-        }
+/// Where the program of a version is, and the hash GitHub made of it when it was published
+fn program(json: &[u8], v: Version) -> Option<(String, String)> {
+    let all: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let tag = format!("windows-v{}", write(v));
+    let release = all.as_array()?.iter().find(|r| r["tag_name"] == tag.as_str() && r["draft"] != true)?;
+    let file = release["assets"].as_array()?.iter().find(|a| a["name"] == "lowdock.exe")?;
+    let hash = file["digest"].as_str()?.strip_prefix("sha256:").filter(|h| h.len() == 64)?;
+    Some((format!("https://github.com/zakisserious/lowdock/releases/download/{tag}/lowdock.exe"), hash.to_ascii_lowercase()))
+}
+
+fn beside(exe: &Path, end: &str) -> PathBuf {
+    let mut name = exe.as_os_str().to_owned();
+    name.push(end);
+    name.into()
+}
+
+/// Puts another file in the place of a program that may be running, which Windows lets be renamed but not replaced
+fn swap(exe: &Path, new: &[u8]) -> std::io::Result<()> {
+    let (coming, old) = (beside(exe, ".new"), beside(exe, ".old"));
+    let done = std::fs::write(&coming, new).and_then(|_| {
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(exe, &old)?;
+        std::fs::rename(&coming, exe).inspect_err(|_| {
+            let _ = std::fs::rename(&old, exe);
+        })
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(&coming);
     }
+    done
+}
+
+/// Gets the newest version and puts it in the place of this one, if it is what was published. The dock's settings
+/// are elsewhere and stay. A copy of the program does this, and the caller then restarts the dock.
+pub fn update() -> bool {
+    let done = || {
+        let exe = std::env::current_exe().ok()?;
+        let json = (0..3).find_map(|_| list())?;
+        let v = newest(&json).filter(|v| Some(*v) > version(env!("CARGO_PKG_VERSION")))?;
+        let (from, right) = program(&json, v)?;
+        let site = Site::read(&from)?;
+        let new = (0..4).find_map(|_| sites::get(&site, 64 << 20).ok().map(|g| g.0).filter(|b| hash(b).as_ref() == Some(&right)))?;
+        swap(&exe, &new).ok()
+    };
+    done().is_some()
 }
 
 #[cfg(test)]
@@ -144,6 +200,34 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_program() {
+        let h = "ab".repeat(32);
+        let json = format!(r#"[{{"tag_name":"windows-v0.6.0","assets":[{{"name":"notes.txt"}},{{"name":"lowdock.exe","digest":"sha256:{h}","browser_download_url":"https://elsewhere.example/x"}}]}},{{"tag_name":"windows-v0.7.0","assets":[{{"name":"lowdock.exe"}}]}}]"#);
+        assert_eq!(program(json.as_bytes(), [0, 6, 0]), Some(("https://github.com/zakisserious/lowdock/releases/download/windows-v0.6.0/lowdock.exe".into(), h)));
+        // Without a hash there is no telling whether it is the right one
+        assert_eq!(program(json.as_bytes(), [0, 7, 0]), None);
+        assert_eq!(program(json.as_bytes(), [0, 8, 0]), None);
+        assert_eq!(hash(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn takes_the_place_of_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("lowdock-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("my dock.exe");
+        std::fs::write(&exe, "one").unwrap();
+        for new in ["two", "three"] {
+            swap(&exe, new.as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(&exe).unwrap(), new);
+        }
+        assert_eq!(std::fs::read_to_string(beside(&exe, ".old")).unwrap(), "two");
+        // Nothing is left behind, and nothing lost, when it can't
+        assert!(swap(&dir.join("none.exe"), b"x").is_err());
+        assert!(!beside(&dir.join("none.exe"), ".new").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn reads_versions() {
         assert_eq!(version("0.4.0\r\n"), Some([0, 4, 0]));
         assert!(version("0.10.0") > version("0.9.9"));
@@ -157,6 +241,6 @@ mod tests {
     #[test]
     #[ignore]
     fn say_newest() {
-        println!("newest: {:?}", unsafe { fetch() }.map(|j| (j.len(), newest(&j))));
+        println!("newest: {:?}", list().map(|j| (j.len(), newest(&j))));
     }
 }

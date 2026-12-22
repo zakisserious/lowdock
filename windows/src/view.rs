@@ -9,6 +9,14 @@ use crate::{
 };
 use std::rc::Rc;
 
+/// Glass as it was drawn, for as long as it stays the same
+pub struct Layer {
+    key: [f32; 12],
+    used: bool,
+    at: (i32, i32),
+    look: Picture,
+}
+
 /// What a click on part of a popup does
 #[derive(Clone)]
 pub enum Do {
@@ -18,6 +26,8 @@ pub enum Do {
     Previous,
     Toggle,
     Next,
+    /// Previous, play or pause, or next, for the player with this name
+    Play(String, usize),
     Seek,
     Player,
     File(usize),
@@ -94,6 +104,7 @@ impl Dock {
         match kind {
             Kind::Timer(_) => dial(c, at, 1.0, t),
             Kind::Do(_) => power(c, at, t),
+            Kind::Setting(_) => self.gear(c, at, t),
             Kind::Answer(_) => {
                 c.round(at.grown(-2.0 * self.scale), at.w * 0.24, t.accent);
                 let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
@@ -101,6 +112,11 @@ impl Dock {
             }
             _ => magnifier(c, at, t.muted),
         }
+    }
+
+    fn gear(&mut self, c: &mut Canvas, at: Rect, t: &Theme) {
+        c.round(at.grown(-2.0 * self.scale), at.w * 0.24, t.text.alpha(0.12));
+        self.glyph(c, '\u{e713}', at.x + at.w / 2.0, at.y + at.h / 2.0, at.w * 0.52 / self.scale, t.text);
     }
 
     pub fn say(&mut self, c: &mut Canvas, s: &str, x: f32, y: f32, size: f32, weight: i32, colour: Colour, most: f32, side: Side) -> f32 {
@@ -111,10 +127,31 @@ impl Dock {
     }
 
     /// Glass, or a plain panel, in window coordinates
+    /// Bending what is behind is most of the work of drawing, and what comes out seldom changes, so it is kept
     pub fn slab(&self, c: &mut Canvas, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32) {
+        let glass = self.config.glass && self.behind.is_some();
+        let key = [r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32];
+        let mut kept = self.kept.borrow_mut();
+        if !kept.iter().any(|k| k.key == key) {
+            let all = r.grown(23.0 * self.scale);
+            let (x, y) = (all.x.floor(), all.y.floor());
+            let mut look = Picture::new((all.x + all.w - x).ceil() as usize, (all.y + all.h - y).ceil() as usize);
+            let (w, h) = (look.w, look.h);
+            self.fresh_slab(&mut Canvas::new(w, h, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - x, r.y - y, r.w, r.h), (x, y), radius, tint, amount, solid);
+            kept.push(Layer { key, used: true, at: (x as i32, y as i32), look });
+        }
+        if let Some(k) = kept.iter_mut().find(|k| k.key == key) {
+            k.used = true;
+            c.lay(&k.look, k.at.0, k.at.1);
+        }
+    }
+
+    /// `corner` is where the canvas is in the window
+    #[allow(clippy::too_many_arguments)]
+    fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32) {
         let s = self.scale;
         match &self.behind {
-            Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, *from, tint, amount, s),
+            Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, (from.0 - corner.0, from.1 - corner.1), tint, amount, s),
             _ => {
                 let t = self.theme();
                 c.shadow(r, radius * s, 18.0 * s);
@@ -138,8 +175,63 @@ impl Dock {
         c.ink(ink, r.x + (r.w - ink.w as f32) / 2.0, r.y + (r.h - ink.h as f32) / 2.0, t.text);
     }
 
+    /// Only the bars, over what was behind them
+    pub fn move_bars(&mut self) {
+        let (Some(at), Some(mut sheet)) = (self.bars_at.take(), self.sheet.take()) else { return };
+        let (w, h) = (sheet.w, sheet.h);
+        let mut c = Canvas::new(w, h, sheet.pixels(), crate::canvas::UNUSED);
+        c.paste(&at.1);
+        self.paint_bars(&mut c, &at.0, &self.bars, at.2);
+        let used = c.used;
+        present(self.hwnd, &sheet, self.at, Some(used));
+        (self.bars_at, self.sheet) = (Some(at), Some(sheet));
+    }
+
+    fn paint_bars(&self, c: &mut Canvas, r: &Rect, bars: &[f32; crate::wave::BARS], ink: Colour) {
+        let n = bars.len() as f32;
+        let each = r.w / n;
+        let wide = (each * 0.62).max(1.5);
+        for (i, v) in bars.iter().enumerate() {
+            let tall = (r.h * v).max(wide.min(3.0 * self.scale));
+            c.round(Rect::new(r.x + each * i as f32 + (each - wide) / 2.0, r.y + r.h - tall, wide, tall), wide / 2.0, ink.alpha(0.55 + 0.45 * v));
+        }
+    }
+
+    /// Bars that move with what is heard, from when they are drawn until the popup goes
+    fn wave(&mut self, c: &mut Canvas, r: Rect, t: &Theme) {
+        self.bars_at = Some((r, c.copy(&r.grown(1.0)), t.accent));
+        self.paint_bars(c, &r, &self.bars, t.accent);
+    }
+
+    /// Previous, play or pause, and next
+    fn control(&self, c: &mut Canvas, b: Rect, k: usize, playing: bool, can: bool, t: &Theme) {
+        let s = self.scale;
+        if can && self.over(&b) {
+            c.round(b, 9.0 * s, t.text.alpha(0.14));
+        }
+        let ink = t.text.alpha(if can { 1.0 } else { 0.35 });
+        let (mx, my) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        match k {
+            0 => {
+                c.arrow(mx + 6.0 * s, my - 6.0 * s, -10.0 * s, 12.0 * s, ink);
+                c.round(Rect::new(mx - 7.0 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
+            }
+            1 if playing => {
+                c.round(Rect::new(mx - 5.0 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
+                c.round(Rect::new(mx + 1.4 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
+            }
+            1 => c.arrow(mx - 4.0 * s, my - 6.0 * s, 11.0 * s, 12.0 * s, ink),
+            _ => {
+                c.arrow(mx - 6.0 * s, my - 6.0 * s, 10.0 * s, 12.0 * s, ink);
+                c.round(Rect::new(mx + 4.4 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
+            }
+        }
+    }
+
     pub fn draw(&mut self) {
         self.dirty = false;
+        self.bars_at = None;
+        self.views.places.clear();
         let Some(mut sheet) = self.sheet.take() else { return };
         let (w, h) = (sheet.w, sheet.h);
         let was = sheet.used;
@@ -170,18 +262,8 @@ impl Dock {
         let glass = self.config.glass;
         let solid = if glass { 0.8 } else { self.config.alpha() };
         let r = self.to_window(pill);
-        let key = [r.x, r.y, r.w, r.h, t.surface.0, t.surface.1, t.surface.2, self.config.alpha()];
-        // Bending what is behind is most of the work, and seldom changes
-        let kept = self.kept.take().filter(|k| glass && self.behind.is_some() && k.0 == key);
-        if let Some(k) = kept {
-            c.paste(&k.1);
-            self.kept = Some(k);
-        } else {
-            self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
-            if glass && self.behind.is_some() && self.mag == 0.0 && self.slide >= 1.0 {
-                self.kept = Some((key, c.copy(&r.grown(22.0 * s))));
-            }
-        }
+        self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
+        self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
 
         self.hits.clear();
         for (i, item) in self.items.clone().iter().enumerate() {
@@ -207,6 +289,7 @@ impl Dock {
         if popup {
             self.draw_popup(c, foot, &t);
         }
+        self.kept.get_mut().retain(|k| k.used);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -256,6 +339,7 @@ impl Dock {
                 }
             }
             Kind::Do(_) => power(c, at, t),
+            Kind::Setting(_) => self.gear(c, at, t),
             Kind::Answer(_) => {
                 c.round(at.grown(-3.0 * s), size * 0.24, t.accent);
                 let ink = self.words.get("=", icon * 0.9, 600);
@@ -460,51 +544,88 @@ impl Dock {
                 let windows: Vec<Window> = self.items.iter().find(|i| i.key() == *key).map(|i| i.windows.clone()).unwrap_or_default();
                 let room = if self.sideways() { c.w as f32 - self.margin() - self.pill_height() - self.icon() * (self.config.scale() - 1.0) - 20.0 * s } else { c.w as f32 } - 12.0 * s;
                 let windows: Vec<Window> = windows.into_iter().take(((room / (176.0 * s)) as usize).max(1)).collect();
-                let most = (340.0 * s).min(room / windows.len().max(1) as f32 - 16.0 * s);
-                let high = most * 0.6;
-                let pictures = self.pictures.now.lock().unwrap().clone();
+                let most = (340.0 * s).min(room / windows.len().max(1) as f32 - 20.0 * s);
+                let high = (most * 0.5625).round();
                 let cards: Vec<_> = windows
                     .into_iter()
                     .map(|w| {
-                        let p = pictures.get(&w.handle).cloned();
-                        let ratio = p.as_ref().map_or(1.7, |p| p.w as f32 / p.h as f32);
+                        let size = self.views.size(self.hwnd, w.handle);
+                        let ratio = size.map_or(16.0 / 9.0, |z| z.0 / z.1);
                         let wide = most.min(high * ratio);
-                        (w, p, wide, wide / ratio, wide.max(150.0 * s) + 16.0 * s)
+                        (w, size.is_some(), wide, wide / ratio, wide.max(150.0 * s) + 20.0 * s)
                     })
                     .collect();
-                let across = cards.iter().map(|k| k.4).sum::<f32>() + 12.0 * s;
-                let r = self.popup_at(across, high + 56.0 * s, foot, *along);
+                // What it plays, and the buttons for it
+                let player = self.media_of(key);
+                let cards_wide = cards.iter().map(|k| k.4).sum::<f32>();
+                let across = if player.is_some() { cards_wide.max(300.0 * s) } else { cards_wide } + 8.0 * s;
+                let r = self.popup_at(across, high + if player.is_some() { 104.0 } else { 52.0 } * s, foot, *along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
-                let mut x = r.x + 6.0 * s;
-                for (w, p, wide, tall, all) in cards {
-                    let at = Rect::new(x, r.y + 6.0 * s, all, high + 44.0 * s);
+                let icon = self.items.iter().find(|i| i.key() == *key).cloned().and_then(|i| self.picture_of(&i));
+                let mut x = r.x + (r.w - cards_wide) / 2.0;
+                for (w, seen, wide, tall, all) in cards {
+                    let at = Rect::new(x, r.y + 4.0 * s, all, high + 44.0 * s);
                     let over = self.over(&at);
                     if over {
-                        c.round(at, 10.0 * s, t.text.alpha(0.12));
+                        c.round(at, 11.0 * s, t.text.alpha(0.1));
                     }
-                    let thumb = Rect::new(at.x + (all - wide) / 2.0, at.y + 8.0 * s + (high - tall) / 2.0, wide, tall);
-                    match &p {
-                        Some(p) => c.framed(p, thumb, 8.0 * s, 1.0),
-                        None => {
-                            c.round(thumb, 8.0 * s, t.surface);
-                            let item = self.items.iter().find(|i| i.windows.iter().any(|o| o.handle == w.handle)).cloned();
-                            if let Some(p) = item.and_then(|i| self.picture_of(&i)) {
-                                c.picture(&p, Rect::new(thumb.x + wide / 2.0 - 24.0 * s, thumb.y + tall / 2.0 - 24.0 * s, 48.0 * s, 48.0 * s), 1.0);
-                            }
+                    // Its name above, with the button that closes it
+                    let line = at.y + 17.0 * s;
+                    let mut from = at.x + 11.0 * s;
+                    if let Some(p) = &icon {
+                        c.picture(p, Rect::new(from, line - 9.0 * s, 18.0 * s, 18.0 * s), 1.0);
+                        from += 25.0 * s;
+                    }
+                    self.say(c, &w.title, from, line, 12.5, 500, t.text, at.x + all - from - if over { 36.0 } else { 12.0 } * s, Side::Left);
+                    hits.push((at, Do::Go(w.clone())));
+                    let thumb = Rect::new(at.x + (all - wide) / 2.0, at.y + 34.0 * s + (high - tall) / 2.0, wide, tall);
+                    if seen {
+                        self.views.places.push((w.handle, thumb));
+                    } else {
+                        c.round(thumb, 8.0 * s, t.surface);
+                        if let Some(p) = &icon {
+                            c.picture(p, Rect::new(thumb.x + wide / 2.0 - 24.0 * s, thumb.y + tall / 2.0 - 24.0 * s, 48.0 * s, 48.0 * s), 1.0);
                         }
                     }
-                    c.outline(thumb, 8.0 * s, 1.0, t.line);
-                    self.say(c, &w.title, at.x + all / 2.0, at.y + high + 25.0 * s, 13.0, 400, t.text, all - 20.0 * s, Side::Middle);
-                    hits.push((at, Do::Go(w.clone())));
                     if over {
-                        let x = Rect::new(thumb.x + wide - 28.0 * s, thumb.y + 6.0 * s, 22.0 * s, 22.0 * s);
-                        let on = self.over(&x);
-                        c.round(x, 11.0 * s, if on { t.badge } else { t.raised });
-                        c.outline(x, 11.0 * s, 1.0, t.line);
-                        cross(c, x, 4.0 * s, 1.6 * s, if on { Colour::hex(0xffffff) } else { t.text });
-                        hits.push((x, Do::Close(w)));
+                        let b = Rect::new(at.x + all - 32.0 * s, line - 11.0 * s, 24.0 * s, 22.0 * s);
+                        let on = self.over(&b);
+                        if on {
+                            c.round(b, 7.0 * s, t.badge);
+                        }
+                        cross(c, b, 4.0 * s, 1.5 * s, if on { Colour::hex(0xffffff) } else { t.text });
+                        hits.push((b, Do::Close(w)));
                     }
                     x += all;
+                }
+                if let Some(p) = player {
+                    let middle = r.y + high + 76.0 * s;
+                    c.round(Rect::new(r.x + 14.0 * s, r.y + high + 50.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
+                    let mut from = r.x + 14.0 * s;
+                    if let Some(a) = &p.art {
+                        c.framed(a, Rect::new(from, middle - 18.0 * s, 36.0 * s, 36.0 * s), 6.0 * s, 1.0);
+                        from += 46.0 * s;
+                    }
+                    // At the right, where they stay when it is paused, so that the same place starts it again
+                    let mut to = r.x + r.w - 10.0 * s;
+                    for k in (0..3).rev().filter(|k| *k == 1 || p.can[*k]) {
+                        to -= 36.0 * s;
+                        let b = Rect::new(to, middle - 15.0 * s, 34.0 * s, 30.0 * s);
+                        self.control(c, b, k, p.playing, p.can[k], t);
+                        if p.can[k] {
+                            hits.push((b, Do::Play(p.app.clone(), k)));
+                        }
+                    }
+                    if p.playing && self.config.visualizer {
+                        to -= 60.0 * s;
+                        self.wave(c, Rect::new(to, middle - 10.0 * s, 52.0 * s, 20.0 * s), t);
+                    }
+                    let most = to - from - 8.0 * s;
+                    let two = !p.artist.is_empty();
+                    self.say(c, &p.title, from, middle - if two { 8.0 * s } else { 0.0 }, 12.5, 600, t.text, most, Side::Left);
+                    if two {
+                        self.say(c, &p.artist, from, middle + 9.0 * s, 11.5, 400, t.muted, most, Side::Left);
+                    }
                 }
                 r
             }
@@ -534,30 +655,13 @@ impl Dock {
         self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, t.muted, most, Side::Left);
         for (k, what) in [Do::Previous, Do::Toggle, Do::Next].into_iter().enumerate() {
             let b = Rect::new(x + (100.0 + k as f32 * 36.0) * s, y + 46.0 * s, 34.0 * s, 28.0 * s);
-            let can = p.can[k];
-            if can && self.over(&b) {
-                c.round(b, 9.0 * s, t.text.alpha(0.14));
-            }
-            let ink = t.text.alpha(if can { 1.0 } else { 0.35 });
-            let (mx, my) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
-            match k {
-                0 => {
-                    c.arrow(mx + 6.0 * s, my - 6.0 * s, -10.0 * s, 12.0 * s, ink);
-                    c.round(Rect::new(mx - 7.0 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
-                }
-                1 if p.playing => {
-                    c.round(Rect::new(mx - 5.0 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
-                    c.round(Rect::new(mx + 1.4 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
-                }
-                1 => c.arrow(mx - 4.0 * s, my - 6.0 * s, 11.0 * s, 12.0 * s, ink),
-                _ => {
-                    c.arrow(mx - 6.0 * s, my - 6.0 * s, 10.0 * s, 12.0 * s, ink);
-                    c.round(Rect::new(mx + 4.4 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
-                }
-            }
-            if can {
+            self.control(c, b, k, p.playing, p.can[k], t);
+            if p.can[k] {
                 hits.push((b, what));
             }
+        }
+        if p.playing && self.config.visualizer {
+            self.wave(c, Rect::new(x + 218.0 * s, y + 45.0 * s, 100.0 * s, 21.0 * s), t);
         }
         if p.length > 0.0 {
             let bar = Rect::new(tx, y + 79.0 * s, 210.0 * s, 4.0 * s);
@@ -686,6 +790,7 @@ impl Dock {
         toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
         toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
+        toggle!("Move bars with the sound in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
         toggle!("Take colors from the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
         toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));

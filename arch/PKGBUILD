@@ -13,6 +13,7 @@ optdepends=('gtk3: drop files on an app to open them'
             'udisks2: show USB drives'
             'libnotify: say when a timer ends or a drive can be taken out'
             'curl: take colours from covers on the web'
+            'cava: show the notes of what plays in previews'
             'networkmanager: show the network in the corner'
             'bluez: show Bluetooth in the corner')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")

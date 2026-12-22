@@ -31,6 +31,8 @@ pub struct Config {
     /// Searching finds files in Documents, Downloads and the like too
     pub search_files: bool,
     pub media: bool,
+    /// Bars that move with the sound, in the preview of what plays it
+    pub visualizer: bool,
     /// Takes the colours of what's playing from its cover
     pub music_colors: bool,
     /// USB sticks and the like, while they are in
@@ -89,6 +91,7 @@ impl Default for Config {
             search: true,
             search_files: true,
             media: true,
+            visualizer: true,
             music_colors: false,
             drives: true,
             sounds: true,
