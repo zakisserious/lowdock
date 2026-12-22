@@ -144,9 +144,17 @@ $tall = $r.B - $r.T
 for ($x = $r.Rt - 215; $x -lt $r.Rt - 150; $x += 12) {
     At $x ($r.B - 46); [W]::Click($false); Wait-A 0.6
     $q = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$q)
+    "arrow: click at $($r.Rt - $x) from the right, $tall -> $($q.B - $q.T)"
     if ($q.B - $q.T -gt $tall) { break }
 }
 Expect "the arrow opens the tray" ($q.B - $q.T -gt $tall)
+# Every press counts, not just most of them. It ends open, as it began.
+$missed = 0
+1..12 | ForEach-Object {
+    $was = $q.B - $q.T; [W]::Click($false); Wait-A 0.5
+    [void][W]::GetWindowRect($corner, [ref]$q); if ($q.B - $q.T -eq $was) { $missed++ }
+}
+Expect "the arrow answers every press (missed $missed)" ($missed -eq 0)
 Picture "8-tray"
 for ($k = 0; $k -lt 6 -and -not $script:clicked; $k++) { At ($q.Rt - 48 - 36 * $k) ($q.B - 104); [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
