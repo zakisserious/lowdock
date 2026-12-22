@@ -31,3 +31,4 @@ jobs:
           path: |
             windows/target/release/lowdock.exe
             windows/*.png
+            windows/results.txt

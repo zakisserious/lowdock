@@ -99,6 +99,7 @@ impl Config {
         if let Some(stay) = c.stay.take() {
             (c.auto_hide, c.show_on_empty) = (stay != "always", stay != "hide");
         }
+        c.folders.iter_mut().for_each(|f| *f = f.replace('/', "\\")); // which only some of Windows takes
         c.icon_size = c.icon_size.clamp(28.0, 96.0);
         c.magnification = c.magnification.clamp(1.0, 2.2);
         c

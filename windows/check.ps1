@@ -1,5 +1,6 @@
 # Runs the dock on a real desktop, uses it with the mouse and the keyboard, and takes pictures
 $ErrorActionPreference = "Stop"
+Start-Transcript "$pwd/results.txt" | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System; using System.Runtime.InteropServices;
@@ -11,6 +12,8 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+    public struct R { public int L, T, Rt, B; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     public static void Click(bool right) { mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero); }
@@ -51,6 +54,8 @@ $settings = "$env:APPDATA/lowdock/dock.json"
         @{ name = "File Explorer"; path = "C:\Windows\explorer.exe" }, @{ name = "Notepad"; path = "C:\Windows\System32\notepad.exe" },
         @{ name = "Command Prompt"; path = "C:\Windows\System32\cmd.exe" }, @{ name = "Registry Editor"; path = "C:\Windows\regedit.exe" })
     folders = @($files)
+    # The terminal this runs in, so that icons are where they are expected
+    ignored = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path } | ForEach-Object { $_.Path.ToLower() } | Select-Object -Unique)
 } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 
 # Nothing else on the screen
@@ -104,11 +109,12 @@ At 20 200; Wait-A 1
 # The tray: the first icon of the bar in the corner
 $corner = [W]::FindWindow("lowdock-status", $null)
 Expect "the clock is showing" ([W]::IsWindowVisible($corner))
-At ($b.Width - 60) $y
+$r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
+At ($r.Rt - 60) ($r.B - 24)
 Picture "7-clock"
-for ($x = $b.Width - 300; $x -lt $b.Width - 80 -and -not $script:clicked; $x += 14) { At $x ($b.Height - 32); [W]::Click($false); Wait-A 0.3 }
+# Ours is the last tray icon, before the network and the sound
+for ($x = $r.Rt - 230; $x -gt $r.L -and -not $script:clicked; $x -= 14) { At $x ($r.B - 24); if ($x -gt $r.Rt - 260) { Picture "8-tray" }; [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
-Picture "8-tray"
 [W]::Key(0x1B); At 20 200; Wait-A 1
 
 # On the left, always out
@@ -129,4 +135,5 @@ if ($dock.HasExited) { throw "It stopped while in use: $($dock.ExitCode)" }
 [void]$dock.CloseMainWindow(); Stop-Process $dock -ErrorAction SilentlyContinue; Wait-A 2
 Expect "the taskbar is back at the end" (Taskbar-Shown)
 $tray.Dispose()
+Stop-Transcript | Out-Null
 if ($script:bad) { throw "Wrong: $($script:bad -join '; ')" }
