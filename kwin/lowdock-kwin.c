@@ -509,6 +509,18 @@ static bool take(sd_bus *bus, const struct shot *shot, const char *path, uint32_
     return ok;
 }
 
+// Each can be several megabytes, and they are kept in memory
+#define PICTURES 16
+
+static void tidy(void)
+{
+    char path[320];
+    for (unsigned i = 0; i < PICTURES; i++) {
+        snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, i);
+        unlink(path);
+    }
+}
+
 static void *picture_thread(void *unused)
 {
     sd_bus *bus = NULL;
@@ -526,7 +538,7 @@ static void *picture_thread(void *unused)
 
         // The dock may still be loading the last few, so names go round
         char path[320];
-        snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, count++ % 64);
+        snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, count++ % PICTURES);
         uint32_t w = 0, h = 0;
         bool ok = take(bus, shot, path, &w, &h);
 
@@ -626,6 +638,10 @@ static void command(char *line)
     char *save, *what = strtok_r(line, " \n", &save), *id = strtok_r(NULL, " \n", &save), *most = strtok_r(NULL, " \n", &save);
     if (!what || !id)
         return;
+    if (!strcmp(what, "tidy")) {
+        tidy();
+        return;
+    }
     if (!strcmp(what, "shot") || !strcmp(what, "screen")) {
         want_shot(id, most ? (uint32_t)strtoul(most, NULL, 10) : 0, what[1] == 'c');
         return;

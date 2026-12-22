@@ -9,11 +9,14 @@ Rectangle {
     required property bool muted
     required property color ink
     property bool active: true
+    property bool calm: false // nobody is looking closely, so the bars stand still
+    property bool heard: false // when last listened to, now and then while calm
+    property bool listening: false
     property real loud: 0 // recent loudness, 0 to 1
 
     // Quickshell can't measure a stream with one channel, so those just show as playing
     readonly property bool measured: (streams[0]?.audio?.channels.length ?? 0) > 1
-    readonly property real level: measured ? loud : streams.length ? 0.5 : 0
+    readonly property real level: measured ? calm ? heard ? 0.6 : 0 : loud : streams.length ? 0.5 : 0
 
     readonly property var shapes: [0.55, 1, 0.7]
 
@@ -24,9 +27,25 @@ Rectangle {
 
     PwNodePeakMonitor {
         node: mark.streams[0] ?? null
-        enabled: mark.active && !mark.muted && mark.measured
+        enabled: mark.active && !mark.muted && mark.measured && (!mark.calm || mark.listening)
         onPeaksChanged: mark.loud = Math.max(Math.min(1, Math.sqrt(peak) * 1.2), mark.loud)
         onEnabledChanged: if (!enabled) mark.loud = 0
+    }
+
+    onCalmChanged: {
+        heard = loud > 0.01;
+        listening = false;
+    }
+
+    Timer {
+        interval: mark.listening ? 250 : 1750
+        repeat: true
+        running: mark.active && mark.calm && !mark.muted && mark.measured
+        onTriggered: {
+            if (mark.listening)
+                mark.heard = mark.loud > 0.01;
+            mark.listening = !mark.listening;
+        }
     }
 
     // Falls away between peaks, and stops once it is quiet

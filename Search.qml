@@ -83,7 +83,7 @@ QtObject {
     readonly property var actions: ({
             lock: { name: "Lock the Screen", icon: "system-lock-screen", words: ["lock"], run: ["loginctl", "lock-session"] },
             sleep: { name: "Sleep", icon: "system-suspend", words: ["sleep", "suspend"], run: ["systemctl", "suspend"] },
-            logout: { name: "Log Out", icon: "system-log-out", words: ["log out", "logout", "sign out"], twice: true, run: ["sh", "-c", 'loginctl terminate-session "$XDG_SESSION_ID"'] },
+            logout: { name: "Log Out", icon: "system-log-out", words: ["log out", "logout", "sign out"], twice: true, run: ["sh", "-c", 'loginctl terminate-session "${XDG_SESSION_ID:-$(loginctl show-user "$USER" -p Display --value)}"'] },
             restart: { name: "Restart", icon: "system-reboot", words: ["restart", "reboot"], twice: true, run: ["systemctl", "reboot"] },
             off: { name: "Shut Down", icon: "system-shutdown", words: ["shut down", "shutdown", "power off"], twice: true, run: ["systemctl", "poweroff"] }
         })

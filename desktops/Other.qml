@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 
 // Any desktop with the common Wayland protocols, such as Sway, niri, labwc, Wayfire or River. They tell
@@ -28,8 +29,72 @@ Scope {
         return position === "left" ? [0, down, across, 0] : [across, down, 0, 0];
     }
 
+    // niri says a window is on its screen even from a workspace that isn't in view, so there niri itself is asked
+    // which are. Null until it has answered.
+    readonly property bool niri: !!Quickshell.env("NIRI_SOCKET")
+    property var workspaces: null // id -> { output, is_active, active_window_id }
+    property var named: ({}) // window id -> { title, app_id }
+
+    function read(line: string): void {
+        let e;
+        try {
+            e = JSON.parse(line);
+        } catch (err) {
+            return;
+        }
+        const w = Object.assign({}, workspaces), n = Object.assign({}, named);
+        if (e.WorkspacesChanged) {
+            const all = {};
+            for (const s of e.WorkspacesChanged.workspaces)
+                all[s.id] = s;
+            workspaces = all;
+        } else if (e.WorkspaceActivated && w[e.WorkspaceActivated.id]) {
+            const to = w[e.WorkspaceActivated.id];
+            for (const id in w)
+                if (w[id].output === to.output)
+                    w[id] = Object.assign({}, w[id], { is_active: w[id] === to });
+            workspaces = w;
+        } else if (e.WorkspaceActiveWindowChanged && w[e.WorkspaceActiveWindowChanged.workspace_id]) {
+            const id = e.WorkspaceActiveWindowChanged.workspace_id;
+            w[id] = Object.assign({}, w[id], { active_window_id: e.WorkspaceActiveWindowChanged.active_window_id });
+            workspaces = w;
+        } else if (e.WindowsChanged) {
+            const all = {};
+            for (const o of e.WindowsChanged.windows)
+                all[o.id] = { title: o.title, app_id: o.app_id };
+            named = all;
+        } else if (e.WindowOpenedOrChanged) {
+            const o = e.WindowOpenedOrChanged.window;
+            if (n[o.id]?.title === o.title && n[o.id]?.app_id === o.app_id)
+                return;
+            n[o.id] = { title: o.title, app_id: o.app_id };
+            named = n;
+        } else if (e.WindowClosed) {
+            delete n[e.WindowClosed.id];
+            named = n;
+        }
+    }
+
+    Process {
+        running: desk.niri
+        command: ["niri", "msg", "--json", "event-stream"]
+
+        stdout: SplitParser {
+            onRead: line => desk.read(line)
+        }
+    }
+
+    // The window in front on the workspace in view, which is as much as niri tells apart
+    function inView(screen: var): var {
+        const s = Object.values(workspaces).find(s => s.is_active && s.output === screen?.name);
+        const is = named[s?.active_window_id];
+        return is ? windows.filter(w => w.appId === is.app_id && w.title === is.title && w.screens.includes(screen)).slice(0, 1) : [];
+    }
+
     function placedOn(screen: var): var {
-        return windows.filter(w => !w.minimized && w.screens.includes(screen)).map(w => ({
+        if (niri && !workspaces)
+            return null;
+        return (niri ? inView(screen) : windows.filter(w => !w.minimized && w.screens.includes(screen))).map(w => ({
                     window: w,
                     appId: w.appId,
                     known: false,

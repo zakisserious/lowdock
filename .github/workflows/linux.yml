@@ -1,0 +1,50 @@
+# Runs the Linux dock on a real Sway and a real KWin, without a screen, and keeps pictures of it
+name: Linux
+
+on:
+  push:
+    paths-ignore: ["windows/**", ".github/workflows/windows.yml", "assets/**"]
+  pull_request:
+    paths-ignore: ["windows/**", ".github/workflows/windows.yml", "assets/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        desktop: [sway, kwin]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: >
+          pacman -Syu --noconfirm --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel jq python
+          python-gobject shellcheck xdg-user-dirs xdg-utils libnotify breeze-icons ttf-dejavu ttf-rubik-vf || pacman -S --noconfirm
+          --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel jq python python-gobject shellcheck
+          xdg-user-dirs xdg-utils libnotify breeze-icons ttf-dejavu
+      - name: Scripts
+        run: shellcheck -S warning lowdock check.sh && python -m py_compile add-app.py first-run.py
+      - name: ${{ matrix.desktop }}
+        run: |
+          case ${{ matrix.desktop }} in
+            sway) pacman -S --noconfirm --needed sway grim ;;
+            kwin) pacman -S --noconfirm --needed kwin plasma-wayland-protocols base-devel ;;
+          esac
+          useradd -m tester && chown -R tester . && mkdir -pm 700 /run/user/1000 && chown tester /run/user/1000
+          if [ ${{ matrix.desktop }} = kwin ]; then
+            su tester -c 'make -C kwin'
+            install -Dm755 -t /usr/lib/lowdock kwin/lowdock-kwin kwin/lowdock-kwin.js
+            install -Dm644 -t /usr/share/applications kwin/lowdock-kwin.desktop
+          fi
+          su tester -c 'XDG_RUNTIME_DIR=/run/user/1000 timeout 300 dbus-run-session ./check.sh ${{ matrix.desktop }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lowdock-${{ matrix.desktop }}
+          path: check-out

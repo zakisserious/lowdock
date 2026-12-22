@@ -23,6 +23,7 @@ Scope {
     onActiveWindowChanged: attention = attention.filter(w => w !== activeWindow && windows.includes(w))
 
     property bool watching: false // whether it matters that positions are kept up to date
+    property bool near: false // whether the dock is out
     property var hiddenFrom: ({}) // window address -> workspace it was hidden from
 
     function monitorOf(screen: var): var {
@@ -132,6 +133,8 @@ Scope {
                 move(h.address, to.activeWorkspace.id > 0 ? String(to.activeWorkspace.id) : `name:${to.activeWorkspace.name}`, true);
             return;
         }
+        if (h.lastIpcObject.fullscreen && !lua)
+            Hyprland.dispatch(`focuswindow ${at}`); // the next only works on the window in use
         if (h.lastIpcObject.fullscreen)
             Hyprland.dispatch(lua ? `hl.dsp.window.fullscreen_state({ window = "${at}", internal = 0, client = 0, action = "set" })` : `fullscreenstate 0 0`);
         Hyprland.dispatch(lua ? `hl.dsp.window.float({ window = "${at}", action = "${where === "tile" ? "disable" : "enable"}" })` : `${where === "tile" ? "settiled" : "setfloating"} ${at}`);
@@ -160,14 +163,18 @@ Scope {
                     desk.attention = [...desk.attention, w];
             } else if (event.name === "activespecial")
                 Hyprland.refreshMonitors();
-            else if (desk.watching && ["openwindow", "closewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspacev2"].includes(event.name))
+            else if (event.name === "configreloaded") { // a screen's scale may be another
+                Hyprland.refreshMonitors();
+                Hyprland.refreshToplevels();
+            }
+            else if (desk.watching && ["openwindow", "closewindow", "movewindowv2", "changefloatingmode", "fullscreen", "workspacev2", "moveworkspacev2"].includes(event.name))
                 Hyprland.refreshToplevels();
         }
     }
 
     // A floating window can be dragged without Hyprland saying so
     Timer {
-        interval: 600
+        interval: desk.near ? 600 : 3000
         repeat: true
         running: desk.watching && Hyprland.toplevels.values.some(t => t.workspace?.active && t.lastIpcObject.floating)
         onTriggered: Hyprland.refreshToplevels()
