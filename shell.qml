@@ -87,7 +87,7 @@ ShellRoot {
     Binding {
         target: root.desk
         property: "watching"
-        value: root.open && config.glass || config.autoHide && config.showOnEmpty
+        value: root.open && config.glass || !config.autoHide || config.showOnEmpty
     }
 
     Binding {
@@ -367,6 +367,10 @@ ShellRoot {
         return free.find(s => open && s === win.screen) ?? free.find(s => s === desk.focusedScreen) ?? free[0] ?? null;
     }
     readonly property bool resting: open && restScreen !== null && win.screen === restScreen
+
+    // Out with nobody using it: at rest, or with hiding off. Not in front of a fullscreen window, or where
+    // there is no telling.
+    readonly property bool settled: config.autoHide ? resting : open && !(desk.placedOn(win.screen)?.some(p => p.fullscreen) ?? true)
 
     Timer {
         interval: 300 // not for a workspace that is only passed through
@@ -1028,7 +1032,7 @@ ShellRoot {
         readonly property real length: win.rowWidth + win.pad * 2
         readonly property real depth: win.margin + win.pillHeight
 
-        visible: (win.low || coverTimer.running) && !win.remaking
+        visible: (win.low && root.settled || coverTimer.running) && !win.remaking
         screen: win.screen
         color: "transparent"
         implicitWidth: win.sideways ? depth : length
@@ -1909,13 +1913,13 @@ ShellRoot {
         margins.bottom: sideways ? 0 : -frame
         exclusiveZone: !win.reserves ? 0 : pillHeight + margin
         WlrLayershell.namespace: "quickshell-dock"
-        // Left alone on an empty workspace it drops a layer, still above any window, so that launchers and
+        // Left alone it drops a layer, still above any window, so that launchers and
         // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
         // them in front.
-        WlrLayershell.layer: (!config.autoHide || low) && !root.keys && !root.settingsOpen ? WlrLayer.Top : WlrLayer.Overlay
+        WlrLayershell.layer: (low || !config.autoHide && !root.settled) && !root.keys && !root.settingsOpen ? WlrLayer.Top : WlrLayer.Overlay
 
         property bool low: false
-        readonly property bool lowWanted: root.resting && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
+        readonly property bool lowWanted: root.settled && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
         onLowChanged: if (!low) coverTimer.restart()
 
         // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
