@@ -303,7 +303,7 @@ pub struct Dock {
     /// Where the window was when all of it was last shown
     pub shown_at: Option<POINT>,
     /// The empty dock as last drawn, and what it was drawn with
-    pub kept: Option<([f32; 8], (usize, usize, Picture))>,
+    pub kept: RefCell<Vec<crate::view::Layer>>,
     pub size: (f32, f32),
     capture: Option<Sheet>,
     capture_status: Option<Sheet>,
@@ -702,7 +702,7 @@ impl Dock {
             self.behind_all = false;
         }
         self.stale = true;
-        self.kept = None;
+        self.kept.take();
         self.status.beside = (f32::NAN, 0.0, 0.0);
         self.dirty = true;
     }
@@ -1050,7 +1050,7 @@ impl Dock {
             let found = config::found_colors();
             if found != self.config.found_colors {
                 self.config.found_colors = found;
-                self.kept = None;
+                self.kept.take();
                 self.dirty = true;
             }
             if let Some(c) = self.config.edited(&mut self.file.0) {
@@ -1276,7 +1276,9 @@ impl Dock {
         if !over_popup && self.asking_login() && Self::pressed_anywhere() {
             self.close_popup();
         }
-        if over_popup && moved {
+        // On a preview nothing changes until the pointer gets to something else
+        let on = |p: (f32, f32)| self.hits.iter().rposition(|h| h.0.holds(p.0, p.1));
+        if over_popup && moved && (!matches!(self.popup, Popup::Preview { .. }) || on(was) != on(self.pointer)) {
             self.dirty = true;
             self.point_at_start();
             // One thing lit, whether the pointer or a key got there
@@ -1515,6 +1517,7 @@ impl Dock {
         } else if self.dirty {
             self.dirty = false;
             self.behind = None;
+            self.kept.take();
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -1639,7 +1642,7 @@ impl Dock {
             }
             let soft = half.blurred((2.0 * self.scale).round().max(1.0) as usize);
             self.behind = Some((half, soft, (r.x, r.y)));
-            self.kept = None;
+            self.kept.take();
             self.dirty = true;
         }
     }
@@ -3088,7 +3091,7 @@ pub fn run() -> Result<()> {
             at: POINT::default(),
             sheet: None,
             shown_at: None,
-            kept: None,
+            kept: Default::default(),
             size: (0.0, 0.0),
             capture: None,
             capture_status: None,

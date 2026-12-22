@@ -302,6 +302,30 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Over what is there, with its top left corner here, which may be outside
+    pub fn lay(&mut self, p: &Picture, left: i32, top: i32) {
+        let (x0, y0) = (left.max(0), top.max(0));
+        let (x1, y1) = ((left + p.w as i32).min(self.w as i32), (top + p.h as i32).min(self.h as i32));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        self.used = both(self.used, [x0 as usize, y0 as usize, x1 as usize, y1 as usize]);
+        for y in y0..y1 {
+            let from = &p.px[(y - top) as usize * p.w + (x0 - left) as usize..][..(x1 - x0) as usize];
+            let to = &mut self.px[y as usize * self.w + x0 as usize..][..(x1 - x0) as usize];
+            for (t, f) in to.iter_mut().zip(from) {
+                match f[3] {
+                    0 => {}
+                    255 => *t = *f,
+                    a => {
+                        let k = 255 - a as u32;
+                        (0..4).for_each(|i| t[i] = (f[i] as u32 + (t[i] as u32 * k + 127) / 255).min(255) as u8);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn round(&mut self, r: Rect, radius: f32, colour: Colour) {
         self.each(&r, |x, y| {
             let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0) * colour.3;
@@ -477,6 +501,39 @@ mod tests {
         c.glass(Rect::new(50.0, 30.0, 100.0, 40.0), 12.0, &behind, &behind, (0.0, 0.0), Colour::hex(0), 0.0, 1.0);
         assert_eq!(px[50 * 200 + 100][3], 255);
         assert_eq!(px[0], [0; 4]);
+    }
+
+    #[test]
+    fn a_layer_looks_as_if_drawn_there() {
+        let draw = |c: &mut Canvas, x: f32| {
+            c.shadow(Rect::new(x + 20.0, 20.0, 60.0, 40.0), 12.0, 15.0);
+            c.round(Rect::new(x + 20.0, 20.0, 60.0, 40.0), 12.0, Colour::hex(0x3366cc).alpha(0.7));
+        };
+        let under = vec![[40u8, 90, 160, 255]; 200 * 100];
+        let (mut once, mut laid) = (under.clone(), under);
+        let mut layer = Picture::new(100, 80);
+        draw(&mut Canvas::new(100, 80, &mut layer.px, UNUSED), 0.0);
+        draw(&mut Canvas::new(200, 100, &mut once, UNUSED), 130.0);
+        Canvas::new(200, 100, &mut laid, UNUSED).lay(&layer, 130, 0);
+        let far = once.iter().flatten().zip(laid.iter().flatten()).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(far <= Some(2), "{far:?}");
+    }
+
+    /// How long the glass of a preview takes, drawn and laid down again
+    #[test]
+    #[ignore]
+    fn say_glass() {
+        let behind = Picture { w: 960, h: 540, px: vec![[80, 120, 40, 255]; 960 * 540] };
+        let mut px = vec![[0u8; 4]; 1920 * 500];
+        let r = Rect::new(500.0, 60.0, 368.0, 295.0);
+        let mut c = Canvas::new(1920, 500, &mut px, UNUSED);
+        let t = std::time::Instant::now();
+        (0..20).for_each(|_| c.glass(r, 14.0, &behind, &behind, (0.0, 0.0), Colour::hex(0x203354), 0.7, 1.0));
+        let one = t.elapsed() / 20;
+        let layer = c.copy(&r.grown(22.0)).2;
+        let t = std::time::Instant::now();
+        (0..20).for_each(|_| c.lay(&layer, 478, 38));
+        println!("glass: {one:?}, again: {:?}", t.elapsed() / 20);
     }
 
     #[test]

@@ -113,7 +113,7 @@ impl Dock {
         m.status.same_as(&self.status);
         swap(self, m);
         let popup = std::mem::replace(&mut self.popup, Popup::None);
-        let (rect, hits, kept, query) = (self.popup_rect.take(), std::mem::take(&mut self.hits), self.kept.take(), std::mem::take(&mut self.query));
+        let (rect, hits, kept, query) = (self.popup_rect.take(), std::mem::take(&mut self.hits), std::mem::take(&mut self.kept), std::mem::take(&mut self.query));
         let (drag, press, launching) = (self.drag.take(), self.press.take(), self.launching.take());
         let was = (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new);
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer) = (false, false, false, false, true, 1.0, 0.0, (-1.0, -1.0));

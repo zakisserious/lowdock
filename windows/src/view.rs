@@ -9,6 +9,14 @@ use crate::{
 };
 use std::rc::Rc;
 
+/// Glass as it was drawn, for as long as it stays the same
+pub struct Layer {
+    key: [f32; 12],
+    used: bool,
+    at: (i32, i32),
+    look: Picture,
+}
+
 /// What a click on part of a popup does
 #[derive(Clone)]
 pub enum Do {
@@ -119,10 +127,31 @@ impl Dock {
     }
 
     /// Glass, or a plain panel, in window coordinates
+    /// Bending what is behind is most of the work of drawing, and what comes out seldom changes, so it is kept
     pub fn slab(&self, c: &mut Canvas, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32) {
+        let glass = self.config.glass && self.behind.is_some();
+        let key = [r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32];
+        let mut kept = self.kept.borrow_mut();
+        if !kept.iter().any(|k| k.key == key) {
+            let all = r.grown(23.0 * self.scale);
+            let (x, y) = (all.x.floor(), all.y.floor());
+            let mut look = Picture::new((all.x + all.w - x).ceil() as usize, (all.y + all.h - y).ceil() as usize);
+            let (w, h) = (look.w, look.h);
+            self.fresh_slab(&mut Canvas::new(w, h, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - x, r.y - y, r.w, r.h), (x, y), radius, tint, amount, solid);
+            kept.push(Layer { key, used: true, at: (x as i32, y as i32), look });
+        }
+        if let Some(k) = kept.iter_mut().find(|k| k.key == key) {
+            k.used = true;
+            c.lay(&k.look, k.at.0, k.at.1);
+        }
+    }
+
+    /// `corner` is where the canvas is in the window
+    #[allow(clippy::too_many_arguments)]
+    fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32) {
         let s = self.scale;
         match &self.behind {
-            Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, *from, tint, amount, s),
+            Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, (from.0 - corner.0, from.1 - corner.1), tint, amount, s),
             _ => {
                 let t = self.theme();
                 c.shadow(r, radius * s, 18.0 * s);
@@ -233,18 +262,8 @@ impl Dock {
         let glass = self.config.glass;
         let solid = if glass { 0.8 } else { self.config.alpha() };
         let r = self.to_window(pill);
-        let key = [r.x, r.y, r.w, r.h, t.surface.0, t.surface.1, t.surface.2, self.config.alpha()];
-        // Bending what is behind is most of the work, and seldom changes
-        let kept = self.kept.take().filter(|k| glass && self.behind.is_some() && k.0 == key);
-        if let Some(k) = kept {
-            c.paste(&k.1);
-            self.kept = Some(k);
-        } else {
-            self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
-            if glass && self.behind.is_some() && self.mag == 0.0 && self.slide >= 1.0 {
-                self.kept = Some((key, c.copy(&r.grown(22.0 * s))));
-            }
-        }
+        self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
+        self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
 
         self.hits.clear();
         for (i, item) in self.items.clone().iter().enumerate() {
@@ -270,6 +289,7 @@ impl Dock {
         if popup {
             self.draw_popup(c, foot, &t);
         }
+        self.kept.get_mut().retain(|k| k.used);
     }
 
     #[allow(clippy::too_many_arguments)]
