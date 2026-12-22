@@ -115,10 +115,10 @@ At 20 200; Wait-A 1
 $corner = [W]::FindWindow("lowdock-status", "lowdock clock")
 Expect "the clock is showing" ([W]::IsWindowVisible($corner))
 $r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
-At ($r.Rt - 60) ($r.B - 24)
+At ($r.Rt - 60) ($r.B - 46)
 Picture "7-clock"
 # Ours is the last tray icon, before the network and the sound
-for ($x = $r.Rt - 176; $x -gt $r.L -and -not $script:clicked; $x -= 14) { At $x ($r.B - 24); if ($x -gt $r.Rt - 200) { Picture "8-tray" }; [W]::Click($false); Wait-A 0.4 }
+for ($x = $r.Rt - 176; $x -gt $r.L -and -not $script:clicked; $x -= 14) { At $x ($r.B - 46); if ($x -gt $r.Rt - 200) { Picture "8-tray" }; [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
 [W]::Key(0x1B); At 20 200; Wait-A 1
 
