@@ -3,7 +3,7 @@
 The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
 nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.3.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.3.1/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that.
 
 ![The dock and the clock, in place of the taskbar](../assets/windows-pointer.png)
@@ -26,6 +26,9 @@ in the corner has your tray icons, the network, sound, battery, time and date:
 
 The Windows key still opens Start, and right-clicking a divider has Start, Quick Settings and Notifications too. To keep
 the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
+
+Your desktop icons stay where they are. For that, Windows' **Auto arrange icons** and **Align icons to grid** are off while
+lowdock replaces the taskbar, and go back to how you had them when it closes.
 
 ## What it does
 
