@@ -346,7 +346,7 @@ Get-Process SystemProperties*, systempropertiesperformance -ErrorAction Silently
 $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 function Note-At { $r = New-Object W+R; $h = (Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [void][W]::GetWindowRect($h, [ref]$r); $r }
 function Move-To($up) { # so far above the menu's foot
-    $k = Box; $foot = $k.Y - 10.6 - 0.6 * $k.Icon; $p = Spot 1; Away
+    $k = Box; $foot = $k.Y + 4 - 0.6 * $k.Icon; $p = Spot 1; Away
     At $p[0] $p[1]; [W]::Click($true); Wait-A 0.8; Picture "m-$split-$full-$up-menu"; At $p[0] ([int]($foot - 81)); [W]::Click($false); Wait-A 0.7; Picture "m-$split-$full-$up-moves"
     At $p[0] ([int]($foot - $up)); [W]::Click($false); Wait-A 1.2; $r = Note-At; Write-Host "move: $($r.L),$($r.T) to $($r.Rt),$($r.B) | $((Box).Line)"; $r
 }
