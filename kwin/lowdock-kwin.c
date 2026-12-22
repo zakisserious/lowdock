@@ -382,8 +382,18 @@ static uint32_t least(uint32_t a, uint32_t b)
 }
 
 // Without a graphics card in use, KWin crashes when it's asked for a picture, and takes every window with it.
-// It says it has one by offering buffers on it, which is known before the first picture.
+// It has one if it names formats for buffers on it, which is known before the first picture. Only that much of the
+// linux-dmabuf protocol is described here, as nothing else in it is used.
 static atomic_bool has_graphics;
+
+static const struct wl_interface *no_types[3];
+static const struct wl_message buffer_requests[] = { { "destroy", "", no_types }, { "create_params", "n", no_types } };
+static const struct wl_message buffer_events[] = { { "format", "u", no_types }, { "modifier", "3uuu", no_types } };
+static const struct wl_interface buffers_interface = { "zwp_linux_dmabuf_v1", 3, 2, buffer_requests, 2, buffer_events };
+
+static void on_format(void *data, struct wl_proxy *buffers, uint32_t format) { has_graphics = true; }
+static void on_modifier(void *data, struct wl_proxy *buffers, uint32_t format, uint32_t high, uint32_t low) { has_graphics = true; }
+static void (*const buffer_listener[])(void) = { (void (*)(void))on_format, (void (*)(void))on_modifier };
 
 static void on_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
@@ -393,8 +403,9 @@ static void on_global(void *data, struct wl_registry *registry, uint32_t name, c
     } else if (!strcmp(interface, org_kde_plasma_virtual_desktop_management_interface.name)) {
         desktop_manager = wl_registry_bind(registry, name, &org_kde_plasma_virtual_desktop_management_interface, least(version, 2));
         org_kde_plasma_virtual_desktop_management_add_listener(desktop_manager, &desktops_events, NULL);
-    } else if (!strcmp(interface, "zwp_linux_dmabuf_v1")) {
-        has_graphics = true;
+    } else if (!strcmp(interface, buffers_interface.name)) {
+        struct wl_proxy *buffers = wl_registry_bind(registry, name, &buffers_interface, least(version, 3));
+        wl_proxy_add_listener(buffers, (void (**)(void))buffer_listener, NULL);
     }
 }
 
