@@ -12,7 +12,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
   own colours, and recolours as they change.
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
-- **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D: the dock turns into the apps, open windows and sums you mean.
+- **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D: the dock turns into the apps, open windows, files and sums you mean.
 - **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
   and `shut down` do that. The last two ask twice.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
@@ -21,7 +21,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
-- **Window previews.** Rest on a running app to see its windows live, then click one to go to it or close it.
+- **Window previews.** Rest on a running app to see its windows live, then click one to go to it, or middle click to close it.
 - **Polite.** Reserves no screen space and only takes keyboard focus when you ask it to.
 - **Bottom, left or right.** Icons, names, menus and previews stay upright on the side.
 - **Magnification, labels, running dots, unread badges, download progress, and a bounce when an app wants you.**
@@ -103,7 +103,7 @@ runs: see [its own page](windows).
 | Rest the pointer on the dock's edge of the screen | Show the dock |
 | Rest on a running app | Preview its windows |
 | Left click | Open the app or switch to it; click again to cycle its windows |
-| Middle click | Open a new window |
+| Middle click | Open a new window. On a preview, close that window. On a file you searched for, open its folder |
 | Scroll on an icon | Go through its windows, or change the volume of what's playing |
 | Drag an icon | Reorder; drag a running app in among the pinned ones to keep it there |
 | Right click, or press and hold | Menu |
@@ -122,13 +122,16 @@ next to the Trash.
 
 ### From the keyboard
 
+To open or switch to an app without looking, put `lowdock app 1`, `lowdock app 2` and so on on shortcuts of your own (Linux only).
+The number is the app's place in the dock.
+
 Press **Super+Alt+D** (added by `lowdock enable`; change it there), or run `lowdock keys`. The dock opens on the
 app you're in.
 
 | Key | Action |
 |---|---|
 | Left and Right (Up and Down on the side), Tab | Move along the dock |
-| Type | Search apps and the titles of open windows, or work out a sum. Last comes a web search |
+| Type | Search apps, the titles of open windows and the names of your files, or work out a sum. Last comes a web search |
 | Enter | Open or switch to it; Shift+Enter opens a new window. On an answer, copy it |
 | Up (away from the edge on the side), Menu | Its menu; then Up, Down and Enter |
 | Escape, or the shortcut again | Close |
@@ -155,6 +158,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
 | `search` | Show the search button |
+| `searchFiles` | Find files when searching: in Desktop, Documents, Downloads, Pictures, Music and Videos, by name |
 | `media` | Show what's playing |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
