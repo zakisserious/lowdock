@@ -21,11 +21,6 @@ impl Rect {
     pub fn grown(&self, by: f32) -> Self {
         Self::new(self.x - by, self.y - by, self.w + by * 2.0, self.h + by * 2.0)
     }
-
-    pub fn joined(&self, o: &Self) -> Self {
-        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
-        Self::new(x, y, (self.x + self.w).max(o.x + o.w) - x, (self.y + self.h).max(o.y + o.h) - y)
-    }
 }
 
 /// Straight colour, 0 to 1
@@ -33,6 +28,30 @@ impl Rect {
 pub struct Colour(pub f32, pub f32, pub f32, pub f32);
 
 impl Colour {
+    /// From hue, saturation and lightness, 0 to 1
+    pub fn hsl(h: f32, s: f32, l: f32) -> Self {
+        let l = l.clamp(0.0, 1.0);
+        let a = s * l.min(1.0 - l);
+        let f = |n: f32| {
+            let k = (n + h * 12.0) % 12.0;
+            l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+        };
+        Self(f(0.0), f(8.0), f(4.0), 1.0)
+    }
+
+    pub fn text(&self) -> String {
+        let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", c(self.0), c(self.1), c(self.2))
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        u32::from_str_radix(s.strip_prefix('#').filter(|h| h.len() == 6)?, 16).ok().map(Self::hex)
+    }
+
+    pub fn lightness(&self) -> f32 {
+        (self.0.max(self.1).max(self.2) + self.0.min(self.1).min(self.2)) / 2.0
+    }
+
     pub fn hex(rgb: u32) -> Self {
         let c = |shift: u32| ((rgb >> shift) & 255) as f32 / 255.0;
         Self(c(16), c(8), c(0), 1.0)
@@ -232,6 +251,50 @@ impl Canvas<'_> {
                 }
             }
             (sum[3] > 0.0).then(|| sum.map(|v| v * opacity / (n * n) as f32))
+        });
+    }
+
+    /// A picture filling a rounded rectangle, cut to its shape
+    pub fn framed(&mut self, p: &Picture, r: Rect, radius: f32, opacity: f32) {
+        let scale = (r.w / p.w as f32).max(r.h / p.h as f32);
+        let (ox, oy) = ((p.w as f32 * scale - r.w) / 2.0, (p.h as f32 * scale - r.h) / 2.0);
+        let n = if scale < 0.8 { 2 } else { 1 };
+        self.each(&r, |x, y| {
+            let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0) * opacity;
+            if a <= 0.0 {
+                return None;
+            }
+            let mut sum = [0.0f32; 4];
+            for j in 0..n {
+                for i in 0..n {
+                    let off = |k: usize| (k as f32 + 0.5) / n as f32 - 0.5;
+                    let c = p.clamped((x + off(i) - r.x + ox) / scale - 0.5, (y + off(j) - r.y + oy) / scale - 0.5);
+                    (0..4).for_each(|k| sum[k] += c[k]);
+                }
+            }
+            Some(sum.map(|v| v * a / (n * n) as f32))
+        });
+    }
+
+    /// A line with round ends
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, colour: Colour) {
+        let r = Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs()).grown(width);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let long = (dx * dx + dy * dy).max(0.0001);
+        self.each(&r, |x, y| {
+            let t = (((x - a.0) * dx + (y - a.1) * dy) / long).clamp(0.0, 1.0);
+            let d = (x - a.0 - dx * t).hypot(y - a.1 - dy * t) - width / 2.0;
+            let k = (0.5 - d).clamp(0.0, 1.0) * colour.3;
+            (k > 0.0).then(|| [colour.2 * k, colour.1 * k, colour.0 * k, k].map(|v| v * 255.0))
+        });
+    }
+
+    /// A triangle pointing right, or left if `w` is below 0
+    pub fn arrow(&mut self, x: f32, y: f32, w: f32, h: f32, colour: Colour) {
+        self.each(&Rect::new(x.min(x + w), y, w.abs(), h), |px, py| {
+            let along = (px - x) / w; // 0 at the flat side, 1 at the tip
+            let k = ((1.0 - along) * h / 2.0 - (py - y - h / 2.0).abs() + 0.5).clamp(0.0, 1.0) * colour.3;
+            (k > 0.0).then(|| [colour.2 * k, colour.1 * k, colour.0 * k, k].map(|v| v * 255.0))
         });
     }
 

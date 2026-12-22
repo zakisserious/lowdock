@@ -4,9 +4,25 @@
 
 mod canvas;
 #[cfg(windows)]
+mod config;
+#[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
 mod dock;
+#[cfg(windows)]
+mod drop;
+#[cfg(windows)]
+mod media;
+#[cfg(windows)]
+mod sound;
+#[cfg(windows)]
+mod status;
+#[cfg(windows)]
+mod taskbar;
+#[cfg(windows)]
+mod tray;
+#[cfg(windows)]
+mod view;
 mod search;
 
 fn main() {

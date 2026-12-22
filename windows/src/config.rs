@@ -1,0 +1,186 @@
+//! dock.json, with the same names as on Linux, and the colours.
+
+use crate::{canvas::Colour, desktop};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Pin {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+    pub pinned: Vec<Pin>,
+    pub ignored: Vec<String>,
+    pub open_at_login: Vec<String>,
+    pub folders: Vec<String>,
+    #[serde(alias = "recycle_bin")]
+    pub trash: bool,
+    pub search: bool,
+    pub media: bool,
+    pub sounds: bool,
+    pub attention: bool,
+    pub auto_hide: bool,
+    pub position: String,
+    pub show_on_empty: bool,
+    #[serde(alias = "icon_size")]
+    pub icon_size: f32,
+    pub magnify: bool,
+    pub magnification: f32,
+    pub previews: bool,
+    pub colors: HashMap<String, String>,
+    pub opacity: Option<f32>,
+    pub glass: bool,
+    /// Glass that follows every movement behind it. Windows can only allow that by leaving the dock out of
+    /// screen sharing, recordings and screenshots as well.
+    #[serde(alias = "live_glass")]
+    pub live_glass: bool,
+    /// Puts the Windows taskbar away while the dock runs
+    pub replace_taskbar: bool,
+    /// The clock and the system tray, in place of the taskbar's
+    pub clock: bool,
+    /// Typing with the pointer on the dock starts a search
+    pub type_over: bool,
+    /// From 0.1: "dodge", "always" or "hide"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stay: Option<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            pinned: Vec::new(),
+            ignored: Vec::new(),
+            open_at_login: Vec::new(),
+            folders: desktop::downloads().into_iter().collect(),
+            trash: true,
+            search: true,
+            media: true,
+            sounds: true,
+            attention: true,
+            auto_hide: true,
+            position: "bottom".into(),
+            show_on_empty: true,
+            icon_size: 52.0,
+            magnify: true,
+            magnification: 1.6,
+            previews: true,
+            colors: HashMap::new(),
+            opacity: None,
+            glass: true,
+            live_glass: false,
+            replace_taskbar: true,
+            clock: true,
+            type_over: true,
+            stay: None,
+        }
+    }
+}
+
+impl Config {
+    pub fn load() -> Self {
+        let file = desktop::config_dir().join("dock.json");
+        let mut c = match std::fs::read_to_string(&file) {
+            Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}')).unwrap_or_else(|e| {
+                // Keep a file that was edited by hand and has a mistake in it
+                let _ = std::fs::copy(&file, file.with_extension("json.broken"));
+                eprintln!("lowdock: {}: {e}", file.display());
+                Self::default()
+            }),
+            Err(_) => {
+                let c = Self { pinned: desktop::taskbar().into_iter().map(|a| Pin { name: a.name, path: a.path }).collect(), ..Self::default() };
+                c.save();
+                c
+            }
+        };
+        if let Some(stay) = c.stay.take() {
+            (c.auto_hide, c.show_on_empty) = (stay != "always", stay != "hide");
+        }
+        c.icon_size = c.icon_size.clamp(28.0, 96.0);
+        c.magnification = c.magnification.clamp(1.0, 2.2);
+        c
+    }
+
+    pub fn save(&self) {
+        let dir = desktop::config_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let (new, file) = (dir.join("dock.json.new"), dir.join("dock.json"));
+        if let Ok(s) = serde_json::to_string_pretty(self)
+            && std::fs::write(&new, s).is_ok()
+        {
+            let _ = std::fs::rename(new, file);
+        }
+    }
+
+    pub fn scale(&self) -> f32 {
+        if self.magnify { self.magnification.max(1.0) } else { 1.0 }
+    }
+
+    /// 0 solid, 1 see-through, 2 liquid glass
+    pub fn look(&self) -> usize {
+        if self.glass { 2 } else { (self.opacity.unwrap_or(1.0) < 1.0) as usize }
+    }
+
+    pub fn set_look(&mut self, look: usize) {
+        self.glass = look == 2;
+        self.opacity = [Some(1.0), Some(0.65), None][look];
+    }
+
+    pub fn alpha(&self) -> f32 {
+        self.opacity.unwrap_or(if self.glass { 0.3 } else { 1.0 }).clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Theme {
+    pub surface: Colour,
+    pub raised: Colour,
+    pub text: Colour,
+    pub muted: Colour,
+    pub line: Colour,
+    pub accent: Colour,
+    pub badge: Colour,
+}
+
+const NAMES: [&str; 6] = ["surface", "raised", "text", "muted", "line", "accent"];
+
+/// Offered in the menu and the settings: name, swatch, then the colours in the order above
+pub const PRESETS: [(&str, u32, [u32; 6]); 7] = [
+    ("Black", 0x000000, [0x000000, 0x1a1a1a, 0xf2f2f2, 0x8a8a8a, 0x3a3a3a, 0xffffff]),
+    ("White", 0xf5f5f7, [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x86868b, 0xc7c7cc, 0x0071e3]),
+    ("Blue", 0x7db4ff, [0x14233c, 0x203354, 0xdbe6f8, 0x8296b8, 0x34496e, 0x7db4ff]),
+    ("Purple", 0xc8a6ff, [0x251a3a, 0x362750, 0xe8def8, 0x9d8cba, 0x4c3b69, 0xc8a6ff]),
+    ("Pink", 0xff9ac4, [0x3a1728, 0x52243a, 0xfbdde9, 0xbd8aa2, 0x6c3750, 0xff9ac4]),
+    ("Red", 0xff9a92, [0x3b1515, 0x532222, 0xfbdedc, 0xbd8a87, 0x6d3533, 0xff9a92]),
+    ("Green", 0x86dba6, [0x142a1e, 0x203d2d, 0xd8f0e0, 0x84a892, 0x345542, 0x86dba6]),
+];
+
+pub fn preset(i: usize) -> HashMap<String, String> {
+    NAMES.iter().zip(PRESETS[i].2).map(|(n, c)| (n.to_string(), format!("#{c:06x}"))).collect()
+}
+
+/// A whole set of colours from one hue and how light the dock should be
+pub fn palette(hue: f32, light: f32) -> HashMap<String, String> {
+    let dark = light < 0.55;
+    let either = |a: f32, b: f32| if dark { a } else { b };
+    let c = |s, l| Colour::hsl(hue, s, l).text();
+    let all = [
+        c(0.45, light),
+        c(0.38, light + either(0.08, 0.06)),
+        c(0.4, either(0.93, 0.12)),
+        c(0.22, light + either(0.45, -0.4)),
+        c(0.3, light + either(0.18, -0.16)),
+        c(0.9, either(0.76, 0.38)),
+    ];
+    NAMES.iter().map(|n| n.to_string()).zip(all).collect()
+}
+
+/// Windows' own light or dark and accent, with the user's colours over them
+pub fn theme(config: &Config, (light, accent): (bool, u32)) -> Theme {
+    let base: [u32; 6] = if light { [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x6e6e73, 0xc7c7cc, accent] } else { [0x17171b, 0x26262c, 0xf0f0f3, 0x9a9aa4, 0x44444e, accent] };
+    let get = |i: usize| config.colors.get(NAMES[i]).and_then(|c| Colour::parse(c)).unwrap_or(Colour::hex(base[i]));
+    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent: get(5), badge: config.colors.get("badge").and_then(|c| Colour::parse(c)).unwrap_or(Colour::hex(0xff6b5e)) }
+}

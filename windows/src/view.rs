@@ -1,0 +1,615 @@
+//! Drawing the dock, its popups and its settings, and noting what each spot does when clicked.
+
+use crate::{
+    canvas::{Canvas, Colour, Picture, Rect},
+    config::{self, PRESETS, Theme},
+    desktop::Window,
+    dock::{Dock, Item, Kind, Popup},
+};
+use std::rc::Rc;
+
+/// What a click on part of a popup does
+#[derive(Clone)]
+pub enum Do {
+    Row(usize),
+    Go(Window),
+    Close(Window),
+    Previous,
+    Toggle,
+    Next,
+    Seek,
+    Player,
+    File(usize),
+    Folder,
+    Flip(fn(&mut config::Config) -> &mut bool),
+    Login,
+    Slide(Slide),
+    Look(usize),
+    Position(&'static str),
+    Theme,
+    Preset(usize),
+    Allow(String),
+    Dismiss,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Slide {
+    Icon,
+    Magnify,
+    Clear,
+    Hue,
+    Light,
+}
+
+pub type Hits = Vec<(Rect, Do)>;
+
+/// Where things are along the dock, enlarged around the pointer
+pub struct Geometry {
+    pub left: f32,
+    pub width: f32,
+    pub centres: Vec<f32>,
+    pub scales: Vec<f32>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Middle,
+}
+
+impl Dock {
+    pub fn theme(&self) -> Theme {
+        config::theme(&self.config, self.raw_theme)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn say(&mut self, c: &mut Canvas, s: &str, x: f32, y: f32, size: f32, weight: i32, colour: Colour, most: f32, side: Side) -> f32 {
+        let ink = self.words.within(s, size * self.scale, weight, most);
+        let left = if side == Side::Middle { x - ink.w as f32 / 2.0 } else { x };
+        c.ink(&ink, left, y - ink.h as f32 / 2.0, colour);
+        ink.w as f32
+    }
+
+    /// Glass, or a plain panel, in window coordinates
+    pub fn slab(&self, c: &mut Canvas, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32) {
+        let s = self.scale;
+        match &self.behind {
+            Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, *from, tint, amount, s),
+            _ => {
+                c.shadow(r, radius * s, 18.0 * s);
+                c.round(r, radius * s, tint.alpha(solid));
+                c.outline(r, radius * s, 1.0, self.theme().line.alpha(0.6));
+            }
+        }
+    }
+
+    pub fn draw(&mut self) {
+        self.dirty = false;
+        let Some(mut sheet) = self.sheet.take() else { return };
+        let (w, h) = (sheet.w, sheet.h);
+        let mut c = Canvas { w, h, px: sheet.pixels() };
+        c.clear();
+        self.paint(&mut c);
+        self.present(&sheet);
+        self.sheet = Some(sheet);
+    }
+
+    fn paint(&mut self, c: &mut Canvas) {
+        let s = self.scale;
+        let t = self.theme();
+        let g = self.geometry();
+        let hot = self.hot();
+        let (icon, pill_h) = (self.icon(), self.pill_height());
+        let down = (1.0 - self.slide) * (pill_h + self.margin() + 32.0 * s); // its shadow goes too
+        let pill = Rect::new(g.left - self.pad(), self.resting().y + down, g.width + self.pad() * 2.0, pill_h);
+        let foot = pill.y + pill.h - 14.0 * s;
+        let glass = self.config.glass;
+        let solid = if glass { 0.8 } else { self.config.alpha() };
+        self.slab(c, self.to_window(pill), 22.0, t.surface, self.config.alpha(), solid);
+
+        self.hits.clear();
+        for (i, item) in self.items.clone().iter().enumerate() {
+            self.draw_item(c, i, item, &g, foot, hot, &t);
+        }
+
+        let popup = !matches!(self.popup, Popup::None);
+        if !popup
+            && self.drag.is_none()
+            && let Some(i) = hot
+        {
+            let name = self.name_of(i);
+            let ink = self.words.within(&name, 13.0 * s, 400, 420.0 * s);
+            let (lw, lh) = (ink.w as f32 + 24.0 * s, 30.0 * s);
+            let (fw, fh) = if self.sideways() { (lh, lw) } else { (lw, lh) };
+            let r = self.to_window(Rect::new(g.left + g.centres[i] - fw / 2.0, foot - icon * g.scales[i] - fh - 10.0 * s, fw, fh));
+            let r = Rect::new(r.x.clamp(0.0, (c.w as f32 - r.w).max(0.0)), r.y, r.w, r.h);
+            self.slab(c, r, 15.0, t.raised, 0.72, 0.95);
+            c.ink(&ink, r.x + 12.0 * s, r.y + (r.h - ink.h as f32) / 2.0, t.text);
+        }
+        if self.keys && !popup {
+            self.draw_field(c, foot, &t);
+        }
+        if popup {
+            self.draw_popup(c, foot, &t);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_item(&mut self, c: &mut Canvas, i: usize, item: &Item, g: &Geometry, foot: f32, hot: Option<usize>, t: &Theme) {
+        let (s, icon) = (self.scale, self.icon());
+        let x = g.left + g.centres[i];
+        if item.kind == Kind::Divider {
+            let r = self.to_window(Rect::new(x - 0.5 * s, foot - icon, s.max(1.0), icon));
+            c.round(r, 0.0, t.text.alpha(0.3));
+            return;
+        }
+        let size = icon * g.scales[i];
+        let bounce = self.bounce(item) * s;
+        let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size - bounce, size, size));
+        let dragged = item.pinned && self.drag.as_ref().is_some_and(|d| *d == item.app.path);
+        if dragged {
+            at = Rect::new(self.pointer.0 - size / 2.0, self.pointer.1 - size / 2.0, size, size);
+            if self.dragged_out() {
+                let ink = self.words.get("Remove", 13.0 * s, 400);
+                let r = Rect::new(self.pointer.0 - ink.w as f32 / 2.0 - 12.0 * s, at.y - 38.0 * s, ink.w as f32 + 24.0 * s, 30.0 * s);
+                c.round(r, 15.0 * s, t.raised.alpha(0.95));
+                c.ink(&ink, r.x + 12.0 * s, r.y + (r.h - ink.h as f32) / 2.0, t.text);
+            }
+        }
+        if self.keys && hot == Some(i) {
+            let ring = at.grown(6.0 * s);
+            c.round(ring, 14.0 * s, t.text.alpha(0.16));
+            c.outline(ring, 14.0 * s, 1.5 * s, t.accent.alpha(0.9));
+        }
+        let playing = self.playing();
+        match &item.kind {
+            Kind::Search | Kind::Web(_) => magnifier(c, at, t.muted),
+            Kind::Answer(_) => {
+                c.round(at.grown(-3.0 * s), size * 0.24, t.accent);
+                let ink = self.words.get("=", icon * 0.9, 600);
+                let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
+                c.ink(&ink, at.x + (size - ink.w as f32) / 2.0, at.y + (size - ink.h as f32) / 2.0, on);
+            }
+            Kind::Media => {
+                let r = at.grown(-size * 0.06);
+                match playing.as_ref().and_then(|p| p.art.clone()) {
+                    Some(p) => c.framed(&p, r, r.w * 0.22, if playing.as_ref().is_some_and(|p| p.playing) { 1.0 } else { 0.6 }),
+                    None => {
+                        c.round(r, r.w * 0.22, t.raised);
+                        let ink = self.words.get("\u{266a}", icon * 0.6, 400);
+                        c.ink(&ink, at.x + (size - ink.w as f32) / 2.0, at.y + (size - ink.h as f32) / 2.0, t.muted);
+                    }
+                }
+                if let Some(p) = playing.filter(|p| p.length > 0.0) {
+                    let r = Rect::new(at.x + size * 0.08, at.y + size - 7.0 * s, size * 0.84, 6.0 * s);
+                    c.round(r, 3.0 * s, t.surface.alpha(0.85));
+                    c.round(Rect::new(r.x + s, r.y + s, ((r.w - 2.0 * s) * p.now() / p.length).max(4.0 * s), 4.0 * s), 2.0 * s, t.accent);
+                }
+            }
+            _ => match self.picture_of(item) {
+                Some(p) => c.picture(&p, at, if dragged { 0.8 } else if item.hidden() { 0.5 } else { 1.0 }),
+                None => c.round(at.grown(-3.0 * s), size * 0.24, t.muted.alpha(0.5)),
+            },
+        }
+        if let Some((loud, muted)) = self.loudness(item).filter(|l| l.1 || l.0 > 0.01) {
+            let r = Rect::new(at.x - 5.0 * s, at.y - 4.0 * s, 20.0 * s, 20.0 * s);
+            c.round(r, 10.0 * s, t.raised);
+            let (mx, my) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            if muted {
+                c.round(Rect::new(mx - 5.0 * s, my - 2.0 * s, 4.0 * s, 4.0 * s), 0.0, t.text);
+                c.round(Rect::new(mx - 2.0 * s, my - 4.5 * s, 3.0 * s, 9.0 * s), s, t.text);
+                c.line((mx - 5.0 * s, my - 5.0 * s), (mx + 5.0 * s, my + 5.0 * s), 1.8 * s, t.text);
+            } else {
+                for (k, shape) in [0.55, 1.0, 0.7].iter().enumerate() {
+                    let tall = (3.0 + 9.0 * loud * shape) * s;
+                    c.round(Rect::new(mx + (k as f32 * 4.5 - 5.75) * s, my - tall / 2.0, 2.5 * s, tall), 1.25 * s, t.text);
+                }
+            }
+        }
+        if !item.windows.is_empty() {
+            let active = item.windows.iter().any(|w| w.handle == self.front);
+            let wanted = self.wanting.iter().any(|h| item.windows.iter().any(|w| w.handle == *h));
+            let wide = if active { 14.0 } else { 4.0 } * s;
+            let colour = if wanted { t.badge } else if active { t.accent } else if self.config.glass { t.text } else { t.muted };
+            let r = self.to_window(Rect::new(x - wide / 2.0, foot + 5.0 * s, wide, 4.0 * s));
+            c.round(r, 2.0 * s, colour);
+        }
+    }
+
+    fn draw_field(&mut self, c: &mut Canvas, foot: f32, t: &Theme) {
+        let s = self.scale;
+        let hint = self.query.is_empty();
+        let words = match (hint, self.adding) {
+            (false, _) => self.query.clone(),
+            (_, true) => "Type an app, website or path to add".into(),
+            _ => "Type to search".into(),
+        };
+        let ink = self.words.within(&words, 16.0 * s, 400, 600.0 * s);
+        let (fw, fh) = ((ink.w as f32 + 40.0 * s).max(180.0 * s), 38.0 * s);
+        let (across, tall) = if self.sideways() { (fh, fw) } else { (fw, fh) };
+        let room = if self.sideways() { 190.0 } else { 54.0 };
+        let middle = self.row_left() + self.row() / 2.0;
+        let r = self.to_window(Rect::new(middle - across / 2.0, foot - self.icon() * self.config.scale() - room * s - tall, across, tall));
+        self.slab(c, r, 19.0, t.raised, 0.74, 0.97);
+        let x = r.x + (fw - ink.w as f32) / 2.0;
+        c.ink(&ink, x, r.y + (fh - ink.h as f32) / 2.0, if hint { t.muted } else { t.text });
+        let caret = if hint { x - 4.0 * s } else { x + ink.w as f32 + 2.0 * s };
+        c.round(Rect::new(caret, r.y + 10.0 * s, 1.5 * s, fh - 20.0 * s), 0.0, t.accent);
+    }
+
+    /// Where a popup of this size goes, in window coordinates
+    fn popup_at(&self, across: f32, tall: f32, foot: f32, along: f32) -> Rect {
+        let (fw, fh) = if self.sideways() { (tall, across) } else { (across, tall) };
+        let x = (along - fw / 2.0).min(self.length() - fw).max(0.0);
+        self.to_window(Rect::new(x, foot - self.icon() * self.config.scale() - fh - 6.0 * self.scale, fw, fh))
+    }
+
+    fn over(&self, r: &Rect) -> bool {
+        r.holds(self.pointer.0, self.pointer.1)
+    }
+
+    fn draw_popup(&mut self, c: &mut Canvas, foot: f32, t: &Theme) {
+        let s = self.scale;
+        let popup = std::mem::replace(&mut self.popup, Popup::None);
+        let mut hits: Hits = Vec::new();
+        let r = match &popup {
+            Popup::None => return,
+            Popup::Menu { rows, along, chosen } => {
+                let tall: f32 = rows.iter().map(|r| if r.text.is_empty() { 9.0 } else { 30.0 }).sum::<f32>() + 12.0;
+                let r = self.popup_at(264.0 * s, tall * s, foot, *along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                let mut y = r.y + 6.0 * s;
+                for (i, row) in rows.iter().enumerate() {
+                    if row.text.is_empty() {
+                        c.round(Rect::new(r.x + 14.0 * s, y + 4.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.line);
+                        y += 9.0 * s;
+                        continue;
+                    }
+                    let at = Rect::new(r.x + 6.0 * s, y, r.w - 12.0 * s, 30.0 * s);
+                    if self.over(&at) || *chosen == Some(i) {
+                        c.round(at, 8.0 * s, t.text.alpha(0.12));
+                    }
+                    let mid = y + 15.0 * s;
+                    if row.checked {
+                        c.line((at.x + 9.0 * s, mid), (at.x + 12.5 * s, mid + 3.5 * s), 1.8 * s, t.accent);
+                        c.line((at.x + 12.5 * s, mid + 3.5 * s), (at.x + 18.5 * s, mid - 4.0 * s), 1.8 * s, t.accent);
+                    }
+                    self.say(c, &row.text, at.x + 26.0 * s, mid, 13.0, 400, t.text, at.w - 36.0 * s, Side::Left);
+                    if let Some(sw) = row.swatch {
+                        let dot = Rect::new(at.x + at.w - 26.0 * s, mid - 8.0 * s, 16.0 * s, 16.0 * s);
+                        c.round(dot, 8.0 * s, sw);
+                        c.outline(dot, 8.0 * s, 1.0, t.muted);
+                    }
+                    hits.push((at, Do::Row(i)));
+                    y += 30.0 * s;
+                }
+                r
+            }
+            Popup::Stack { files, along, chosen, first, .. } => {
+                let shown = files.len().min(16);
+                let rows = shown.div_ceil(4);
+                let tall = if files.is_empty() { 60.0 } else { rows as f32 * 104.0 } + 42.0;
+                let r = self.popup_at(412.0 * s, tall * s, foot, *along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                if files.is_empty() {
+                    self.say(c, "Empty", r.x + r.w / 2.0, r.y + 36.0 * s, 13.0, 400, t.muted, r.w, Side::Middle);
+                }
+                for (k, f) in files.iter().enumerate().skip(*first).take(16) {
+                    let n = k - first;
+                    let at = Rect::new(r.x + (6.0 + (n % 4) as f32 * 100.0) * s, r.y + (6.0 + (n / 4) as f32 * 104.0) * s, 100.0 * s, 104.0 * s);
+                    if self.over(&at) || self.keys && *chosen == k {
+                        c.round(at, 10.0 * s, t.text.alpha(0.12));
+                    }
+                    if let Some(p) = self.thumb(&f.path) {
+                        c.picture(&p, Rect::new(at.x + 22.0 * s, at.y + 8.0 * s, 56.0 * s, 56.0 * s), 1.0);
+                    }
+                    // Two lines, broken where they fit
+                    let (one, two) = self.two_lines(&f.name, 88.0 * s);
+                    self.say(c, &one, at.x + at.w / 2.0, at.y + 76.0 * s, 11.0, 400, t.text, 88.0 * s, Side::Middle);
+                    self.say(c, &two, at.x + at.w / 2.0, at.y + 90.0 * s, 11.0, 400, t.text, 88.0 * s, Side::Middle);
+                    hits.push((at, Do::File(k)));
+                }
+                let at = Rect::new(r.x + 6.0 * s, r.y + r.h - 36.0 * s, r.w - 12.0 * s, 30.0 * s);
+                if self.over(&at) {
+                    c.round(at, 8.0 * s, t.text.alpha(0.12));
+                }
+                self.say(c, "Open in File Explorer", at.x + 26.0 * s, at.y + 15.0 * s, 13.0, 400, t.text, at.w, Side::Left);
+                hits.push((at, Do::Folder));
+                r
+            }
+            Popup::Preview { key, along } if key == "&media" => self.draw_media(c, foot, *along, t, &mut hits),
+            Popup::Preview { key, along } => {
+                let windows: Vec<Window> = self.items.iter().find(|i| i.key() == *key).map(|i| i.windows.clone()).unwrap_or_default();
+                let room = if self.sideways() { c.w as f32 - self.margin() - self.pill_height() - self.icon() * (self.config.scale() - 1.0) - 20.0 * s } else { c.w as f32 } - 12.0 * s;
+                let windows: Vec<Window> = windows.into_iter().take(((room / (176.0 * s)) as usize).max(1)).collect();
+                let most = (340.0 * s).min(room / windows.len().max(1) as f32 - 16.0 * s);
+                let high = most * 0.6;
+                let pictures = self.pictures.now.lock().unwrap().clone();
+                let cards: Vec<_> = windows
+                    .into_iter()
+                    .map(|w| {
+                        let p = pictures.get(&w.handle).cloned();
+                        let ratio = p.as_ref().map_or(1.7, |p| p.w as f32 / p.h as f32);
+                        let wide = most.min(high * ratio);
+                        (w, p, wide, wide / ratio, wide.max(150.0 * s) + 16.0 * s)
+                    })
+                    .collect();
+                let across = cards.iter().map(|k| k.4).sum::<f32>() + 12.0 * s;
+                let r = self.popup_at(across, high + 56.0 * s, foot, *along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                let mut x = r.x + 6.0 * s;
+                for (w, p, wide, tall, all) in cards {
+                    let at = Rect::new(x, r.y + 6.0 * s, all, high + 44.0 * s);
+                    let over = self.over(&at);
+                    if over {
+                        c.round(at, 10.0 * s, t.text.alpha(0.12));
+                    }
+                    let thumb = Rect::new(at.x + (all - wide) / 2.0, at.y + 8.0 * s + (high - tall) / 2.0, wide, tall);
+                    match &p {
+                        Some(p) => c.framed(p, thumb, 8.0 * s, 1.0),
+                        None => {
+                            c.round(thumb, 8.0 * s, t.surface);
+                            let item = self.items.iter().find(|i| i.windows.iter().any(|o| o.handle == w.handle)).cloned();
+                            if let Some(p) = item.and_then(|i| self.picture_of(&i)) {
+                                c.picture(&p, Rect::new(thumb.x + wide / 2.0 - 24.0 * s, thumb.y + tall / 2.0 - 24.0 * s, 48.0 * s, 48.0 * s), 1.0);
+                            }
+                        }
+                    }
+                    c.outline(thumb, 8.0 * s, 1.0, t.line);
+                    self.say(c, &w.title, at.x + all / 2.0, at.y + high + 25.0 * s, 13.0, 400, t.text, all - 20.0 * s, Side::Middle);
+                    hits.push((at, Do::Go(w.clone())));
+                    if over {
+                        let x = Rect::new(thumb.x + wide - 28.0 * s, thumb.y + 6.0 * s, 22.0 * s, 22.0 * s);
+                        let on = self.over(&x);
+                        c.round(x, 11.0 * s, if on { t.badge } else { t.raised });
+                        c.outline(x, 11.0 * s, 1.0, t.line);
+                        cross(c, x, 4.0 * s, 1.6 * s, if on { Colour::hex(0xffffff) } else { t.text });
+                        hits.push((x, Do::Close(w)));
+                    }
+                    x += all;
+                }
+                r
+            }
+        };
+        self.popup = popup;
+        self.popup_rect = Some(r);
+        self.hits = hits;
+    }
+
+    fn draw_media(&mut self, c: &mut Canvas, foot: f32, along: f32, t: &Theme, hits: &mut Hits) -> Rect {
+        let s = self.scale;
+        let r = self.popup_at(342.0 * s, 116.0 * s, foot, along);
+        self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+        let Some(p) = self.playing() else { return r };
+        let (x, y) = (r.x + 6.0 * s, r.y + 6.0 * s);
+        let art = Rect::new(x + 8.0 * s, y + 8.0 * s, 88.0 * s, 88.0 * s);
+        match &p.art {
+            Some(a) => c.framed(a, art, 10.0 * s, 1.0),
+            None => {
+                c.round(art, 10.0 * s, t.surface);
+                self.say(c, "\u{266a}", art.x + art.w / 2.0, art.y + art.h / 2.0, 34.0, 400, t.muted, art.w, Side::Middle);
+            }
+        }
+        hits.push((art, Do::Player));
+        let (tx, most) = (x + 108.0 * s, 212.0 * s);
+        self.say(c, &p.title, tx, y + 18.0 * s, 14.0, 600, t.text, most, Side::Left);
+        self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, t.muted, most, Side::Left);
+        for (k, what) in [Do::Previous, Do::Toggle, Do::Next].into_iter().enumerate() {
+            let b = Rect::new(x + (100.0 + k as f32 * 36.0) * s, y + 46.0 * s, 34.0 * s, 28.0 * s);
+            let can = p.can[k];
+            if can && self.over(&b) {
+                c.round(b, 9.0 * s, t.text.alpha(0.14));
+            }
+            let ink = t.text.alpha(if can { 1.0 } else { 0.35 });
+            let (mx, my) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+            match k {
+                0 => {
+                    c.arrow(mx + 6.0 * s, my - 6.0 * s, -10.0 * s, 12.0 * s, ink);
+                    c.round(Rect::new(mx - 7.0 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
+                }
+                1 if p.playing => {
+                    c.round(Rect::new(mx - 5.0 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
+                    c.round(Rect::new(mx + 1.4 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
+                }
+                1 => c.arrow(mx - 4.0 * s, my - 6.0 * s, 11.0 * s, 12.0 * s, ink),
+                _ => {
+                    c.arrow(mx - 6.0 * s, my - 6.0 * s, 10.0 * s, 12.0 * s, ink);
+                    c.round(Rect::new(mx + 4.4 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
+                }
+            }
+            if can {
+                hits.push((b, what));
+            }
+        }
+        if p.length > 0.0 {
+            let bar = Rect::new(tx, y + 79.0 * s, 210.0 * s, 4.0 * s);
+            c.round(bar, 2.0 * s, t.text.alpha(0.2));
+            c.round(Rect::new(bar.x, bar.y, bar.w * (p.now() / p.length).clamp(0.0, 1.0), bar.h), 2.0 * s, t.accent);
+            let time = |v: f32| format!("{}:{:02}", v as u32 / 60, v as u32 % 60);
+            self.say(c, &time(p.now()), bar.x, bar.y + 13.0 * s, 10.0, 400, t.muted, 60.0 * s, Side::Left);
+            let end = time(p.length);
+            let ink = self.words.get(&end, 10.0 * s, 400);
+            c.ink(&ink, bar.x + bar.w - ink.w as f32, bar.y + 13.0 * s - ink.h as f32 / 2.0, t.muted);
+            if p.can[3] {
+                hits.push((bar.grown(8.0 * s), Do::Seek));
+            }
+        }
+        r
+    }
+
+    fn two_lines(&mut self, name: &str, most: f32) -> (String, String) {
+        let size = 11.0 * self.scale;
+        if self.words.get(name, size, 400).w as f32 <= most {
+            return (name.into(), String::new());
+        }
+        let chars: Vec<char> = name.chars().take(60).collect();
+        let fits = (1..chars.len()).rev().find(|n| self.words.get(&chars[..*n].iter().collect::<String>(), size, 400).w as f32 <= most).unwrap_or(1);
+        let at = (fits / 2..=fits).rev().find(|i| matches!(chars[i - 1..].first(), Some(' ' | '-' | '_' | '.'))).unwrap_or(fits);
+        (chars[..at].iter().collect(), name.chars().skip(at).collect::<String>().trim().into())
+    }
+
+    // ---- Settings ----
+
+    /// Draws the settings and says how tall they came out
+    pub fn draw_settings(&mut self, c: &mut Canvas, tall: f32) -> f32 {
+        let s = self.scale;
+        let t = self.theme();
+        let mut hits: Hits = Vec::new();
+        let pointer = std::mem::replace(&mut self.pointer, self.panel_pointer);
+        let all = Rect::new(0.0, 0.0, 440.0 * s, tall);
+        c.round(all, 20.0 * s, t.raised.alpha(0.98));
+        c.outline(all, 20.0 * s, 1.0, t.line.alpha(0.8));
+        let (x, w) = (20.0 * s, 400.0 * s);
+        let mut y = 20.0 * s;
+
+        self.say(c, "Dock Settings", x, y + 14.0 * s, 17.0, 600, t.text, w, Side::Left);
+        let shut = Rect::new(x + w - 28.0 * s, y, 28.0 * s, 28.0 * s);
+        c.round(shut, 8.0 * s, t.text.alpha(if self.over(&shut) { 0.16 } else { 0.08 }));
+        cross(c, shut, 4.5 * s, 1.6 * s, t.text);
+        hits.push((shut, Do::Dismiss));
+        y += 40.0 * s;
+
+        let cf = self.config.clone();
+        macro_rules! toggle {
+            ($name:expr, $on:expr, $can:expr, $do:expr) => {{
+                let k = if $can { 1.0 } else { 0.35 };
+                self.say(c, $name, x, y + 12.0 * s, 13.0, 400, t.text.alpha(k), w - 60.0 * s, Side::Left);
+                let r = Rect::new(x + w - 42.0 * s, y, 42.0 * s, 24.0 * s);
+                c.round(r, 12.0 * s, if $on { t.accent.alpha(k * 0.8) } else { t.text.alpha(k * 0.18) });
+                let dot = if $on { r.x + 21.0 * s } else { r.x + 3.0 * s };
+                c.round(Rect::new(dot, r.y + 3.0 * s, 18.0 * s, 18.0 * s), 9.0 * s, if $on { t.surface } else { t.text.alpha(k) });
+                if $can {
+                    hits.push((Rect::new(x, y, w, 24.0 * s), $do));
+                }
+                y += 34.0 * s;
+            }};
+        }
+        macro_rules! slide {
+            ($name:expr, $at:expr, $shown:expr, $can:expr, $key:expr) => {{
+                let k = if $can { 1.0 } else { 0.35 };
+                self.say(c, $name, x, y + 12.0 * s, 13.0, 400, t.text.alpha(k), 112.0 * s, Side::Left);
+                let r = Rect::new(x + 116.0 * s, y + 10.0 * s, 238.0 * s, 4.0 * s);
+                let at: f32 = f32::clamp($at, 0.0, 1.0);
+                if $key == Slide::Hue {
+                    let n = 40;
+                    for i in 0..n {
+                        let part = Rect::new(r.x + r.w * i as f32 / n as f32, r.y - 3.0 * s, r.w / n as f32 + 1.0, 10.0 * s);
+                        c.round(part, 0.0, Colour::hsl(i as f32 / n as f32, 0.9, 0.66));
+                    }
+                } else {
+                    c.round(r, 2.0 * s, t.text.alpha(0.2 * k));
+                    c.round(Rect::new(r.x, r.y, r.w * at, r.h), 2.0 * s, t.accent.alpha(k * 0.8));
+                }
+                c.round(Rect::new(r.x + r.w * at - 8.0 * s, r.y - 6.0 * s, 16.0 * s, 16.0 * s), 8.0 * s, Colour::hex(0xffffff).alpha(k));
+                let shown: String = $shown;
+                let ink = self.words.get(&shown, 12.0 * s, 400);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.muted.alpha(k));
+                if $can {
+                    hits.push((Rect::new(r.x - 8.0 * s, y, r.w + 16.0 * s, 24.0 * s), Do::Slide($key)));
+                }
+                y += 34.0 * s;
+            }};
+        }
+        macro_rules! button {
+            ($r:expr, $name:expr, $on:expr, $do:expr) => {{
+                let r: Rect = $r;
+                c.round(r, 8.0 * s, if $on { t.accent.alpha(0.85) } else { t.text.alpha(if self.over(&r) { 0.16 } else { 0.08 }) });
+                self.say(c, $name, r.x + r.w / 2.0, r.y + r.h / 2.0, 13.0, 400, if $on { t.surface } else { t.text }, r.w - 8.0 * s, Side::Middle);
+                hits.push((r, $do));
+            }};
+        }
+        macro_rules! line {
+            () => {{
+                c.round(Rect::new(x, y, w, s.max(1.0)), 0.0, t.line);
+                y += 13.0 * s;
+            }};
+        }
+        let third = |i: usize| Rect::new(x + i as f32 * (w + 8.0 * s) / 3.0, 0.0, (w - 16.0 * s) / 3.0, 28.0 * s);
+
+        slide!("Icon size", (cf.icon_size - 28.0) / 68.0, format!("{:.0}", cf.icon_size), true, Slide::Icon);
+        toggle!("Magnify icons under the pointer", cf.magnify, true, Do::Flip(|c| &mut c.magnify));
+        slide!("Magnification", (cf.magnification - 1.1) / 1.1, format!("{:.1}\u{d7}", cf.magnification), cf.magnify, Slide::Magnify);
+        toggle!("Hide the dock when it isn't in use", cf.auto_hide, true, Do::Flip(|c| &mut c.auto_hide));
+        toggle!("Keep it out until a window is in its way", cf.show_on_empty, cf.auto_hide, Do::Flip(|c| &mut c.show_on_empty));
+        for (i, (name, key)) in [("Left", "left"), ("Bottom", "bottom"), ("Right", "right")].into_iter().enumerate() {
+            button!(Rect { y, ..third(i) }, name, cf.position == key, Do::Position(key));
+        }
+        y += 38.0 * s;
+        toggle!("Preview windows when resting on an app", cf.previews, true, Do::Flip(|c| &mut c.previews));
+        toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
+        toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
+        toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
+        toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));
+        toggle!("Show the Recycle Bin", cf.trash, true, Do::Flip(|c| &mut c.trash));
+        toggle!("Replace the Windows taskbar while it runs", cf.replace_taskbar, true, Do::Flip(|c| &mut c.replace_taskbar));
+        toggle!("Show the clock and system tray", cf.clock, cf.replace_taskbar, Do::Flip(|c| &mut c.clock));
+        toggle!("Search when typing over the dock", cf.type_over, true, Do::Flip(|c| &mut c.type_over));
+        toggle!("Start with Windows", self.at_login, true, Do::Login);
+        line!();
+        for (i, name) in ["Solid", "See-Through", "Liquid Glass"].into_iter().enumerate() {
+            button!(Rect { y, ..third(i) }, name, cf.look() == i, Do::Look(i));
+        }
+        y += 38.0 * s;
+        slide!("Transparency", (0.95 - cf.alpha()) / 0.95, format!("{:.0}%", (1.0 - cf.alpha()) * 100.0), cf.look() > 0, Slide::Clear);
+        if cf.glass && self.can_hide {
+            toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass));
+        }
+        button!(Rect::new(x, y, 108.0 * s, 28.0 * s), "My theme", cf.colors.is_empty(), Do::Theme);
+        for (i, p) in PRESETS.iter().enumerate() {
+            let r = Rect::new(x + (118.0 + i as f32 * 38.0) * s, y, 28.0 * s, 28.0 * s);
+            c.round(r, 14.0 * s, Colour::hex(p.1));
+            let on = cf.colors.get("surface").is_some_and(|c| *c == format!("#{:06x}", p.2[0]));
+            c.outline(r, 14.0 * s, if on { 3.0 * s } else { 1.0 }, if on { t.accent } else { t.muted });
+            hits.push((r, Do::Preset(i)));
+        }
+        y += 38.0 * s;
+        slide!("Color", self.hue, String::new(), true, Slide::Hue);
+        slide!("Brightness", self.light, String::new(), true, Slide::Light);
+        if !cf.ignored.is_empty() {
+            line!();
+            self.say(c, "Kept off the dock", x, y + 10.0 * s, 13.0, 400, t.text, w, Side::Left);
+            y += 26.0 * s;
+            let mut at = x;
+            for p in &cf.ignored {
+                let name = p.rsplit('\\').next().unwrap_or(p).trim_end_matches(".exe").to_string() + "  \u{2715}";
+                let wide = self.words.get(&name, 13.0 * s, 400).w as f32 + 24.0 * s;
+                if at + wide > x + w {
+                    (at, y) = (x, y + 34.0 * s);
+                }
+                button!(Rect::new(at, y, wide, 28.0 * s), &name, false, Do::Allow(p.clone()));
+                at += wide + 8.0 * s;
+            }
+            y += 38.0 * s;
+        }
+        line!();
+        self.say(c, "Right-click an app to keep it, remove it or open it at login.", x, y + 8.0 * s, 12.0, 400, t.muted, w, Side::Left);
+        self.say(c, "Drag icons to reorder them.", x, y + 24.0 * s, 12.0, 400, t.muted, w, Side::Left);
+        y += 34.0 * s;
+        self.panel_hits = hits;
+        self.pointer = pointer;
+        y + 16.0 * s
+    }
+
+    pub fn thumb(&mut self, path: &str) -> Option<Rc<Picture>> {
+        if let Some(p) = self.thumbs.get(path) {
+            return p.clone();
+        }
+        let size = (56.0 * self.scale) as usize;
+        let p = crate::desktop::thumbnail(path, 112).or_else(|| crate::desktop::icon(path, 112)).map(|p| Rc::new(p.fitted(size * 2)));
+        self.thumbs.insert(path.into(), p.clone());
+        p
+    }
+}
+
+fn magnifier(c: &mut Canvas, r: Rect, ink: Colour) {
+    let k = r.w / 50.0;
+    let ring = Rect::new(r.x + 9.0 * k, r.y + 8.0 * k, 24.0 * k, 24.0 * k);
+    c.outline(ring, 12.0 * k, 4.0 * k, ink);
+    c.line((r.x + 30.5 * k, r.y + 29.5 * k), (r.x + 40.0 * k, r.y + 39.0 * k), 5.0 * k, ink);
+}
+
+fn cross(c: &mut Canvas, r: Rect, half: f32, width: f32, ink: Colour) {
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    c.line((x - half, y - half), (x + half, y + half), width, ink);
+    c.line((x - half, y + half), (x + half, y - half), width, ink);
+}

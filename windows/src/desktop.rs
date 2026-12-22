@@ -6,6 +6,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
+        Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
         Storage::FileSystem::WIN32_FIND_DATAW,
         System::{Com::*, DataExchange::*, Memory::*, Registry::*, Threading::*},
         UI::{Shell::PropertiesSystem::*, Shell::*, WindowsAndMessaging::*},
@@ -341,7 +342,7 @@ pub fn icon(path: &str, size: i32) -> Option<Picture> {
     }
 }
 
-fn from_icon(icon: HICON) -> Option<Picture> {
+pub fn from_icon(icon: HICON) -> Option<Picture> {
     unsafe {
         let mut i = ICONINFO::default();
         GetIconInfo(icon, &mut i).ok()?;
@@ -425,6 +426,151 @@ pub fn theme() -> (bool, u32) {
     (light, (a & 0xff) << 16 | a & 0xff00 | a >> 16 & 0xff)
 }
 
+/// Opens files with an app, as when they are dropped on it
+pub fn open_with(path: &str, files: &[String]) {
+    let args = files.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(" ");
+    unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(wide(path).as_ptr()), PCWSTR(wide(&args).as_ptr()), None, SW_SHOWNORMAL);
+    }
+}
+
+/// Into the Recycle Bin
+pub fn bin_files(files: &[String]) {
+    let mut from: Vec<u16> = files.iter().flat_map(|f| wide(f)).collect();
+    from.push(0);
+    let mut op = SHFILEOPSTRUCTW { wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION).0 as u16, ..Default::default() };
+    unsafe {
+        SHFileOperationW(&mut op);
+    }
+}
+
+/// Into a folder, never over something already there
+pub fn move_files(files: &[String], to: &str) {
+    for f in files {
+        let Some(name) = Path::new(f).file_name() else { continue };
+        let new = Path::new(to).join(name);
+        if !new.exists() && std::fs::rename(f, &new).is_err() && Path::new(f).is_file() && std::fs::copy(f, &new).is_ok() {
+            let _ = std::fs::remove_file(f); // from another drive
+        }
+    }
+}
+
+pub struct File {
+    pub name: String,
+    pub path: String,
+}
+
+/// What a folder holds, newest first
+pub fn files(dir: &str) -> Vec<File> {
+    let mut all: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            use std::os::windows::fs::MetadataExt;
+            let m = e.metadata().ok()?;
+            let name = e.file_name().to_string_lossy().into_owned();
+            // Hidden and system files, such as desktop.ini
+            (m.file_attributes() & 6 == 0).then(|| (m.modified().ok(), File { name, path: e.path().to_string_lossy().into_owned() }))
+        })
+        .collect();
+    all.sort_by_key(|f| std::cmp::Reverse(f.0));
+    all.into_iter().map(|f| f.1).collect()
+}
+
+pub fn downloads() -> Option<String> {
+    folder(&FOLDERID_Downloads)
+}
+
+/// A file as it is shown in Explorer: a picture of it, or its icon
+pub fn thumbnail(path: &str, size: i32) -> Option<Picture> {
+    unsafe {
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide(path).as_ptr()), None).ok()?;
+        let bitmap = item.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT).ok()?;
+        let p = from_bitmap(bitmap);
+        let _ = DeleteObject(bitmap.into());
+        p
+    }
+}
+
+/// A window as it looks now, even with others over it
+pub fn picture_window(h: isize, most: usize) -> Option<Picture> {
+    let h = HWND(h as *mut c_void);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            return None;
+        }
+        let (mut all, seen) = (RECT::default(), bounds(h));
+        GetWindowRect(h, &mut all).ok()?;
+        let (w, hh) = ((all.right - all.left).clamp(1, 8000), (all.bottom - all.top).clamp(1, 8000));
+        let mut sheet = Sheet::new(w as usize, hh as usize).ok()?;
+        const EVERYTHING: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2); // what is drawn by the graphics card too
+        if !PrintWindow(h, sheet.dc, EVERYTHING).as_bool() {
+            return None;
+        }
+        // Without the invisible border
+        let (x, y) = ((seen.left - all.left).max(0) as usize, (seen.top - all.top).max(0) as usize);
+        let (cw, ch) = (((seen.right - seen.left) as usize).min(sheet.w - x), ((seen.bottom - seen.top) as usize).min(sheet.h - y));
+        if cw < 2 || ch < 2 {
+            return None;
+        }
+        let mut p = Picture::new(cw, ch);
+        let sw = sheet.w;
+        let from = sheet.pixels();
+        for j in 0..ch {
+            p.px[j * cw..(j + 1) * cw].copy_from_slice(&from[(y + j) * sw + x..(y + j) * sw + x + cw]);
+        }
+        p.px.iter_mut().for_each(|c| c[3] = 255);
+        while p.w > most * 2 {
+            p = p.halved();
+        }
+        Some(p)
+    }
+}
+
+/// Every screen: all of it, and what the taskbar leaves
+pub fn screens() -> Vec<(RECT, RECT, f32)> {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
+        unsafe {
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let (mut dx, mut dy) = (96, 96);
+            let _ = windows::Win32::UI::HiDpi::GetDpiForMonitor(m, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            if GetMonitorInfoW(m, &mut info).as_bool() {
+                let main = info.dwFlags & 1 != 0;
+                let all = &mut *(out.0 as *mut Vec<(RECT, RECT, f32)>);
+                all.insert(if main { 0 } else { all.len() }, (info.rcMonitor, info.rcWork, dx as f32 / 96.0));
+            }
+        }
+        true.into()
+    }
+    let mut all = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
+
+/// Turns the bytes of a picture file into a picture
+pub fn decode(bytes: &[u8]) -> Option<Picture> {
+    use windows::Win32::Graphics::Imaging::*;
+    unsafe {
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let as_bgra = wic.CreateFormatConverter().ok()?;
+        as_bgra.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        let (mut w, mut h) = (0, 0);
+        as_bgra.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w > 8000 || h > 8000 {
+            return None;
+        }
+        let mut raw = vec![0u8; (w * h * 4) as usize];
+        as_bgra.CopyPixels(std::ptr::null(), w * 4, &mut raw).ok()?;
+        Some(Picture { w: w as usize, h: h as usize, px: raw.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect() })
+    }
+}
+
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
 pub fn starts_at_login() -> bool {
@@ -436,7 +582,7 @@ pub fn start_at_login(yes: bool) {
         if !yes {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"));
         } else if let Ok(exe) = std::env::current_exe() {
-            let v = wide(&format!("\"{}\"", exe.display()));
+            let v = wide(&format!("\"{}\" --login", exe.display()));
             let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"), REG_SZ.0, Some(v.as_ptr() as *const c_void), v.len() as u32 * 2);
         }
     }
@@ -508,36 +654,45 @@ pub fn behind(sheet: &mut Option<Sheet>, r: &Rect) -> Option<Picture> {
 
 /// Words as pictures of ink, kept as they are needed every frame
 #[derive(Default)]
-pub struct Words(HashMap<(String, i32, i32), std::rc::Rc<Picture>>);
+pub struct Words(HashMap<(String, i32, i32, i32), std::rc::Rc<Picture>>);
 
 impl Words {
     pub fn get(&mut self, s: &str, size: f32, weight: i32) -> std::rc::Rc<Picture> {
-        let key = (s.to_string(), size.round() as i32, weight);
+        self.within(s, size, weight, 4000.0)
+    }
+
+    /// Cut short with an ellipsis past a width
+    pub fn within(&mut self, s: &str, size: f32, weight: i32, most: f32) -> std::rc::Rc<Picture> {
+        let key = (s.to_string(), size.round() as i32, weight, most as i32);
         if let Some(p) = self.0.get(&key) {
             return p.clone();
         }
         if self.0.len() > 200 {
             self.0.clear();
         }
-        let p = std::rc::Rc::new(Self::draw(s, key.1, weight).unwrap_or_else(|| Picture::new(1, 1)));
+        let p = std::rc::Rc::new(Self::draw(s, key.1, weight, key.3).unwrap_or_else(|| Picture::new(1, 1)));
         self.0.insert(key, p.clone());
         p
     }
 
-    fn draw(s: &str, size: i32, weight: i32) -> Option<Picture> {
+    fn draw(s: &str, size: i32, weight: i32, most: i32) -> Option<Picture> {
         unsafe {
             let font = CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
-            let mut line: Vec<u16> = s.encode_utf16().collect();
+            let mut line: Vec<u16> = s.encode_utf16().filter(|c| *c >= 32).collect();
+            if line.is_empty() {
+                line.push(32);
+            }
             let probe = Sheet::new(1, 1).ok()?;
             let old = SelectObject(probe.dc, font.into());
             let mut r = RECT::default();
             DrawTextW(probe.dc, &mut line, &mut r, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
             SelectObject(probe.dc, old);
+            r.right = r.right.min(most);
             let mut sheet = Sheet::new(r.right.clamp(1, 4000) as usize, r.bottom.clamp(1, 400) as usize).ok()?;
             let old = SelectObject(sheet.dc, font.into());
             SetBkMode(sheet.dc, TRANSPARENT);
             SetTextColor(sheet.dc, COLORREF(0xffffff));
-            DrawTextW(sheet.dc, &mut line, &mut r, DT_NOPREFIX | DT_SINGLELINE);
+            DrawTextW(sheet.dc, &mut line, &mut r, DT_NOPREFIX | DT_SINGLELINE | DT_END_ELLIPSIS);
             SelectObject(sheet.dc, old);
             let _ = DeleteObject(font.into());
             let mut p = Picture::new(sheet.w, sheet.h);

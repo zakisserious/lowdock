@@ -1,0 +1,319 @@
+//! The bar in the corner that stands in for the right end of the taskbar: tray icons, network, sound,
+//! battery, time and date.
+
+use crate::{
+    canvas::{Canvas, Colour, Picture, Rect},
+    desktop::Sheet,
+    dock::{Dock, present},
+    sound, taskbar, tray,
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        Globalization::*,
+        Networking::NetworkListManager::*,
+        System::{Com::*, Power::*, SystemInformation::GetLocalTime},
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+#[derive(Clone)]
+pub enum Spot {
+    Tray(tray::Icon),
+    Quick,
+    Sound,
+    Clock,
+}
+
+pub struct Status {
+    pub hwnd: HWND,
+    sheet: Option<Sheet>,
+    pub at: POINT,
+    size: (f32, f32),
+    pub behind: Option<(Picture, Picture, (f32, f32))>,
+    hits: Vec<(Rect, Spot, String)>,
+    pointer: (f32, f32),
+    pub hovering: bool,
+    net: Option<INetworkListManager>,
+    online: bool,
+    battery: Option<(u8, bool)>,
+    time: String,
+    date: String,
+    icons: Vec<tray::Icon>,
+    pub shown: bool,
+    turned: i32,
+}
+
+fn say_time(date: bool) -> String {
+    let mut out = [0u16; 128];
+    let n = unsafe {
+        let now = GetLocalTime();
+        if date { GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&now), None, Some(&mut out), None) } else { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&now), None, Some(&mut out)) }
+    };
+    String::from_utf16_lossy(&out[..(n as usize).saturating_sub(1)])
+}
+
+impl Status {
+    pub fn new(hwnd: HWND) -> Self {
+        Self {
+            hwnd,
+            sheet: None,
+            at: POINT::default(),
+            size: (0.0, 0.0),
+            behind: None,
+            hits: Vec::new(),
+            pointer: (-1.0, -1.0),
+            hovering: false,
+            net: unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL).ok() },
+            online: true,
+            battery: None,
+            time: String::new(),
+            date: String::new(),
+            icons: Vec::new(),
+            shown: false,
+            turned: 0,
+        }
+    }
+
+    /// The bar's window on the screen
+    pub fn area(&self) -> Rect {
+        Rect::new(self.at.x as f32, self.at.y as f32, self.size.0, self.size.1)
+    }
+
+    /// Whether anything on it has changed
+    fn look(&mut self) -> bool {
+        let mut p = SYSTEM_POWER_STATUS::default();
+        let battery = unsafe { GetSystemPowerStatus(&mut p).is_ok() }.then_some((p.BatteryLifePercent, p.ACLineStatus == 1)).filter(|b| b.0 <= 100 && p.BatteryFlag & 128 == 0);
+        let online = self.net.as_ref().and_then(|n| unsafe { n.IsConnectedToInternet().ok() }).is_none_or(|v| v.as_bool());
+        let (time, date) = (say_time(false), say_time(true));
+        let icons = tray::icons();
+        let same = icons.len() == self.icons.len() && icons.iter().zip(&self.icons).all(|(a, b)| a.tip == b.tip && a.picture.as_ref().map(std::sync::Arc::as_ptr) == b.picture.as_ref().map(std::sync::Arc::as_ptr));
+        let changed = !same || (battery, online) != (self.battery, self.online) || (&time, &date) != (&self.time, &self.date);
+        (self.battery, self.online, self.time, self.date, self.icons) = (battery, online, time, date, icons);
+        changed
+    }
+}
+
+impl Dock {
+    fn has_status(&self) -> bool {
+        self.config.replace_taskbar && self.config.clock
+    }
+
+    /// A few times a second
+    pub fn look_at_status(&mut self) {
+        let changed = self.status.look();
+        if changed && self.has_status() && self.slide > 0.0 {
+            self.draw_status();
+        }
+    }
+
+    pub fn follow_status(&mut self, p: POINT) {
+        let s = &mut self.status;
+        let new = ((p.x - s.at.x) as f32, (p.y - s.at.y) as f32);
+        let over = s.shown && s.hits.first().is_some() && unsafe { WindowFromPoint(p) } == s.hwnd;
+        let changed = over != s.hovering || over && new != s.pointer;
+        (s.pointer, s.hovering) = (new, over);
+        if changed {
+            self.draw_status();
+        }
+    }
+
+    pub fn draw_status(&mut self) {
+        if !self.has_status() || self.slide <= 0.0 {
+            if std::mem::take(&mut self.status.shown) {
+                unsafe {
+                    let _ = ShowWindow(self.status.hwnd, SW_HIDE);
+                }
+                self.status.hits.clear();
+            }
+            return;
+        }
+        let (s, t) = (self.scale, self.theme());
+        let master = self.master();
+        let time = self.words.get(&self.status.time.clone(), 13.0 * s, 600);
+        let date = self.words.get(&self.status.date.clone(), 11.0 * s, 400);
+        let clock = (time.w.max(date.w)) as f32 + 24.0 * s;
+        let icons = self.status.icons.clone();
+        let tray = if icons.is_empty() { 0.0 } else { icons.len() as f32 * 28.0 * s + 9.0 * s };
+        let quick = (if self.status.battery.is_some() { 3.0 } else { 2.0 }) * 28.0 * s;
+        let (wide, tall) = (tray + quick + clock + 14.0 * s, 48.0 * s);
+        let (margin, above) = (22.0 * s, 64.0 * s); // for its shadow, and for names
+
+        let (w, h) = ((wide + margin * 2.0).max(300.0 * s) as usize, (tall + margin + above) as usize);
+        let work = self.work;
+        let edge = self.margin();
+        let mut bottom = work.bottom as f32 - edge;
+        // Above the dock if they would meet
+        let dock = self.to_window(self.resting());
+        let left = work.right as f32 - edge - wide;
+        if self.config.position == "bottom" && self.at.x as f32 + dock.x + dock.w + 12.0 * s > left {
+            bottom -= dock.h + edge;
+        }
+        // Or beside it, on the right
+        let mut right = work.right as f32 - edge;
+        if self.config.position == "right" && self.at.y as f32 + dock.y + dock.h + 12.0 * s > bottom - tall {
+            right = self.at.x as f32 + dock.x - 12.0 * s;
+        }
+        let st = &mut self.status;
+        st.at = POINT { x: (right - w as f32 + margin) as i32, y: (bottom - tall - above) as i32 };
+        st.size = (w as f32, h as f32);
+        let mut sheet = st.sheet.take().filter(|k| (k.w, k.h) == (w, h)).or_else(|| Sheet::new(w, h).ok());
+        let Some(sheet_ref) = sheet.as_mut() else { return };
+        let mut c = Canvas { w, h, px: sheet_ref.pixels() };
+        c.clear();
+        let down = (1.0 - self.slide) * (tall + edge + 32.0 * s);
+        let r = Rect::new(w as f32 - margin - wide, above + down, wide, tall);
+
+        // Its own picture of what is behind
+        let own = self.status.behind.take();
+        let dock = std::mem::replace(&mut self.behind, own);
+        self.paint_status(&mut c, r, &t, &icons, master, &time, &date, clock);
+        self.status.behind = std::mem::replace(&mut self.behind, dock);
+        self.status.sheet = sheet;
+        if let Some(sheet) = &self.status.sheet {
+            present(self.status.hwnd, sheet, self.status.at, SIZE { cx: w as i32, cy: h as i32 });
+        }
+        if !self.status.shown {
+            self.status.shown = true;
+            unsafe {
+                let _ = ShowWindow(self.status.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(self.status.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    pub fn click_status(&mut self, button: tray::Button) {
+        let (x, y) = self.status.pointer;
+        let Some(spot) = self.status.hits.iter().find(|h| h.0.holds(x, y)).map(|h| h.1.clone()) else { return };
+        match (spot, button) {
+            (Spot::Tray(i), b) => {
+                let mut p = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut p) };
+                tray::click(&i, b, p);
+            }
+            (Spot::Sound, tray::Button::Middle) => self.ask_sound(sound::Ask::MuteAll),
+            (Spot::Clock, _) => taskbar::windows_key(Some(VK_N)),
+            _ => taskbar::windows_key(Some(VK_A)),
+        }
+    }
+
+    pub fn scroll_status(&mut self, turn: i32) {
+        let (x, y) = self.status.pointer;
+        if self.status.hits.iter().any(|h| matches!(h.1, Spot::Sound) && h.0.holds(x, y)) {
+            self.status.turned += turn;
+            let steps = self.status.turned / 120;
+            self.status.turned %= 120;
+            if steps != 0 {
+                self.ask_sound(sound::Ask::Master(steps as f32 * 0.04));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_status(&mut self, c: &mut Canvas, r: Rect, t: &crate::config::Theme, icons: &[tray::Icon], master: (f32, bool), time: &Picture, date: &Picture, clock: f32) {
+        let s = self.scale;
+        let solid = if self.config.glass { 0.8 } else { self.config.alpha() };
+        self.slab(c, r, 18.0, t.surface, self.config.alpha().max(if self.config.glass { 0.35 } else { 0.0 }), solid);
+        let pointer = self.status.pointer;
+        let mut hits: Vec<(Rect, Spot, String)> = Vec::new();
+        let mut x = r.x + 7.0 * s;
+        let mid = r.y + r.h / 2.0;
+        let mut spot = |c: &mut Canvas, w: f32, what: Spot, name: String| {
+            let at = Rect::new(x, r.y + 6.0 * s, w, r.h - 12.0 * s);
+            if self.status.hovering && at.holds(pointer.0, pointer.1) {
+                c.round(at, 9.0 * s, t.text.alpha(0.12));
+            }
+            hits.push((at, what, name));
+            x += w;
+            at.x + w / 2.0
+        };
+        for i in icons {
+            let m = spot(c, 28.0 * s, Spot::Tray(i.clone()), i.tip.clone());
+            if let Some(p) = &i.picture {
+                c.picture(p, Rect::new(m - 9.0 * s, mid - 9.0 * s, 18.0 * s, 18.0 * s), 1.0);
+            }
+        }
+        if !icons.is_empty() {
+            let m = spot(c, 9.0 * s, Spot::Quick, String::new());
+            c.round(Rect::new(m, mid - 11.0 * s, s.max(1.0), 22.0 * s), 0.0, t.text.alpha(0.25));
+        }
+        let online = self.status.online;
+        let m = spot(c, 28.0 * s, Spot::Quick, if online { "Connected".into() } else { "No internet".into() });
+        network(c, m, mid, s, t.text, online);
+        let (loud, muted) = master;
+        let m = spot(c, 28.0 * s, Spot::Sound, if muted { "Muted".into() } else { format!("Volume {:.0}%", loud * 100.0) });
+        speaker(c, m, mid, s, t.text, if muted { 0.0 } else { loud });
+        if let Some((n, charging)) = self.status.battery {
+            let m = spot(c, 28.0 * s, Spot::Quick, format!("Battery {n}%{}", if charging { ", charging" } else { "" }));
+            battery(c, m, mid, s, if n <= 20 && !charging { t.badge } else { t.text }, n, charging);
+        }
+        let m = spot(c, clock, Spot::Clock, String::new());
+        c.ink(time, m - time.w as f32 / 2.0, mid - time.h as f32 + 2.0 * s, t.text);
+        c.ink(date, m - date.w as f32 / 2.0, mid + s, t.text.alpha(0.75));
+
+        // The name of what the pointer is on
+        let name = hits.iter().find(|h| self.status.hovering && h.0.holds(pointer.0, pointer.1)).filter(|h| !h.2.is_empty()).map(|h| (h.0, h.2.clone()));
+        if let Some((at, name)) = name {
+            let ink = self.words.within(&name, 12.0 * s, 400, c.w as f32 - 60.0 * s);
+            let (lw, lh) = (ink.w as f32 + 22.0 * s, 28.0 * s);
+            let l = Rect::new((at.x + at.w / 2.0 - lw / 2.0).clamp(4.0, (c.w as f32 - lw - 22.0 * s).max(4.0)), r.y - lh - 8.0 * s, lw, lh);
+            self.slab(c, l, 14.0, t.raised, 0.72, 0.95);
+            c.ink(&ink, l.x + 11.0 * s, l.y + (lh - ink.h as f32) / 2.0, t.text);
+        }
+        self.status.hits = hits;
+    }
+}
+
+fn network(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, on: bool) {
+    let foot = (x, y + 5.0 * s);
+    for (i, far) in [4.5f32, 8.5, 12.5].iter().enumerate() {
+        let mut last = None;
+        for k in 0..=8 {
+            let a = std::f32::consts::FRAC_PI_4 * (k as f32 / 4.0 - 1.0);
+            let p = (foot.0 + a.sin() * far * s, foot.1 - a.cos() * far * s);
+            if let Some(l) = last {
+                c.line(l, p, 1.8 * s, ink.alpha(if on { 1.0 } else { 0.3 - i as f32 * 0.05 }));
+            }
+            last = Some(p);
+        }
+    }
+    c.round(Rect::new(foot.0 - 1.7 * s, foot.1 - 1.7 * s, 3.4 * s, 3.4 * s), 1.7 * s, ink.alpha(if on { 1.0 } else { 0.4 }));
+    if !on {
+        c.line((x - 6.0 * s, y - 6.0 * s), (x + 6.0 * s, y + 6.0 * s), 1.8 * s, ink);
+    }
+}
+
+fn speaker(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, loud: f32) {
+    c.round(Rect::new(x - 8.0 * s, y - 2.5 * s, 4.0 * s, 5.0 * s), s, ink);
+    c.arrow(x, y - 6.0 * s, -8.0 * s, 12.0 * s, ink);
+    if loud <= 0.0 {
+        c.line((x + 3.0 * s, y - 3.0 * s), (x + 8.0 * s, y + 3.0 * s), 1.7 * s, ink);
+        c.line((x + 3.0 * s, y + 3.0 * s), (x + 8.0 * s, y - 3.0 * s), 1.7 * s, ink);
+        return;
+    }
+    for (i, far) in [4.0f32, 8.0].iter().enumerate() {
+        let k = if loud > i as f32 * 0.5 { 1.0 } else { 0.3 };
+        let mut last = None;
+        for n in 0..=6 {
+            let a = std::f32::consts::FRAC_PI_4 * (n as f32 / 3.0 - 1.0);
+            let p = (x + a.cos() * far * s, y + a.sin() * far * s);
+            if let Some(l) = last {
+                c.line(l, p, 1.6 * s, ink.alpha(k));
+            }
+            last = Some(p);
+        }
+    }
+}
+
+fn battery(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, percent: u8, charging: bool) {
+    let r = Rect::new(x - 10.0 * s, y - 5.5 * s, 18.0 * s, 11.0 * s);
+    c.outline(r, 3.0 * s, 1.5 * s, ink);
+    c.round(Rect::new(r.x + r.w + s, y - 2.0 * s, 2.0 * s, 4.0 * s), s, ink);
+    c.round(Rect::new(r.x + 2.5 * s, r.y + 2.5 * s, (13.0 * s * percent as f32 / 100.0).max(s), 6.0 * s), 1.2 * s, ink.alpha(if charging { 0.55 } else { 1.0 }));
+    if charging {
+        c.line((x + s, y - 6.5 * s), (x - 3.0 * s, y + 0.5 * s), 1.8 * s, ink);
+        c.line((x - 3.0 * s, y + 0.5 * s), (x + 1.5 * s, y - 0.5 * s), 1.8 * s, ink);
+        c.line((x + 1.5 * s, y - 0.5 * s), (x - 2.0 * s, y + 6.5 * s), 1.8 * s, ink);
+    }
+}
