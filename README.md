@@ -6,7 +6,17 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 ![The dock with a magnified icon, its glass bending the wallpaper](assets/dock.png)
 
-![Magnifying icons, previewing a window, the music card, working out a sum and finding an app by typing](assets/demo.gif)
+**On Hyprland**
+
+![The dock on Hyprland: a live window preview, pausing the song from it and going on to the next](assets/hyprland-previews.gif)
+
+**On KDE Plasma**
+
+![The dock on KDE Plasma: icons that grow, a live window preview, pausing the song and going on to the next](assets/kde-previews.gif)
+
+**On Windows**
+
+![The dock on Windows: a live window preview, pausing the song and going on to the next](assets/windows-previews.gif)
 
 - **Follows your theme.** Works with [Caelestia](https://github.com/caelestia-dots/shell), matugen, pywal or your
   own colours, and recolours as they change.
@@ -39,7 +49,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Folders and Trash.** Click a folder to see its newest files. Drop files on a folder, the Trash or an app.
 - **Add anything.** Installed apps, websites with their own icon, folders, scripts or commands.
 
-![Typing a sum into the dock](assets/search.png)
+![The Start menu on Hyprland, finding an app in it, then working out 10 km in miles by typing over the dock](assets/hyprland-start.gif)
 ![What's playing, and which app is making sound](assets/playing.png)
 
 | | Hyprland | KDE Plasma | Sway, niri and others |
@@ -76,6 +86,8 @@ The first line updates your system, as downloads fail when the package list is o
 you have logged out and back in. Plasma's own panel stays; remove it or move it to the top if you'd rather not have
 both.
 
+![The Start menu on KDE Plasma, finding an app in it, then a sum typed over the dock](assets/kde-start.gif)
+
 **On Sway, niri and others**, `lowdock enable` prints two lines to add to your config yourself.
 
 **Anywhere else**, with Hyprland, Quickshell 0.3 or newer, Python 3, fuzzel and xdg-utils installed:
@@ -110,7 +122,7 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
 runs: see [its own page](windows).
 
-![The Start menu, the dock and the clock on Windows, in place of the taskbar](assets/windows-start.png)
+![The Start menu on Windows finding the Bluetooth settings and restore points](assets/windows-start.gif)
 
 ## Use
 

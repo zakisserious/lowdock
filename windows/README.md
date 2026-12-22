@@ -8,7 +8,7 @@ may warn about an unknown app; **More info**, then **Run anyway** gets past that
 whether to start when you sign in; **Start with Windows** in the settings changes that later. If you move the program or
 replace it, open it once from its new place and Windows will start it from there.
 
-![The Start menu, the dock and the clock, in place of the taskbar](../assets/windows-start.png)
+![Finding Windows settings from the Start menu](../assets/windows-start.gif)
 ![Finding an app by typing over the dock](../assets/windows-search.png)
 
 **An early version.** It is checked on Windows Server 2025 by GitHub with every change, but few people have lived with
@@ -61,7 +61,7 @@ the titles of windows, and it stays on your computer unless you [send it](https:
 
 ## What it does
 
-![A window preview](../assets/windows-preview.png)
+![A live window preview, pausing the song from it and going on to the next](../assets/windows-previews.gif)
 
 Everything in [the main README](../README.md#use): previews, folders, music, sound marks, search, menus, colours, any
 edge, and dropping files. The shortcut is **Ctrl+Alt+D**. Right-click a divider for Task Manager and the settings,
