@@ -472,7 +472,7 @@ ShellRoot {
         }
         if (id[0] === "%") {
             const path = id.slice(1);
-            // With Ctrl or the middle button, the folder it is in
+            // With Shift+Enter or the middle button, the folder it is in
             Quickshell.execDetached(["xdg-open", newWindow ? path.slice(0, path.lastIndexOf("/")) || "/" : path]);
             hide();
             return;

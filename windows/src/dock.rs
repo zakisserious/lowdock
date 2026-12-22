@@ -1254,7 +1254,7 @@ impl Dock {
             }
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
-            // With Ctrl or the middle button, the folder it is in
+            // With Shift+Enter or the middle button, the folder it is in
             Kind::File => desktop::open(if new { item.app.path.rsplit_once('\\').map_or("", |p| p.0) } else { &item.app.path }),
             Kind::Web(q) => {
                 let q: String = q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
