@@ -19,6 +19,7 @@ use crate::{
     taskbar::{self, Taskbar},
     tasks::{self, Task},
     tray::{self, Tray},
+    updates::Updates,
     view::{Do, Geometry, Hits, Slide},
 };
 use std::{
@@ -104,7 +105,59 @@ pub struct Row {
     pub text: String,
     pub checked: bool,
     pub swatch: Option<Colour>,
+    /// Over what follows, and not to be chosen
+    pub heading: bool,
     act: Act,
+}
+
+impl Row {
+    pub fn picks(&self) -> bool {
+        !self.text.is_empty() && !self.heading
+    }
+
+    pub fn tall(&self) -> f32 {
+        if self.text.is_empty() { 9.0 } else if self.heading { 26.0 } else { 30.0 }
+    }
+
+    /// In the font Windows has for signs
+    pub fn sign(&self) -> Option<char> {
+        Some(match &self.act {
+            Act::Add => '\u{e710}',
+            Act::Flip(_) if self.text.starts_with("Remove") => '\u{e77a}',
+            Act::Colours => '\u{e790}',
+            Act::Settings => '\u{e713}',
+            Act::Start => '\u{e80f}',
+            Act::Keys(VK_D) => '\u{e7f4}',
+            Act::Keys(VK_TAB) => '\u{e7c4}',
+            Act::Keys(VK_I) => '\u{e713}',
+            Act::Keys(VK_R) => '\u{e756}',
+            Act::Keys(VK_X) => '\u{e90f}',
+            Act::Task(t) if t.is_file() => '\u{e8a5}',
+            Act::QuickSettings => '\u{e9e9}',
+            Act::Notifications => '\u{e787}',
+            Act::Leave | Act::Quit(_) => '\u{e711}',
+            Act::OpenBin | Act::New(_) | Act::Activate(_) => '\u{e8a7}',
+            Act::AskEmpty | Act::Empty => '\u{e74d}',
+            Act::OpenFolder(_) => '\u{e838}',
+            Act::RemoveFolder(_) | Act::Unpin(_) => '\u{e77a}',
+            Act::Pin(_) => '\u{e718}',
+            Act::Mute(_) => '\u{e74f}',
+            Act::Login(_) => '\u{e7e8}',
+            Act::Never(_) => '\u{e8f8}',
+            Act::Hide(_) => '\u{e921}',
+            Act::Show(_) => '\u{e7b3}',
+            Act::Search => '\u{e721}',
+            Act::Media(0) => '\u{e892}',
+            Act::Media(1) => if self.text == "Pause" { '\u{e769}' } else { '\u{e768}' },
+            Act::Media(_) => '\u{e893}',
+            Act::Player => '\u{e8d6}',
+            Act::Copy(_) => '\u{e8c8}',
+            Act::MoveMenu(_) => '\u{e7c2}',
+            Act::Minute => '\u{e916}',
+            Act::Update => '\u{e896}',
+            _ => return None,
+        })
+    }
 }
 
 pub enum Popup {
@@ -157,6 +210,7 @@ enum Act {
     Arrange(Vec<(Window, usize)>),
     Eject(String),
     Minute,
+    Update,
 }
 
 /// Room on a screen that windows are kept off: how much, on which edge and of which screen
@@ -381,6 +435,13 @@ pub struct Dock {
     /// The Start menu has pictures left to look up
     start_waits: bool,
     start_icons: start::Pictures,
+    /// Of whoever is signed in, while the menu is open
+    start_face: Option<Picture>,
+    /// What the pointer rests on in a popup, whose name is cut short: that, since when, and whether it was shown
+    pub resting_on: Option<(String, Instant, bool)>,
+    pub updates: Updates,
+    /// Escape comes here
+    escape: bool,
     /// What was beside the glass when it was last looked at, and how many times in a row that had changed
     pub seen: ([Vec<[u8; 4]>; 2], Instant),
     pub restless: u32,
@@ -405,10 +466,14 @@ static PLUGGED: AtomicBool = AtomicBool::new(false);
 thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
 
 const HOTKEY: i32 = 1;
+/// Escape, while a menu is open that was reached with the mouse
+const ESCAPE: i32 = 2;
+/// How tall a menu gets before it leaves out recent files
+const MENU: f32 = 640.0;
 const TICK: usize = 1;
 
 fn row(text: impl Into<String>, act: Act) -> Row {
-    Row { text: text.into(), checked: false, swatch: None, act }
+    Row { text: text.into(), checked: false, swatch: None, heading: false, act }
 }
 
 fn gap() -> Row {
@@ -775,6 +840,8 @@ impl Dock {
             let windows: Vec<Window> = self.windows.iter().filter(|w| desktop::same(&w.program, &app.program)).cloned().collect();
             let titled = wanted.len() > 1 && windows.iter().any(|w| w.title.to_lowercase().contains(&wanted));
             let score = search::score(&app.name, &wanted).max(if titled { 55 } else { 0 });
+            // After the apps themselves, unless that is what was asked for
+            let score = if score < 120 && !wanted.contains(' ') && search::beside_an_app(&app.name) { score / 4 } else { score };
             if score > 0 && !found.iter().any(|(_, i)| i.app.name.eq_ignore_ascii_case(&app.name)) {
                 let score = score + self.used.get(&app.path).copied().unwrap_or(0).min(9) + if windows.is_empty() { 0 } else { 5 };
                 found.push((score, Item { kind: Kind::App, app: app.clone(), windows, pinned }));
@@ -804,10 +871,17 @@ impl Dock {
         let (first, after) = if self.adding { (Vec::new(), Vec::new()) } else { (acts.clone()(true), acts(false)) };
         items.extend(first);
         let apps = found.len().min(7);
+        let names: Vec<String> = found.iter().map(|(_, i)| i.app.name.to_lowercase()).collect();
         items.extend(found.into_iter().take(7).map(|(_, i)| i));
         if !self.adding && self.config.search_files {
             for path in search::files(&self.files.lock().unwrap(), q, (7 - apps).max(2)) {
-                let mut i = Item::plain(Kind::File, path.rsplit('\\').next().unwrap_or(path));
+                let name = path.rsplit('\\').next().unwrap_or(path);
+                // A shortcut goes by its own name, and one to an app that was found already isn't worth showing
+                let name = name.strip_suffix(".lnk").or(name.strip_suffix(".url")).unwrap_or(name);
+                if names.contains(&name.to_lowercase()) {
+                    continue;
+                }
+                let mut i = Item::plain(Kind::File, name);
                 i.app.path = path.into();
                 items.push(i);
             }
@@ -879,6 +953,7 @@ impl Dock {
             }
             self.popup = Popup::None;
             self.popup_rect = None;
+            self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
             let _ = self.pictures.want.send((Vec::new(), 0));
@@ -1038,6 +1113,7 @@ impl Dock {
         } else {
             self.bin_full
         };
+        self.updates.look(self.config.updates);
         let theme = desktop::theme();
         if full != self.bin_full || theme != self.raw_theme {
             (self.bin_full, self.raw_theme) = (full, theme);
@@ -1186,6 +1262,12 @@ impl Dock {
         }
         if over_popup && moved {
             self.dirty = true;
+            self.point_at_start();
+            // One thing lit, whether the pointer or a key got there
+            let at = self.hits.iter().rev().find(|h| h.0.holds(self.pointer.0, self.pointer.1)).and_then(|h| if let Do::Row(i) = h.1 { Some(i) } else { None });
+            if let (Popup::Menu { chosen, .. }, Some(i)) = (&mut self.popup, at) {
+                *chosen = Some(i);
+            }
         }
         let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)); // while choosing from a menu
         if over && !still && (moved || !self.keys) {
@@ -1331,6 +1413,7 @@ impl Dock {
         }
         // More of its pictures
         self.dirty |= std::mem::take(&mut self.start_waits);
+        self.dirty |= self.resting_on.as_ref().is_some_and(|r| !r.2 && r.1.elapsed() >= start::TIP);
         if self.looked.elapsed() > Duration::from_millis(if self.open { 250 } else { 180 }) {
             self.look();
         }
@@ -1340,6 +1423,14 @@ impl Dock {
             // The clock is in the same corner as a menu at the end of the dock, which belongs over it
             if self.raised {
                 let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+        }
+        // A menu doesn't take the keyboard, so without this Escape would go to the app behind it
+        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. });
+        if menu != self.escape {
+            self.escape = menu;
+            unsafe {
+                let _ = if menu { RegisterHotKey(Some(self.hwnd), ESCAPE, MOD_NOREPEAT, VK_ESCAPE.0 as u32) } else { UnregisterHotKey(Some(self.hwnd), ESCAPE) };
             }
         }
         if self.keys {
@@ -1708,7 +1799,7 @@ impl Dock {
         let rows = self.menu_for(i);
         let along = i.map_or(self.laid(self.pointer).0, |i| self.middle(i));
         self.close_popup();
-        let chosen = self.keys.then(|| rows.iter().position(|r| !r.text.is_empty())).flatten();
+        let chosen = self.keys.then(|| rows.iter().position(Row::picks)).flatten();
         self.popup = Popup::Menu { rows, along, chosen };
         self.dirty = true;
     }
@@ -1744,6 +1835,9 @@ impl Dock {
             ];
             if c.replace_taskbar {
                 m.extend([row("Start", Act::Start), row("Quick Settings", Act::QuickSettings), row("Notifications and Calendar", Act::Notifications), gap()]);
+            }
+            if let Some(v) = self.updates.version() {
+                m.extend([row(format!("Get lowdock {v}\u{2026}"), Act::Update), gap()]);
             }
             m.push(row("Quit lowdock", Act::Leave));
             return m;
@@ -1807,11 +1901,12 @@ impl Dock {
                 let own = tasks::of(&item.app, item.windows.first().map(|w| w.hwnd()));
                 if item.windows.is_empty() {
                     m.push(row("Open", Act::New(item.clone())));
-                } else if !own.iter().any(|t| t.name.to_lowercase().contains("new window")) {
+                } else if !own.tasks.iter().any(|t| t.name.to_lowercase().contains("new window")) {
                     m.push(row("New Window", Act::New(item.clone())));
                 }
-                m.extend(own.into_iter().map(|t| row(t.name.clone(), Act::Task(t))));
+                m.extend(own.tasks.into_iter().map(|t| row(t.name.clone(), Act::Task(t))));
                 m.push(gap());
+                let recent = m.len();
                 if let Some((_, muted)) = self.loudness(item) {
                     m.push(Row { checked: muted, ..row("Mute", Act::Mute(item.app.program.clone())) });
                     m.push(gap());
@@ -1826,6 +1921,13 @@ impl Dock {
                     m.push(if item.hidden() { row("Show", Act::Show(item.clone())) } else { row("Hide", Act::Hide(item.windows.clone())) });
                     let n = item.windows.len();
                     m.push(row(if n > 1 { format!("Quit ({n} windows)") } else { "Quit".into() }, Act::Quit(item.windows.clone())));
+                }
+                // As many as there is room for
+                let free = ((MENU - m.iter().map(Row::tall).sum::<f32>()) / 30.0).max(0.0) as usize;
+                if !own.recent.is_empty() && free > 1 {
+                    let list = own.recent.into_iter().take(free - 1).map(|t| row(t.name.clone(), Act::Task(t)));
+                    let all: Vec<Row> = std::iter::once(Row { heading: true, ..row(own.heading, Act::Nothing) }).chain(list).chain([gap()]).collect();
+                    m.splice(recent..recent, all);
                 }
                 m
             }
@@ -1849,7 +1951,7 @@ impl Dock {
 
     fn turn_menu(&mut self, new: Vec<Row>) {
         if let Popup::Menu { rows, chosen, .. } = &mut self.popup {
-            if chosen.is_some_and(|c| new.get(c).is_none_or(|r| r.text.is_empty())) {
+            if chosen.is_some_and(|c| new.get(c).is_none_or(|r| !r.picks())) {
                 *chosen = Some(0);
             }
             *rows = new;
@@ -1909,6 +2011,7 @@ impl Dock {
             Act::QuickSettings => taskbar::windows_key(Some(VK_A)),
             Act::Notifications => taskbar::windows_key(Some(VK_N)),
             Act::OpenBin => desktop::open("shell:RecycleBinFolder"),
+            Act::Update => self.updates.open(),
             Act::Empty => unsafe {
                 let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION);
             },
@@ -2180,6 +2283,11 @@ impl Dock {
             Do::App(i) => self.run_from_start(i, false),
             Do::Power(n) => self.power_from_start(n),
             Do::Page(p) => self.show_page(p),
+            Do::Letter(n) => self.jump_in_start(n),
+            Do::Update => {
+                self.hide();
+                self.updates.open();
+            }
             Do::Place(i) => self.open_place(i),
             Do::PcSettings => {
                 self.hide();
@@ -2369,7 +2477,7 @@ impl Dock {
                     _ => return,
                 };
                 let from = chosen.map_or(if step > 0 { -1 } else { n }, |c| c as isize);
-                *chosen = (1..=n).map(|j| (from + step * j).rem_euclid(n) as usize).find(|i| !rows[*i].text.is_empty());
+                *chosen = (1..=n).map(|j| (from + step * j).rem_euclid(n) as usize).find(|i| rows[*i].picks());
                 return;
             }
             _ => {}
@@ -2638,6 +2746,12 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(|d| d.scroll(if (w.0 >> 16) as i16 > 0 { -1 } else { 1 }));
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_HOTKEY if w.0 as i32 == ESCAPE => {
+            with(|d| {
+                d.close_popup();
+                d.dirty = true;
+            });
+        }
         WM_HOTKEY => {
             with(|d| if d.keys { d.leave() } else { d.start_keys() });
         }
@@ -2748,6 +2862,7 @@ pub fn run() -> Result<()> {
                 let _ = unsafe { OleInitialize(None) };
                 crate::apps::save_icons(args.get(2).and_then(|n| n.parse().ok()).unwrap_or(42).clamp(16, 256));
             }
+            "newest" => crate::updates::ask(),
             "settings" => tell(TOLD, 0, 0),
             "keys" => tell(TOLD, 1, 0),
             "menu" => tell(TOLD, 3, 0),
@@ -2930,6 +3045,10 @@ pub fn run() -> Result<()> {
             homes: Vec::new(),
             start_waits: false,
             start_icons: Default::default(),
+            start_face: None,
+            resting_on: None,
+            updates: Updates::default(),
+            escape: false,
             seen: (Default::default(), Instant::now()),
             restless: 0,
             missed: false,

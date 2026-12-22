@@ -27,6 +27,13 @@ pub fn score(name: &str, wanted: &str) -> u32 {
     }
 }
 
+/// What comes with an app rather than being one: its website, its manual, what removes it
+pub fn beside_an_app(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let words: Vec<&str> = name.split([' ', '-', '_', '.']).collect();
+    ["uninstall", "uninstaller", "homepage", "website", "readme", "documentation", "license", "changelog", "faqs"].iter().any(|w| words.contains(w)) || name.contains("release notes") || name.contains("web site")
+}
+
 struct Sum<'a> {
     s: &'a [u8],
     at: usize,
@@ -120,6 +127,16 @@ pub fn files<'a>(all: &'a [String], wanted: &str, most: usize) -> Vec<&'a str> {
 #[cfg(test)]
 mod file_tests {
     use super::files;
+
+    #[test]
+    fn knows_what_comes_with_an_app() {
+        for name in ["Visit Developer Homepage", "Uninstall osu!", "7-Zip Website", "Git Release Notes"] {
+            assert!(super::beside_an_app(name), "{name}");
+        }
+        for name in ["Visual Studio Code", "Steam", "Homeworld"] {
+            assert!(!super::beside_an_app(name), "{name}");
+        }
+    }
 
     #[test]
     fn finds_files() {

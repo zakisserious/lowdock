@@ -94,6 +94,16 @@ impl Picture {
         self.between(x.clamp(0.0, (self.w as f32 - 1.001).max(0.0)), y.clamp(0.0, (self.h as f32 - 1.001).max(0.0)))
     }
 
+    /// The middle of it, as the picture of a video is wide
+    pub fn square(self) -> Self {
+        let n = self.w.min(self.h);
+        if self.w == self.h {
+            return self;
+        }
+        let (x, y) = ((self.w - n) / 2, (self.h - n) / 2);
+        Self { w: n, h: n, px: (y..y + n).flat_map(|row| self.px[row * self.w + x..row * self.w + x + n].iter().copied()).collect() }
+    }
+
     /// Fits into a square of this many pixels, averaging
     pub fn fitted(&self, size: usize) -> Self {
         let mut out = Self::new(size, size);

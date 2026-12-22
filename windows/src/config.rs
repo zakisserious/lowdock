@@ -62,6 +62,8 @@ pub struct Config {
     pub clock: bool,
     /// Typing with the pointer on the dock starts a search
     pub type_over: bool,
+    /// Says so when there is a newer version, which is looked up once a day
+    pub updates: bool,
     /// From 0.1: "dodge", "always" or "hide"
     /// From colors.json, which other programs can write
     #[serde(skip)]
@@ -105,6 +107,7 @@ impl Default for Config {
             replace_taskbar: true,
             clock: true,
             type_over: true,
+            updates: true,
             found_colors: found_colors(),
             stay: None,
         }
@@ -293,6 +296,20 @@ mod cover_tests {
     }
 
     #[test]
+    fn accents_can_be_seen() {
+        use super::{contrast, theme};
+        for (light, accent) in [(false, 0x4549a8), (false, 0x000000), (true, 0xffff00), (true, 0xffffff), (false, 0x0078d4)] {
+            let t = theme(&Config::default(), (light, accent));
+            assert!(contrast(t.accent, t.raised) >= 4.0, "{accent:x}");
+        }
+        // One that can be seen already, or was chosen, stays as it is
+        assert_eq!(theme(&Config { found_colors: Default::default(), ..Config::default() }, (false, 0x60cdff)).accent.text(), "#60cdff");
+        let mut own = Config::default();
+        own.colors.insert("accent".into(), "#202020".into());
+        assert_eq!(theme(&own, (false, 0x60cdff)).accent.text(), "#202020");
+    }
+
+    #[test]
     fn finds_the_colour_of_a_cover() {
         let near = |px: [u8; 4], hue: f32| (cover_hue(&[px; 100]).unwrap() - hue).abs() < 0.02;
         assert!(near([255, 60, 10, 255], 0.633)); // blue
@@ -307,10 +324,29 @@ mod cover_tests {
     }
 }
 
+/// How light it looks, 0 to 1
+fn luminance(c: Colour) -> f32 {
+    let l = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * l(c.0) + 0.7152 * l(c.1) + 0.0722 * l(c.2)
+}
+
+pub fn contrast(a: Colour, b: Colour) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The accent of Windows can be nearly as dark as a dark dock. This is the same hue, as much lighter or darker
+/// as it takes to see the small marks that are drawn in it.
+fn told_apart(accent: Colour, on: Colour) -> Colour {
+    let to = if luminance(on) < 0.18 { 1.0 } else { 0.0 };
+    let mix = |k: f32| Colour(accent.0 + (to - accent.0) * k, accent.1 + (to - accent.1) * k, accent.2 + (to - accent.2) * k, 1.0);
+    (0..=20).map(|i| mix(i as f32 / 20.0)).find(|c| contrast(*c, on) >= 4.0).unwrap_or(accent)
+}
+
 /// Windows' own light or dark and accent, with the user's colours over them
 pub fn theme(config: &Config, (light, accent): (bool, u32)) -> Theme {
     let base: [u32; 6] = if light { [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x6e6e73, 0xc7c7cc, accent] } else { [0x17171b, 0x26262c, 0xf0f0f3, 0x9a9aa4, 0x44444e, accent] };
     let named = |n: &str| [&config.colors, &config.found_colors].into_iter().find_map(|c| c.get(n).and_then(|c| Colour::parse(c)));
     let get = |i: usize| named(NAMES[i]).unwrap_or(Colour::hex(base[i]));
-    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent: get(5), badge: named("badge").unwrap_or(Colour::hex(0xff6b5e)) }
+    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent: if named(NAMES[5]).is_some() { get(5) } else { told_apart(get(5), get(1)) }, badge: named("badge").unwrap_or(Colour::hex(0xff6b5e)) }
 }

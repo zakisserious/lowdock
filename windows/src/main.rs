@@ -29,6 +29,8 @@ mod tasks;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod updates;
+#[cfg(windows)]
 mod view;
 mod search;
 
