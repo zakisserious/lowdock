@@ -142,6 +142,12 @@ At 20 200; Wait-A 1
 # The tray: the first icon of the bar in the corner
 $corner = [W]::FindWindow("lowdock-status", "lowdock clock")
 Expect "the clock is showing" ([W]::IsWindowVisible($corner))
+# More programs make the dock wider, until the clock has to make way, before the pointer gets there
+$q = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$q)
+$more = "charmap", "mspaint", "winver" | ForEach-Object { Start-Process $_ -PassThru -ErrorAction SilentlyContinue }; Wait-A 3
+$r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
+Picture "7-wide"
+Expect "the clock makes way for a wider dock ($($q.B) then $($r.B))" ($r.B -lt $b.Height - 40)
 $r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
 At ($r.Rt - 60) ($r.B - 46)
 $q = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$q)
@@ -169,6 +175,8 @@ Picture "8-tray"
 for ($k = 0; $k -lt 6 -and -not $script:clicked; $k++) { At ($q.Rt - 48 - 36 * $k) ($q.B - 104); [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
 [W]::Key(0x1B); At 20 200; Wait-A 1
+
+$more | Stop-Process -ErrorAction SilentlyContinue
 
 # On the left, always out
 Stop-Process $dock; Wait-A 2
