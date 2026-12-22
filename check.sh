@@ -26,7 +26,7 @@ if [[ ${2:-} != inside ]]; then
             timeout 200 sway -c "$out/sway.conf" >"$out/sway.log" 2>&1
     else
         XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 \
-            timeout 200 gdb -q -batch -ex "handle SIGPIPE nostop noprint pass" -ex run -ex "bt 25" --args /usr/bin/kwin_wayland --virtual --width 1920 --height 1080 --no-lockscreen --exit-with-session "$here/check.sh kwin inside" >"$out/kwin.log" 2>&1
+            timeout 200 kwin_wayland --virtual --width 1920 --height 1080 --no-lockscreen --exit-with-session "$here/check.sh kwin inside" >"$out/kwin.log" 2>&1
     fi
     cat "$out/results.txt" || { tail -40 "$out/$desktop.log"; exit 1; }
     grep -q '^WRONG' "$out/results.txt" && exit 1
