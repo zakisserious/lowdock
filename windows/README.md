@@ -6,8 +6,8 @@ nothing to install.
 **[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.2.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that.
 
-![The dock on Windows, with an icon under the pointer](../assets/windows-pointer.png)
-![Working out a sum](../assets/windows-search.png)
+![The dock and the clock, in place of the taskbar](../assets/windows-pointer.png)
+![Finding an app by typing over the dock](../assets/windows-search.png)
 
 **An early version.** It is checked on Windows Server 2025 by GitHub with every change, but few people have lived with
 it on a PC yet. Please [report](https://github.com/zakisserious/lowdock/issues) what's wrong.
@@ -29,9 +29,13 @@ the taskbar, switch off **Replace the Windows taskbar while it runs** in the set
 
 ## What it does
 
+![A window preview](../assets/windows-preview.png)
+
 Everything in [the main README](../README.md#use): previews, folders, music, sound marks, search, menus, colours, any
 edge, more than one screen, and dropping files. The shortcut is **Ctrl+Alt+D**. Right-click a divider for its settings,
 kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
+
+![The settings](../assets/windows-settings.png)
 
 What differs:
 
