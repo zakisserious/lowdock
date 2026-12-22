@@ -506,6 +506,35 @@ fn registry(key: PCWSTR, name: PCWSTR) -> Option<u32> {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut c_void), Some(&mut n)).is_ok().then_some(v) }
 }
 
+/// The picture of whoever is signed in
+pub fn face() -> Option<Picture> {
+    use windows::Win32::Security::{Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        // Aligned as the numbers in it need
+        let mut room = [0u64; 32];
+        let mut n = 0;
+        let got = GetTokenInformation(token, TokenUser, Some(room.as_mut_ptr() as *mut c_void), size_of_val(&room) as u32, &mut n);
+        let _ = CloseHandle(token);
+        got.ok()?;
+        let mut sid = PWSTR::null();
+        ConvertSidToStringSidW((*(room.as_ptr() as *const TOKEN_USER)).User.Sid, &mut sid).ok()?;
+        let key = wide(&format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}", sid.to_string().unwrap_or_default()));
+        LocalFree(Some(HLOCAL(sid.0 as *mut c_void)));
+        let mut path = [0u16; 1024];
+        let mut n = size_of_val(&path) as u32;
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), w!("Image96"), RRF_RT_REG_SZ, None, Some(path.as_mut_ptr() as *mut c_void), Some(&mut n)).ok().ok()?;
+        decode(&std::fs::read(text(&path)).ok()?)
+    }
+}
+
+/// Whether Windows is to remember, and show, which files were open
+pub fn shows_recent() -> bool {
+    let off = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer");
+    registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"), w!("Start_TrackDocs")) != Some(0) && registry(off, w!("NoRecentDocsHistory")).unwrap_or(0) == 0
+}
+
 /// Whether apps are light, and the accent colour
 pub fn theme() -> (bool, u32) {
     let light = registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme")) == Some(1);
@@ -915,6 +944,32 @@ pub fn shows(p: &Picture, sheet: &mut Sheet, from: (i32, i32)) -> bool {
     edges >= 24 && same * 2 > edges
 }
 
+/// A name on two lines, broken where it fits, without drawing it to find out
+pub fn two_lines(name: &str, size: f32, most: f32) -> (String, String) {
+    let line: Vec<u16> = name.encode_utf16().filter(|c| *c >= 32).take(200).collect();
+    let mut fits = 0;
+    let mut all = SIZE::default();
+    unsafe {
+        let Ok(probe) = Sheet::new(1, 1) else { return (name.into(), String::new()) };
+        let font = CreateFontW(-size.round() as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+        let old = SelectObject(probe.dc, font.into());
+        let _ = GetTextExtentExPointW(probe.dc, PCWSTR(line.as_ptr()), line.len() as i32, most as i32, Some(&mut fits), None, &mut all);
+        SelectObject(probe.dc, old);
+        let _ = DeleteObject(font.into());
+    }
+    if line.is_empty() || all.cx as f32 <= most {
+        return (name.into(), String::new());
+    }
+    let fits = (fits as usize).clamp(1, line.len() - 1);
+    let gap = |c: u16| matches!(char::from_u32(c as u32), Some(' ' | '-' | '_' | '.'));
+    // After a gap, or at one, as a space at the end takes no room
+    let at = (fits / 3 + 1..=fits + 1).rev().find(|i| line.get(i - 1).is_some_and(|c| gap(*c) && (*i <= fits || *c == 32))).unwrap_or(fits);
+    // Not through the middle of a sign that takes two
+    let at = if at < line.len() && (0xdc00..0xe000).contains(&line[at]) { at - 1 } else { at }.max(1);
+    let part = |c: &[u16]| String::from_utf16_lossy(c).trim().to_string();
+    (part(&line[..at]), part(&line[at..]))
+}
+
 /// In place of a weight, for the font with signs in it that Windows 10 and 11 both have
 pub const SIGNS: i32 = 1;
 
@@ -993,6 +1048,19 @@ mod tests {
         // A plain dock over the same plain colour says nothing
         s.pixels().fill([120, 120, 120, 255]);
         assert!(!shows(&Picture { w: 100, h: 60, px: vec![[120, 120, 120, 255]; 6000] }, &mut s, (10, 10)));
+    }
+
+    #[test]
+    fn breaks_names() {
+        let two = |s: &str| two_lines(s, 12.0, 90.0);
+        assert_eq!(two("Steam"), ("Steam".into(), String::new()));
+        assert_eq!(two(""), (String::new(), String::new()));
+        assert_eq!(two("Visual Studio Installer").1.is_empty(), false);
+        assert!(!two("Visual Studio Installer").0.ends_with(' '));
+        for odd in ["Averyveryverylongnamewithoutanygapsinit", "\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}"] {
+            let (a, b) = two(odd);
+            assert!(!a.is_empty() && !b.is_empty() && a + &b == odd);
+        }
     }
 
     #[test]

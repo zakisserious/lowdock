@@ -446,8 +446,7 @@ impl Dock {
             let ink = self.words.within(&name, 12.0 * s, 400, c.w as f32 - 60.0 * s);
             let (lw, lh) = (ink.w as f32 + 22.0 * s, 28.0 * s);
             let l = Rect::new((at.x + at.w / 2.0 - lw / 2.0).clamp(4.0, (c.w as f32 - lw - 22.0 * s).max(4.0)), at.y.min(r.y) - lh - 8.0 * s, lw, lh);
-            self.slab(c, l, 14.0, t.raised, 0.72, 0.95);
-            c.ink(&ink, l.x + 11.0 * s, l.y + (lh - ink.h as f32) / 2.0, t.text);
+            self.tip(c, l, &ink, t);
         }
         self.status.hits = hits;
     }

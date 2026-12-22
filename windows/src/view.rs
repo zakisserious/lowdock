@@ -29,6 +29,10 @@ pub enum Do {
     /// One of search::ACTIONS
     Power(usize),
     PcSettings,
+    /// To a line of the list in the Start menu
+    Letter(usize),
+    /// The page of a newer version
+    Update,
     Flip(fn(&mut config::Config) -> &mut bool),
     Login,
     Slide(Slide),
@@ -112,11 +116,26 @@ impl Dock {
         match &self.behind {
             Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, *from, tint, amount, s),
             _ => {
+                let t = self.theme();
                 c.shadow(r, radius * s, 18.0 * s);
                 c.round(r, radius * s, tint.alpha(solid));
-                c.outline(r, radius * s, 1.0, self.theme().line.alpha(0.6));
+                c.outline(r, radius * s, 1.0, t.text.alpha(0.13));
+                // Light from above, along the top
+                let in_by = radius * s * 0.8;
+                c.round(Rect::new(r.x + in_by, r.y + 1.0, r.w - in_by * 2.0, 1.0), 0.0, Colour::hex(0xffffff).alpha(if t.text.lightness() > 0.5 { 0.07 } else { 0.8 }));
             }
         }
+    }
+
+    /// The name of something, over everything else
+    pub fn tip(&self, c: &mut Canvas, r: Rect, ink: &Picture, t: &Theme) {
+        let s = self.scale;
+        c.shadow(r, 9.0 * s, 10.0 * s);
+        // Apart from the menus it can be on
+        c.round(r, 9.0 * s, t.raised.alpha(0.98));
+        c.round(r, 9.0 * s, t.text.alpha(0.07));
+        c.outline(r, 9.0 * s, 1.0, t.text.alpha(0.18));
+        c.ink(ink, r.x + (r.w - ink.w as f32) / 2.0, r.y + (r.h - ink.h as f32) / 2.0, t.text);
     }
 
     pub fn draw(&mut self) {
@@ -180,8 +199,7 @@ impl Dock {
             let (fw, fh) = if self.sideways() { (lh, lw) } else { (lw, lh) };
             let r = self.to_window(Rect::new(g.left + g.centres[i] - fw / 2.0, foot - icon * g.scales[i] - fh - 10.0 * s, fw, fh));
             let r = Rect::new(r.x.clamp(0.0, (c.w as f32 - r.w).max(0.0)), r.y, r.w, r.h);
-            self.slab(c, r, 15.0, t.raised, 0.72, 0.95);
-            c.ink(&ink, r.x + 12.0 * s, r.y + (r.h - ink.h as f32) / 2.0, t.text);
+            self.tip(c, r, &ink, &t);
         }
         if self.keys && !popup {
             self.draw_field(c, foot, &t);
@@ -203,6 +221,12 @@ impl Dock {
         let size = icon * g.scales[i];
         let bounce = self.bounce(item) * s;
         let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size - bounce, size, size));
+        let active = item.windows.iter().any(|w| w.handle == self.front);
+        // A tile behind the app in use, and behind what the pointer is on where that doesn't grow
+        let pointed = hot == Some(i) && !self.config.magnify && !self.keys && self.drag.is_none();
+        if active || pointed {
+            c.round(at.grown(4.0 * s), (icon * 0.24).max(8.0 * s), t.text.alpha(if pointed { 0.14 } else { 0.08 }));
+        }
         let dragged = item.pinned && self.drag.as_ref().is_some_and(|d| *d == item.app.path);
         if dragged {
             at = Rect::new(self.pointer.0 - size / 2.0, self.pointer.1 - size / 2.0, size, size);
@@ -255,7 +279,7 @@ impl Dock {
                 }
             }
             _ => match self.picture_of(item) {
-                Some(p) => c.picture(&p, at, if dragged { 0.8 } else if item.hidden() { 0.5 } else { 1.0 }),
+                Some(p) => c.picture(&p, at, if dragged { 0.8 } else if item.hidden() { 0.65 } else { 1.0 }),
                 None => c.round(at.grown(-3.0 * s), size * 0.24, t.muted.alpha(0.5)),
             },
         }
@@ -293,12 +317,18 @@ impl Dock {
             c.picture(&p, Rect::new(at.x + size - wide + 3.0 * s, at.y - 3.0 * s, wide, wide), 1.0);
         }
         if !item.windows.is_empty() {
-            let active = item.windows.iter().any(|w| w.handle == self.front);
             let wanted = self.wanting.iter().any(|h| item.windows.iter().any(|w| w.handle == *h));
-            let wide = if active { 14.0 } else { 4.0 } * s;
-            let colour = if wanted { t.badge } else if active { t.accent } else if self.config.glass { t.text } else { t.muted };
-            let r = self.to_window(Rect::new(x - wide / 2.0, foot + 5.0 * s, wide, 4.0 * s));
-            c.round(r, 2.0 * s, colour);
+            let colour = if wanted { t.badge } else if active { t.accent } else { t.text.alpha(if self.config.glass { 0.85 } else { 0.6 }) };
+            // A dot for each window, up to three, of which a bar stands for the one in use
+            let n = item.windows.len().min(3);
+            let first = if active { 16.0 } else { 4.0 };
+            let mut along = x - (first + (n - 1) as f32 * 7.0) * s / 2.0;
+            for k in 0..n {
+                let wide = if k == 0 { first } else { 4.0 } * s;
+                let r = self.to_window(Rect::new(along, foot + 6.0 * s, wide, 4.0 * s));
+                c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
+                along += wide + 3.0 * s;
+            }
         }
     }
 
@@ -341,26 +371,40 @@ impl Dock {
         let r = match &popup {
             Popup::None => return,
             Popup::Menu { rows, along, chosen } => {
-                let tall: f32 = rows.iter().map(|r| if r.text.is_empty() { 9.0 } else { 30.0 }).sum::<f32>() + 12.0;
+                let tall: f32 = rows.iter().map(crate::dock::Row::tall).sum::<f32>() + 12.0;
+                let mut tip = None;
                 let r = self.popup_at(264.0 * s, tall * s, foot, *along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
                 let mut y = r.y + 6.0 * s;
                 for (i, row) in rows.iter().enumerate() {
                     if row.text.is_empty() {
-                        c.round(Rect::new(r.x + 14.0 * s, y + 4.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.line);
+                        c.round(Rect::new(r.x + 14.0 * s, y + 4.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.1));
                         y += 9.0 * s;
                         continue;
                     }
+                    if row.heading {
+                        self.say(c, &row.text, r.x + 17.0 * s, y + 14.0 * s, 11.5, 600, t.muted, r.w - 34.0 * s, Side::Left);
+                        y += row.tall() * s;
+                        continue;
+                    }
                     let at = Rect::new(r.x + 6.0 * s, y, r.w - 12.0 * s, 30.0 * s);
-                    if self.over(&at) || *chosen == Some(i) {
-                        c.round(at, 8.0 * s, t.text.alpha(0.12));
+                    let on = self.over(&at) || *chosen == Some(i);
+                    if on {
+                        c.round(at, 7.0 * s, t.text.alpha(0.11));
                     }
                     let mid = y + 15.0 * s;
                     if row.checked {
-                        c.line((at.x + 9.0 * s, mid), (at.x + 12.5 * s, mid + 3.5 * s), 1.8 * s, t.accent);
-                        c.line((at.x + 12.5 * s, mid + 3.5 * s), (at.x + 18.5 * s, mid - 4.0 * s), 1.8 * s, t.accent);
+                        c.line((at.x + 13.0 * s, mid), (at.x + 16.5 * s, mid + 3.5 * s), 1.8 * s, t.accent);
+                        c.line((at.x + 16.5 * s, mid + 3.5 * s), (at.x + 22.5 * s, mid - 4.0 * s), 1.8 * s, t.accent);
                     }
-                    self.say(c, &row.text, at.x + 26.0 * s, mid, 13.0, 400, t.text, at.w - 36.0 * s, Side::Left);
+                    if let Some(sign) = row.sign().filter(|_| !row.checked) {
+                        self.glyph(c, sign, at.x + 18.0 * s, mid, 14.0, t.text.alpha(if on { 0.95 } else { 0.7 }));
+                    }
+                    let room = at.w - if row.swatch.is_some() { 72.0 } else { 46.0 } * s;
+                    if on && self.words.get(&row.text, 13.0 * s, 400).w as f32 > room {
+                        tip = Some((at, row.text.clone()));
+                    }
+                    self.say(c, &row.text, at.x + 36.0 * s, mid, 13.0, 400, t.text, room, Side::Left);
                     if let Some(sw) = row.swatch {
                         let dot = Rect::new(at.x + at.w - 26.0 * s, mid - 8.0 * s, 16.0 * s, 16.0 * s);
                         c.round(dot, 8.0 * s, sw);
@@ -369,6 +413,7 @@ impl Dock {
                     hits.push((at, Do::Row(i)));
                     y += 30.0 * s;
                 }
+                self.tell_name(c, &r, tip, t);
                 r
             }
             Popup::Stack { files, along, chosen, first, .. } => {
@@ -380,6 +425,7 @@ impl Dock {
                 if files.is_empty() {
                     self.say(c, "Empty", r.x + r.w / 2.0, r.y + 36.0 * s, 13.0, 400, t.muted, r.w, Side::Middle);
                 }
+                let mut tip = None;
                 for (k, f) in files.iter().enumerate().skip(*first).take(16) {
                     let n = k - first;
                     let at = Rect::new(r.x + (6.0 + (n % 4) as f32 * 100.0) * s, r.y + (6.0 + (n / 4) as f32 * 104.0) * s, 100.0 * s, 104.0 * s);
@@ -393,14 +439,19 @@ impl Dock {
                     let (one, two) = self.two_lines(&f.name, 88.0 * s);
                     self.say(c, &one, at.x + at.w / 2.0, at.y + 76.0 * s, 11.0, 400, t.text, 88.0 * s, Side::Middle);
                     self.say(c, &two, at.x + at.w / 2.0, at.y + 90.0 * s, 11.0, 400, t.text, 88.0 * s, Side::Middle);
+                    if self.over(&at) && self.words.get(&two, 11.0 * s, 400).w as f32 > 88.0 * s {
+                        tip = Some((at, f.name.clone()));
+                    }
                     hits.push((at, Do::File(k)));
                 }
                 let at = Rect::new(r.x + 6.0 * s, r.y + r.h - 36.0 * s, r.w - 12.0 * s, 30.0 * s);
                 if self.over(&at) {
                     c.round(at, 8.0 * s, t.text.alpha(0.12));
                 }
-                self.say(c, "Open in File Explorer", at.x + 26.0 * s, at.y + 15.0 * s, 13.0, 400, t.text, at.w, Side::Left);
+                self.glyph(c, '\u{e838}', at.x + 18.0 * s, at.y + 15.0 * s, 14.0, t.text.alpha(0.8));
+                self.say(c, "Open in File Explorer", at.x + 36.0 * s, at.y + 15.0 * s, 13.0, 400, t.text, at.w, Side::Left);
                 hits.push((at, Do::Folder));
+                self.tell_name(c, &r, tip, t);
                 r
             }
             Popup::Start(m) => self.draw_start(c, m, foot, t, &mut hits),
@@ -644,6 +695,7 @@ impl Dock {
         toggle!("Show the clock and system tray", cf.clock, cf.replace_taskbar, Do::Flip(|c| &mut c.clock));
         toggle!("Search when typing over the dock", cf.type_over, true, Do::Flip(|c| &mut c.type_over));
         toggle!("Start with Windows", self.at_login, true, Do::Login);
+        toggle!("Say when there is a newer version", cf.updates, true, Do::Flip(|c| &mut c.updates));
         line!();
         for (i, name) in ["Solid", "See-Through", "Liquid Glass"].into_iter().enumerate() {
             button!(Rect { y, ..third(i) }, name, cf.look() == i, Do::Look(i));

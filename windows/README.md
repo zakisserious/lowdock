@@ -30,13 +30,14 @@ in the corner has your tray icons, the network, Bluetooth, sound, battery, time 
 The Start button and the Windows key open lowdock's own Start menu, on the screen the pointer is on. On the left are your
 pinned apps, all apps, and groups such as Games, Internet and Coding, then Documents, Downloads and Pictures. On the right
 are the apps, with what you use most and what is new under the pinned ones. At the bottom are Settings, Lock, Sleep, Restart
-and Shut Down. Type to search apps, files and the web; Tab goes from group to group. Over a fullscreen window the
+and Shut Down. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
+Type to search apps, files and the web; Tab goes from group to group. Over a fullscreen window the
 Windows key opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the
 settings (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Settings and Run.
 
 Unread counts and download
 progress show on the icons of apps that put them on the taskbar, and an app's own menu entries, such as a new private
-window, are in its menu.
+window, are in its menu, with the files it had open last. Those are left out where Windows is set not to remember them.
 
 To keep the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
 
@@ -62,6 +63,12 @@ edge, more than one screen, and dropping files. The shortcut is **Ctrl+Alt+D**. 
 kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
 
 ![The settings](../assets/windows-settings.png)
+
+### Newer versions
+
+Once a day, lowdock asks GitHub which version is the newest, and says so in the Start menu and in the menu of a divider.
+It sends nothing but its own name, and installs nothing by itself. **Say when there is a newer version** in the settings
+(`updates` in `dock.json`) turns that off.
 
 What differs:
 

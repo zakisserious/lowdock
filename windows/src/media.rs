@@ -73,7 +73,7 @@ fn read(s: &Session, last: &mut Option<(String, Option<Arc<Picture>>, u32)>) -> 
             reader.ReadBytes(&mut bytes)?;
             Ok(bytes)
         };
-        *last = Some((key, cover().ok().and_then(|b| desktop::decode(&b)).map(|p| Arc::new(p.fitted(256))), tries + 1));
+        *last = Some((key, cover().ok().and_then(|b| desktop::decode(&b)).map(|p| Arc::new(p.square().fitted(256))), tries + 1));
     }
     let start = time.StartTime()?.Duration;
     Ok(Playing {
