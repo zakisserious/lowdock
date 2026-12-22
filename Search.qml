@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 
 // Turns what is typed into the dock's icons: apps, open windows by their title, sums, and the web last.
 // Ids starting with "=" are answers and with "?" web searches.
@@ -7,6 +8,7 @@ QtObject {
     id: search
 
     required property var shell
+    property bool lookForFiles: true
     property string query: ""
     readonly property string wanted: query.trim().toLowerCase()
     property var used: ({}) // app id -> times opened from here
@@ -30,7 +32,44 @@ QtObject {
         // Exactly the word comes first; the start of one after any apps
         const exact = acts.filter(a => actions[a].words.includes(wanted)).map(a => "!" + a);
         const near = acts.map(a => "!" + a).filter(a => !exact.includes(a));
-        return [...sum === null ? [] : ["=" + sum], ...time ? ["!timer:" + time] : [], ...exact, ...found.slice(0, 7).map(f => f[0]), ...near, "?" + query.trim()];
+        const apps = found.slice(0, 7).map(f => f[0]);
+        return [...sum === null ? [] : ["=" + sum], ...time ? ["!timer:" + time] : [], ...exact, ...apps, ...filesFor(wanted, Math.max(2, 7 - apps.length)), ...near, "?" + query.trim()];
+    }
+
+    // ---- Files ----
+
+    property var files: [] // paths, newest first; only ever kept in memory
+
+    function look(): void {
+        if (lookForFiles)
+            finding.running = true;
+        else
+            files = [];
+    }
+
+    // Every word has to be in the name. Names that start with the first come first, then the newest
+    function filesFor(text: string, most: int): var {
+        if (text.length < 3 || !lookForFiles)
+            return [];
+        const words = text.split(/\s+/);
+        const first = [], rest = [];
+        for (const f of files) {
+            const name = f.slice(f.lastIndexOf("/") + 1).toLowerCase();
+            if (words.every(w => name.includes(w)))
+                (name.startsWith(words[0]) ? first : rest).push("%" + f);
+            if (first.length >= most)
+                break;
+        }
+        return [...first, ...rest].slice(0, most);
+    }
+
+    readonly property Process finding: Process {
+        command: ["sh", "-c", `for d in DESKTOP DOCUMENTS DOWNLOAD PICTURES MUSIC VIDEOS; do
+                d=$(xdg-user-dir $d) && [ "$d" != "$HOME" ] && [ -d "$d" ] && printf '%s\\0' "$d"
+            done | sort -zu | xargs -0r sh -c 'find "$@" -maxdepth 5 \\( -name ".?*" -o -name node_modules -o -name __pycache__ \\) -prune -o -type f -printf "%T@\\t%p\\n"' sh | sort -rn | head -n 30000 | cut -f2-`]
+        stdout: StdioCollector {
+            onStreamFinished: search.files = text.split("\n").filter(f => f)
+        }
     }
 
     // ---- Things to do ----

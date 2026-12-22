@@ -139,7 +139,13 @@ keys() {
     $use_keys >/dev/null
 }
 
+app() {
+    [[ ${1:-} == [1-9]* ]] || { echo "Which one? For the first app in the dock:  lowdock app 1" >&2; return 1; }
+    qs -c lowdock ipc call dock app "$1" >/dev/null
+}
+
 case ${1:-help} in
+    app) app "${2:-}" ;;
     enable | disable | start | stop | settings | keys) "$1" ;;
     restart)
         stop
@@ -153,6 +159,7 @@ Usage: lowdock <command>
   disable    Stop it, and don't start it at login
   settings   Open the settings popup
   keys       Open the dock to use from the keyboard (Super+Alt+D once enabled)
+  app N      Open or go to the Nth app in the dock, to put on a shortcut
   start, stop, restart
 HELP
         [[ ${1:-help} == @(help|-h|--help) ]] || exit 1

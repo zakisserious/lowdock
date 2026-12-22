@@ -179,6 +179,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Find files when I search"
+                    on: panel.config.searchFiles
+                    onToggled: panel.shell.set("searchFiles", !on)
+                }
+
+                Toggle {
                     label: "Show what's playing"
                     on: panel.config.media
                     onToggled: panel.shell.set("media", !on)

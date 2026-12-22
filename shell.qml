@@ -153,9 +153,27 @@ ShellRoot {
             return `${id.slice(1)}  \u2014  Enter copies it`;
         if (id[0] === "?")
             return `Search the web for \u201c${id.slice(1)}\u201d`;
+        if (id[0] === "%")
+            return id.split("/").pop();
         if (id === "@trash")
             return "Trash";
         return isPlace(id) ? id.split("/").pop() || "/" : entryFor(id)?.name ?? id;
+    }
+
+    function isPicture(name: string): bool {
+        return /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(name);
+    }
+
+    function fileIcon(name: string): string {
+        if (isPicture(name))
+            return "image-x-generic";
+        if (/\.(mp4|mkv|webm|mov|avi)$/i.test(name))
+            return "video-x-generic";
+        if (/\.(mp3|flac|ogg|opus|wav|m4a)$/i.test(name))
+            return "audio-x-generic";
+        if (/\.(zip|gz|xz|zst|bz2|tar|7z|rar|deb|rpm)$/i.test(name))
+            return "package-x-generic";
+        return /\.pdf$/i.test(name) ? "application-pdf" : "text-x-generic";
     }
 
     function iconOf(id: string): string {
@@ -169,6 +187,8 @@ ShellRoot {
             return Quickshell.iconPath("accessories-calculator", "application-x-executable");
         if (id[0] === "?")
             return Quickshell.iconPath("system-search", "web-browser");
+        if (id[0] === "%")
+            return isPicture(id) ? fileUrl(id.slice(1)) : Quickshell.iconPath(fileIcon(id), "text-x-generic");
         if (id === "@trash")
             return Qt.resolvedUrl(trashFiles.count ? "trash-full.svg" : "trash.svg").toString();
         if (isPlace(id))
@@ -188,12 +208,17 @@ ShellRoot {
         id: finder
 
         shell: root
+        lookForFiles: config.searchFiles
         onQueryChanged: win.select(0)
         onResultsChanged: if (query) win.select(0)
         onTimed: seconds => timers.start(seconds)
     }
 
-    onKeysChanged: finder.query = ""
+    onKeysChanged: {
+        finder.query = "";
+        if (keys)
+            finder.look();
+    }
 
     // A countdown started from the search
     QtObject {
@@ -445,6 +470,13 @@ ShellRoot {
             hide();
             return;
         }
+        if (id[0] === "%") {
+            const path = id.slice(1);
+            // With Ctrl or the middle button, the folder it is in
+            Quickshell.execDetached(["xdg-open", newWindow ? path.slice(0, path.lastIndexOf("/")) || "/" : path]);
+            hide();
+            return;
+        }
         const titled = finder.query ? finder.titled(id) : null;
         if (id === "@trash") {
             openFolder("trash:///");
@@ -543,7 +575,7 @@ ShellRoot {
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
         const paths = files.map(u => decodeURIComponent(u.slice(7)));
-        if (!files.length || isDivider(id) || /^[&=?!]/.test(id))
+        if (!files.length || isDivider(id) || /^[&=?!%]/.test(id))
             return;
         if (id === "@trash")
             Quickshell.execDetached(["gio", "trash", "--", ...paths]);
@@ -669,6 +701,12 @@ ShellRoot {
             return [{ text: "Stop the Timer", run: () => timers.stop() }, { text: "One More Minute", run: () => timers.start(Math.max(0, timers.left) + 60) }];
         if (id[0] === "!")
             return [{ text: nameOf(id), run: () => activate(id, false) }];
+        if (id[0] === "%")
+            return [
+                { text: "Open", run: () => activate(id, false) },
+                { text: "Show in Folder", run: () => activate(id, true) },
+                { text: "Copy Path", run: () => { Quickshell.clipboardText = id.slice(1); hide(); } }
+            ];
         if (id === "&search")
             return [
                 { text: "Search", run: () => toggleKeys() },
@@ -800,6 +838,13 @@ ShellRoot {
 
         function keys(): void {
             root.toggleKeys();
+        }
+
+        // The first app is 1. Folders, the trash and the like aren't counted
+        function app(n: int): void {
+            const id = root.slots.filter(s => !root.isDivider(s) && !/^[@&=?!%]/.test(s))[n - 1];
+            if (id)
+                root.activate(id, false);
         }
 
         target: "dock"
@@ -1112,6 +1157,7 @@ ShellRoot {
             property list<string> folders: ["~/Downloads"]
             property bool trash: true
             property bool search: true // a button for it, beside the folders
+            property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
@@ -2033,7 +2079,7 @@ ShellRoot {
                     const id = root.slots[win.slotAt(win.cursor)] ?? "";
                     if (root.isDivider(id))
                         win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                    else if (id && !/^[@&=?!]/.test(id))
+                    else if (id && !/^[@&=?!%]/.test(id))
                         win.pressedId = id;
                     win.pressedAt = mouse.x;
                     win.pressedY = mouse.y;
@@ -2776,7 +2822,8 @@ ShellRoot {
 
         MouseArea {
             anchors.fill: parent
-            onClicked: root.focusWindow(card.modelData)
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            onClicked: mouse => mouse.button === Qt.MiddleButton ? card.modelData.close() : root.focusWindow(card.modelData)
         }
 
         ClippingRectangle {
@@ -2881,22 +2928,7 @@ ShellRoot {
         required property string fileSuffix
         required property bool fileIsDir
 
-        readonly property string suffix: fileSuffix.toLowerCase()
-        readonly property bool picture: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"].includes(suffix)
-
-        function typeIcon(): string {
-            if (fileIsDir)
-                return "folder";
-            if (["mp4", "mkv", "webm", "mov", "avi"].includes(suffix))
-                return "video-x-generic";
-            if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].includes(suffix))
-                return "audio-x-generic";
-            if (["zip", "gz", "xz", "zst", "bz2", "tar", "7z", "rar", "deb", "rpm"].includes(suffix))
-                return "package-x-generic";
-            if (suffix === "pdf")
-                return "application-pdf";
-            return picture ? "image-x-generic" : "text-x-generic";
-        }
+        readonly property bool picture: !fileIsDir && root.isPicture(fileName)
 
         function open(): void {
             if (fileIsDir) {
@@ -2921,7 +2953,7 @@ ShellRoot {
             height: 56
             asynchronous: true
             sourceSize: Qt.size(112, 112)
-            source: item.picture ? root.fileUrl(item.filePath) : Quickshell.iconPath(item.typeIcon(), "text-x-generic")
+            source: item.picture ? root.fileUrl(item.filePath) : Quickshell.iconPath(item.fileIsDir ? "folder" : root.fileIcon(item.fileName), "text-x-generic")
             fillMode: Image.PreserveAspectFit
         }
 
