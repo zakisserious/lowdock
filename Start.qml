@@ -108,6 +108,7 @@ PanelWindow {
         const a = finder.actions[name];
         if (a.twice && sure !== name) {
             sure = name;
+            tip.over = null;
             return;
         }
         dismissed();

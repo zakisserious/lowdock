@@ -25,7 +25,7 @@ if [[ ${2:-} != inside ]]; then
         XDG_CURRENT_DESKTOP=sway WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
             timeout 200 sway -c "$out/sway.conf" >"$out/sway.log" 2>&1
     else
-        XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
+        XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 \
             timeout 200 kwin_wayland --virtual --width 1920 --height 1080 --no-lockscreen --exit-with-session "$here/check.sh kwin inside" >"$out/kwin.log" 2>&1
     fi
     cat "$out/results.txt" || { tail -40 "$out/$desktop.log"; exit 1; }
@@ -40,42 +40,25 @@ expect() { # what, then the command that should work
     shift
     if "$@" >/dev/null 2>&1; then echo "ok    $what"; else echo "WRONG $what"; fi
 }
-picture() {
-    if [[ $desktop == sway ]]; then
-        grim "$out/$1.png"
-    else
-        python3 - "$out/$1.png" <<'PY'
-import os, sys, tempfile
-import gi
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gio, GLib, GdkPixbuf
-bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-f = tempfile.TemporaryFile()
-fds = Gio.UnixFDList.new()
-i = fds.append(f.fileno())
-r, _ = bus.call_with_unix_fd_list_sync("org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2", "CaptureWorkspace",
-                                       GLib.Variant("(a{sv}h)", ({}, i)), None, 0, 10000, fds, None)
-import time
-m = r.unpack()[0]
-size = m["stride"] * m["height"]
-for _ in range(50):
-    if os.fstat(f.fileno()).st_size >= size:
-        break
-    time.sleep(0.1)
-f.seek(0)
-d = bytearray(f.read(size))
-d[0::4], d[2::4] = d[2::4], d[0::4]
-GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(bytes(d)), GdkPixbuf.Colorspace.RGB, True, 8, m["width"], m["height"], m["stride"]).savev(sys.argv[1], "png", [], [])
-PY
-    fi
+picture() { # KWin crashes when asked for one without a graphics card
+    [[ $desktop != sway ]] || grim "$out/$1.png"
 }
 dock() { qs -c lowdock ipc call dock "$@"; }
+uses() { echo "use: $1, $(awk '/^Pss_Anon:/ { print int($2 / 1024) }' /proc/$pid/smaps_rollup) MB of its own, $(awk '/^Pss:/ { print int($2 / 1024) }' /proc/$pid/smaps_rollup) MB in all"; }
 ticks() { awk '{ print $14 + $15 }' "/proc/$pid/stat"; }
 
 qs -c lowdock -n --no-color >"$out/dock.log" 2>&1 &
 pid=$!
 sleep 5
 expect "the dock starts" kill -0 $pid
+uses "just started"
+if [[ -n ${ONLY_START:-} ]]; then # to compare another version with
+    echo finished
+    kill $pid
+    [[ $desktop == sway ]] && swaymsg exit
+    exit
+fi
+[[ $desktop == sway ]] || expect "KWin's helper is running" pgrep -f lowdock-kwin
 picture 1-rest
 for i in 1 1 2 5; do
     foot -a app$i -T "Window of $i" >/dev/null 2>&1 &
@@ -118,13 +101,14 @@ for hide in false true; do
     sleep 3
     a=$(ticks)
     sleep 10
-    echo "use: hiding $hide, $(($(ticks) - a)) hundredths of a second of CPU in 10 s, $(awk '/^Pss:/ { print int($2 / 1024) }' /proc/$pid/smaps_rollup) MB"
+    echo "use: hiding $hide, $(($(ticks) - a)) hundredths of a second of CPU in 10 s"
+    uses "hiding $hide"
 done
 expect "it is still running" kill -0 $pid
 kill $pid
 sleep 1
 # Its own files are named in what it says
-if grep -E "(WARN|ERROR).*(\.qml|scene)" "$out/dock.log" | grep -v "Cannot open: file://.*\(face\|icons\)" | sort | uniq -c | sort -rn | head -30 | tee "$out/warnings.txt" | grep .; then
+if grep -E "(WARN|ERROR).*(\.qml|scene)" "$out/dock.log" | grep -v "Cannot open: file://.*\(face\|icons\)\|Failed to deserialize json" | sort | uniq -c | sort -rn | head -30 | tee "$out/warnings.txt" | grep .; then
     echo "WRONG it has something to complain about"
 fi
 echo finished

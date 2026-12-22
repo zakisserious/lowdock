@@ -22,6 +22,10 @@ jobs:
         desktop: [sway, kwin]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: before
       - name: Install
         run: >
           pacman -Syu --noconfirm --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel jq python
@@ -45,6 +49,10 @@ jobs:
             install -Dm644 -t /usr/share/applications kwin/lowdock-kwin.desktop
           fi
           su tester -c 'XDG_RUNTIME_DIR=/run/user/1000 timeout 300 dbus-run-session ./check.sh ${{ matrix.desktop }}'
+      - name: What it used before
+        run: |
+          mv before /home/tester/before && cp check.sh /home/tester/before/ && chown -R tester /home/tester/before
+          su tester -c 'cd ~/before && ONLY_START=1 XDG_RUNTIME_DIR=/run/user/1000 timeout 60 dbus-run-session ./check.sh ${{ matrix.desktop }}'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

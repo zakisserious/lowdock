@@ -44,7 +44,7 @@ PanelWindow {
 
     color: "transparent"
     implicitWidth: 440
-    implicitHeight: Math.min(content.implicitHeight + 40, (screen?.height ?? 1080) - 80)
+    implicitHeight: Math.min(content.implicitHeight + 40, (screen?.height ?? 1080) - (config.position === "bottom" ? 2 * (dock.margin + dock.pillHeight + 10) : 80))
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "quickshell-dock-settings"
     WlrLayershell.layer: WlrLayer.Overlay
