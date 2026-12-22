@@ -168,6 +168,11 @@ pub fn bounds(h: HWND) -> RECT {
     r
 }
 
+/// With the taskbar away a maximised window fills the screen too, but it still has its frame
+fn maximised(h: HWND) -> bool {
+    unsafe { IsZoomed(h).as_bool() && GetWindowLongPtrW(h, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME).0 != 0 }
+}
+
 fn cloaked(h: HWND) -> bool {
     let mut c = 0u32;
     unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut c as *mut _ as *mut c_void, 4).is_ok() && c != 0 }
@@ -250,7 +255,7 @@ pub fn in_the_way(windows: &[Window], area: &RECT, screen: &RECT) -> (bool, bool
         let r = bounds(w.hwnd());
         over |= r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
         let front = unsafe { GetForegroundWindow() } == w.hwnd();
-        full |= front && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom;
+        full |= front && !maximised(w.hwnd()) && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom;
     }
     (over, full)
 }

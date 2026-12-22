@@ -219,7 +219,7 @@ pub struct Dock {
     hook: Option<HHOOK>,
     hovered: Instant,
 
-    open: bool,
+    pub open: bool,
     pub slide: f32,
     mag: f32,
     cursor: f32,

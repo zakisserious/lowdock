@@ -91,6 +91,11 @@ impl Dock {
         let mut c = Canvas { w, h, px: sheet.pixels() };
         c.clear();
         self.paint(&mut c);
+        if self.open {
+            // Windows lets clicks through where nothing is drawn, and the dock reaches down to the edge
+            let r = self.resting();
+            c.touchable(self.to_window(Rect::new(r.x, r.y, r.w, r.h + self.margin())));
+        }
         self.present(&sheet);
         self.sheet = Some(sheet);
     }

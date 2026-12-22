@@ -239,6 +239,18 @@ impl Canvas<'_> {
         }
     }
 
+    /// Too faint to see, but enough for the pointer to find
+    pub fn touchable(&mut self, r: Rect) {
+        let across = r.x.max(0.0) as usize..((r.x + r.w).max(0.0) as usize).min(self.w);
+        for y in r.y.max(0.0) as usize..((r.y + r.h).max(0.0).ceil() as usize).min(self.h) {
+            for p in &mut self.px[y * self.w..][across.clone()] {
+                if p[3] == 0 {
+                    p[3] = 1;
+                }
+            }
+        }
+    }
+
     pub fn round(&mut self, r: Rect, radius: f32, colour: Colour) {
         self.each(&r, |x, y| {
             let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0) * colour.3;
