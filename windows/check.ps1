@@ -110,11 +110,11 @@ Picture "5-typed"
 At 20 200; Wait-A 1
 
 # A timer, a conversion, and asking twice
-function Type($t) { foreach ($c in $t.ToUpper().ToCharArray()) { [W]::Key([byte][int]$c) } }
-At (Icon 0) $y; Wait-A 0.5; Type "TIMER 5"; Wait-A 0.6; [W]::Key(0x0D); Wait-A 1
-At (Icon 0) $y; Wait-A 0.5; Type "10 KM IN MILES"; Wait-A 0.6
+function Send-Text($t) { foreach ($c in $t.ToUpper().ToCharArray()) { [W]::Key([byte][int]$c) } }
+At (Icon 0) $y; Wait-A 0.5; Send-Text "TIMER 5"; Wait-A 0.6; [W]::Key(0x0D); Wait-A 1
+At (Icon 0) $y; Wait-A 0.5; Send-Text "10 KM IN MILES"; Wait-A 0.6
 Picture "5-convert"
-[W]::Key(0x1B); Wait-A 0.2; Type "RESTART"; Wait-A 0.4; [W]::Key(0x0D); Wait-A 0.6
+[W]::Key(0x1B); Wait-A 0.2; Send-Text "RESTART"; Wait-A 0.4; [W]::Key(0x0D); Wait-A 0.6
 Picture "5-restart"
 [W]::Key(0x1B); [W]::Key(0x1B); Wait-A 0.5; At 20 200; Wait-A 1
 Picture "5-timer"
