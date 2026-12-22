@@ -1,11 +1,11 @@
 //! Drawing the dock, its popups and its settings, and noting what each spot does when clicked.
 
 use crate::{
-    canvas::{Canvas, Colour, Picture, Rect},
+    canvas::{Canvas, Colour, Picture, Rect, both},
     config::{self, PRESETS, Theme},
     desktop::Window,
-    dock::{Dock, Item, Kind, Popup},
-    search,
+    dock::{Dock, Item, Kind, Popup, present},
+    search, tray,
 };
 use std::rc::Rc;
 
@@ -22,6 +22,13 @@ pub enum Do {
     Player,
     File(usize),
     Folder,
+    /// One of those in the Start menu
+    App(usize),
+    Page(crate::dock::start::Page),
+    Place(usize),
+    /// One of search::ACTIONS
+    Power(usize),
+    PcSettings,
     Flip(fn(&mut config::Config) -> &mut bool),
     Login,
     Slide(Slide),
@@ -53,7 +60,7 @@ pub struct Geometry {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Side {
+pub enum Side {
     Left,
     Middle,
 }
@@ -78,7 +85,21 @@ impl Dock {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn say(&mut self, c: &mut Canvas, s: &str, x: f32, y: f32, size: f32, weight: i32, colour: Colour, most: f32, side: Side) -> f32 {
+    /// What stands for something that isn't an app
+    pub fn sign(&mut self, c: &mut Canvas, kind: &Kind, at: Rect, t: &Theme) {
+        match kind {
+            Kind::Timer(_) => dial(c, at, 1.0, t),
+            Kind::Do(_) => power(c, at, t),
+            Kind::Answer(_) => {
+                c.round(at.grown(-2.0 * self.scale), at.w * 0.24, t.accent);
+                let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
+                self.say(c, "=", at.x + at.w / 2.0, at.y + at.h / 2.0, at.w * 0.6 / self.scale, 600, on, at.w, Side::Middle);
+            }
+            _ => magnifier(c, at, t.muted),
+        }
+    }
+
+    pub fn say(&mut self, c: &mut Canvas, s: &str, x: f32, y: f32, size: f32, weight: i32, colour: Colour, most: f32, side: Side) -> f32 {
         let ink = self.words.within(s, size * self.scale, weight, most);
         let left = if side == Side::Middle { x - ink.w as f32 / 2.0 } else { x };
         c.ink(&ink, left, y - ink.h as f32 / 2.0, colour);
@@ -102,15 +123,19 @@ impl Dock {
         self.dirty = false;
         let Some(mut sheet) = self.sheet.take() else { return };
         let (w, h) = (sheet.w, sheet.h);
-        let mut c = Canvas { w, h, px: sheet.pixels() };
-        c.clear();
+        let was = sheet.used;
+        let mut c = Canvas::new(w, h, sheet.pixels(), was);
         self.paint(&mut c);
         if self.open {
             // Windows lets clicks through where nothing is drawn, and the dock reaches down to the edge
             let r = self.resting();
             c.touchable(self.to_window(Rect::new(r.x, r.y, r.w, r.h + self.margin())));
         }
-        self.present(&sheet);
+        let used = c.used;
+        sheet.used = used;
+        // Only what may look different goes to Windows, as the window is much larger than the dock
+        let all = std::mem::replace(&mut self.shown_at, Some(self.at)) != Some(self.at);
+        present(self.hwnd, &sheet, self.at, (!all).then(|| both(was, used)));
         self.sheet = Some(sheet);
     }
 
@@ -125,7 +150,19 @@ impl Dock {
         let foot = pill.y + pill.h - 14.0 * s;
         let glass = self.config.glass;
         let solid = if glass { 0.8 } else { self.config.alpha() };
-        self.slab(c, self.to_window(pill), 22.0, t.surface, self.config.alpha(), solid);
+        let r = self.to_window(pill);
+        let key = [r.x, r.y, r.w, r.h, t.surface.0, t.surface.1, t.surface.2, self.config.alpha()];
+        // Bending what is behind is most of the work, and seldom changes
+        let kept = self.kept.take().filter(|k| glass && self.behind.is_some() && k.0 == key);
+        if let Some(k) = kept {
+            c.paste(&k.1);
+            self.kept = Some(k);
+        } else {
+            self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
+            if glass && self.behind.is_some() && self.mag == 0.0 && self.slide >= 1.0 {
+                self.kept = Some((key, c.copy(&r.grown(22.0 * s))));
+            }
+        }
 
         self.hits.clear();
         for (i, item) in self.items.clone().iter().enumerate() {
@@ -183,6 +220,7 @@ impl Dock {
         }
         let playing = self.playing();
         match &item.kind {
+            Kind::Start => start(c, at, t.accent),
             Kind::Search | Kind::Web(_) => magnifier(c, at, t.muted),
             Kind::Timer(_) | Kind::Countdown => {
                 let (left, all) = self.countdown.map_or((1.0, 1.0), |c| (c.left(), c.length as f32));
@@ -236,6 +274,24 @@ impl Dock {
                 }
             }
         }
+        // What the app would show on the taskbar: how far something is, and how many are unread
+        let badge = |f: fn(&tray::Badge) -> bool| item.windows.iter().filter_map(|w| self.badges.get(&w.handle)).find(|b| f(b)).cloned();
+        if let Some(b) = badge(|b| b.state > 0) {
+            let r = Rect::new(at.x + size * 0.08, at.y + size - 7.0 * s, size * 0.84, 6.0 * s);
+            let colour = match b.state {
+                4 => t.badge,
+                8 => t.muted,
+                _ => t.accent,
+            };
+            c.round(r, 3.0 * s, t.surface.alpha(0.85));
+            // Without saying how far it is, it only says that it's busy
+            let (part, k) = if b.state == 1 { (1.0, 0.5) } else { (b.part, 1.0) };
+            c.round(Rect::new(r.x + s, r.y + s, ((r.w - 2.0 * s) * part).max(4.0 * s), 4.0 * s), 2.0 * s, colour.alpha(k));
+        }
+        if let Some(p) = badge(|b| b.picture.is_some()).and_then(|b| b.picture) {
+            let wide = (size * 0.42).max(14.0 * s);
+            c.picture(&p, Rect::new(at.x + size - wide + 3.0 * s, at.y - 3.0 * s, wide, wide), 1.0);
+        }
         if !item.windows.is_empty() {
             let active = item.windows.iter().any(|w| w.handle == self.front);
             let wanted = self.wanting.iter().any(|h| item.windows.iter().any(|w| w.handle == *h));
@@ -268,13 +324,13 @@ impl Dock {
     }
 
     /// Where a popup of this size goes, in window coordinates
-    fn popup_at(&self, across: f32, tall: f32, foot: f32, along: f32) -> Rect {
+    pub fn popup_at(&self, across: f32, tall: f32, foot: f32, along: f32) -> Rect {
         let (fw, fh) = if self.sideways() { (tall, across) } else { (across, tall) };
         let x = (along - fw / 2.0).min(self.length() - fw).max(0.0);
         self.to_window(Rect::new(x, foot - self.icon() * self.config.scale() - fh - 6.0 * self.scale, fw, fh))
     }
 
-    fn over(&self, r: &Rect) -> bool {
+    pub fn over(&self, r: &Rect) -> bool {
         r.holds(self.pointer.0, self.pointer.1)
     }
 
@@ -347,6 +403,7 @@ impl Dock {
                 hits.push((at, Do::Folder));
                 r
             }
+            Popup::Start(m) => self.draw_start(c, m, foot, t, &mut hits),
             Popup::Preview { key, along } if key == "&media" => self.draw_media(c, foot, *along, t, &mut hits),
             Popup::Preview { key, along } => {
                 let windows: Vec<Window> = self.items.iter().find(|i| i.key() == *key).map(|i| i.windows.clone()).unwrap_or_default();
@@ -569,7 +626,12 @@ impl Dock {
             button!(Rect { y, ..third(i) }, name, cf.position == key, Do::Position(key));
         }
         y += 38.0 * s;
+        toggle!("Show it on every screen", cf.every_screen, true, Do::Flip(|c| &mut c.every_screen));
+        toggle!("Only show apps on the screen they are on", cf.own_windows, cf.every_screen, Do::Flip(|c| &mut c.own_windows));
         toggle!("Preview windows when resting on an app", cf.previews, true, Do::Flip(|c| &mut c.previews));
+        toggle!("Show the Start button", cf.start, cf.replace_taskbar, Do::Flip(|c| &mut c.start));
+        toggle!("Use lowdock's own Start menu", cf.start_menu, cf.replace_taskbar && cf.start, Do::Flip(|c| &mut c.start_menu));
+        toggle!("Open it with the Windows key", cf.start_key, cf.replace_taskbar && cf.start && cf.start_menu, Do::Flip(|c| &mut c.start_key));
         toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
         toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
@@ -664,6 +726,15 @@ fn power(c: &mut Canvas, r: Rect, t: &Theme) {
     };
     (0..24).for_each(|n| c.line(at(n), at(n + 1), 3.6 * k, ink));
     c.line((x, y - 13.0 * k), (x, y - 3.0 * k), 3.6 * k, ink);
+}
+
+/// Four panes
+fn start(c: &mut Canvas, r: Rect, ink: Colour) {
+    let (pane, gap) = (r.w * 0.34, r.w * 0.06);
+    let from = (r.w - pane * 2.0 - gap) / 2.0;
+    for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        c.round(Rect::new(r.x + from + i * (pane + gap), r.y + from + j * (pane + gap), pane, pane), r.w * 0.05, ink);
+    }
 }
 
 fn magnifier(c: &mut Canvas, r: Rect, ink: Colour) {
