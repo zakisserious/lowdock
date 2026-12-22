@@ -144,6 +144,7 @@ impl Row {
             Act::Pin(_) => '\u{e718}',
             Act::Mute(_) => '\u{e74f}',
             Act::Login(_) => '\u{e7e8}',
+            Act::AtLogin(yes) => if *yes { '\u{e73e}' } else { '\u{e711}' },
             Act::Never(_) => '\u{e8f8}',
             Act::Hide(_) => '\u{e921}',
             Act::Show(_) => '\u{e7b3}',
@@ -198,6 +199,8 @@ enum Act {
     Pin(App),
     Unpin(String),
     Login(String),
+    /// The answer to whether the dock itself starts with Windows
+    AtLogin(bool),
     Never(String),
     Hide(Vec<Window>),
     Show(Item),
@@ -355,6 +358,8 @@ pub struct Dock {
     /// The cover the colours came from, and its hue
     pub cover: RefCell<Option<(Arc<Picture>, Option<f32>)>>,
     pub at_login: bool,
+    /// Until when to wait with asking about that, if it's still to be asked
+    ask_login: Option<Instant>,
     start_apps: bool,
 
     media: Media,
@@ -1093,6 +1098,7 @@ impl Dock {
                 }
             }
         }
+        self.ask_login();
         let placed = desktop::placed(&self.windows);
         let screens = desktop::screens();
         self.one_screen = screens.len() < 2;
@@ -1797,6 +1803,23 @@ impl Dock {
 
     // ---- Menus ----
 
+    /// Asks once whether to start with Windows, as otherwise the dock is gone after a restart and nothing says why.
+    /// Not over a game or a film, nor while the dock is in use. Closed without an answer, it's asked at the next start.
+    fn ask_login(&mut self) {
+        if self.ask_login.is_none_or(|t| Instant::now() < t) || self.popup_open() || self.keys || self.panel.is_some() || self.hovering || self.press.is_some() || self.drag.is_some() {
+            return;
+        }
+        if desktop::screens().iter().any(|s| s.0 == self.screen && self.blocked(s).1) {
+            return;
+        }
+        self.ask_login = None;
+        self.show();
+        let r = self.resting();
+        let rows = vec![Row { heading: true, ..row("Start lowdock when you sign in?", Act::Nothing) }, row("Yes", Act::AtLogin(true)), row("Not Now", Act::AtLogin(false))];
+        self.popup = Popup::Menu { rows, along: r.x + r.w / 2.0, chosen: None };
+        self.dirty = true;
+    }
+
     fn open_menu(&mut self, i: Option<usize>) {
         let rows = self.menu_for(i);
         let along = i.map_or(self.laid(self.pointer).0, |i| self.middle(i));
@@ -2061,6 +2084,14 @@ impl Dock {
                     desktop::start_at_login(true);
                     self.at_login = true;
                 }
+                self.changed();
+            }
+            Act::AtLogin(yes) => {
+                if yes {
+                    desktop::start_at_login(true);
+                    self.at_login = true;
+                }
+                self.config.asked_login = true;
                 self.changed();
             }
             Act::Never(p) => {
@@ -2954,8 +2985,13 @@ pub fn run() -> Result<()> {
         let pins = config.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
         let used = std::fs::read_to_string(desktop::config_dir().join("used.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let now = Instant::now();
+        let at_login = desktop::starts_at_login();
+        if at_login {
+            desktop::start_at_login(true); // from where it is now, as it may have been moved or replaced
+        }
         let mut dock = Dock {
             hwnd,
+            ask_login: (!at_login && !config.asked_login).then_some(now + Duration::from_secs(2)),
             config,
             scale: 1.0,
             screen: RECT::default(),
@@ -2984,7 +3020,7 @@ pub fn run() -> Result<()> {
             drives,
             raised: false,
             cover: RefCell::new(None),
-            at_login: desktop::starts_at_login(),
+            at_login,
             start_apps: args.iter().any(|a| a == "--login"),
             media: Media::start(),
             sounds: Sounds::start(),
