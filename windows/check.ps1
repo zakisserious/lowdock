@@ -16,6 +16,12 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
     public struct P { public int X, Y; }
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+    public static string Name(IntPtr h) { var s = new System.Text.StringBuilder(200); GetClassName(h, s, 200); uint pid; GetWindowThreadProcessId(h, out pid); R r; GetWindowRect(h, out r);
+        string p = "?"; try { p = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+        return s + " of " + p + " " + r.L + "," + r.T + "-" + r.Rt + "," + r.B + " style " + GetWindowLongPtr(h, -20).ToInt64().ToString("x"); }
     public static IntPtr Under(int x, int y) { P p; p.X = x; p.Y = y; return WindowFromPoint(p); }
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -142,7 +148,9 @@ Picture "7-clock"
 # The arrow opens a drawer with the tray icons, which makes the window taller
 $tall = $r.B - $r.T
 for ($x = $r.Rt - 215; $x -lt $r.Rt - 150; $x += 12) {
-    At $x ($r.B - 46); [W]::Click($false); Wait-A 0.6
+    At $x ($r.B - 46); $over = [W]::Name([W]::Under($x, ($r.B - 46))); [W]::Click($false); Wait-A 0.6
+    $c = [System.Windows.Forms.Cursor]::Position
+    "arrow: over $over, in front $([W]::Name([W]::GetForegroundWindow())), pointer $($c.X),$($c.Y), wanted $x,$($r.B - 46)"
     $q = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$q)
     "arrow: click at $($r.Rt - $x) from the right, $tall -> $($q.B - $q.T)"
     if ($q.B - $q.T -gt $tall) { break }
