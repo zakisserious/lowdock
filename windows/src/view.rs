@@ -18,6 +18,8 @@ pub enum Do {
     Previous,
     Toggle,
     Next,
+    /// Previous, play or pause, or next, for the player with this name
+    Play(String, usize),
     Seek,
     Player,
     File(usize),
@@ -138,8 +140,62 @@ impl Dock {
         c.ink(ink, r.x + (r.w - ink.w as f32) / 2.0, r.y + (r.h - ink.h as f32) / 2.0, t.text);
     }
 
+    /// Only the bars, over what was behind them
+    pub fn move_bars(&mut self) {
+        let (Some(at), Some(mut sheet)) = (self.bars_at.take(), self.sheet.take()) else { return };
+        let (w, h) = (sheet.w, sheet.h);
+        let mut c = Canvas::new(w, h, sheet.pixels(), crate::canvas::UNUSED);
+        c.paste(&at.1);
+        self.paint_bars(&mut c, &at.0, &self.bars, at.2);
+        let used = c.used;
+        present(self.hwnd, &sheet, self.at, Some(used));
+        (self.bars_at, self.sheet) = (Some(at), Some(sheet));
+    }
+
+    fn paint_bars(&self, c: &mut Canvas, r: &Rect, bars: &[f32; crate::wave::BARS], ink: Colour) {
+        let n = bars.len() as f32;
+        let each = r.w / n;
+        let wide = (each * 0.62).max(1.5);
+        for (i, v) in bars.iter().enumerate() {
+            let tall = (r.h * v).max(wide.min(3.0 * self.scale));
+            c.round(Rect::new(r.x + each * i as f32 + (each - wide) / 2.0, r.y + r.h - tall, wide, tall), wide / 2.0, ink.alpha(0.55 + 0.45 * v));
+        }
+    }
+
+    /// Bars that move with what is heard, from when they are drawn until the popup goes
+    fn wave(&mut self, c: &mut Canvas, r: Rect, t: &Theme) {
+        self.bars_at = Some((r, c.copy(&r.grown(1.0)), t.accent));
+        self.paint_bars(c, &r, &self.bars, t.accent);
+    }
+
+    /// Previous, play or pause, and next
+    fn control(&self, c: &mut Canvas, b: Rect, k: usize, playing: bool, can: bool, t: &Theme) {
+        let s = self.scale;
+        if can && self.over(&b) {
+            c.round(b, 9.0 * s, t.text.alpha(0.14));
+        }
+        let ink = t.text.alpha(if can { 1.0 } else { 0.35 });
+        let (mx, my) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+        match k {
+            0 => {
+                c.arrow(mx + 6.0 * s, my - 6.0 * s, -10.0 * s, 12.0 * s, ink);
+                c.round(Rect::new(mx - 7.0 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
+            }
+            1 if playing => {
+                c.round(Rect::new(mx - 5.0 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
+                c.round(Rect::new(mx + 1.4 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
+            }
+            1 => c.arrow(mx - 4.0 * s, my - 6.0 * s, 11.0 * s, 12.0 * s, ink),
+            _ => {
+                c.arrow(mx - 6.0 * s, my - 6.0 * s, 10.0 * s, 12.0 * s, ink);
+                c.round(Rect::new(mx + 4.4 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
+            }
+        }
+    }
+
     pub fn draw(&mut self) {
         self.dirty = false;
+        self.bars_at = None;
         let Some(mut sheet) = self.sheet.take() else { return };
         let (w, h) = (sheet.w, sheet.h);
         let was = sheet.used;
@@ -473,7 +529,9 @@ impl Dock {
                     })
                     .collect();
                 let across = cards.iter().map(|k| k.4).sum::<f32>() + 12.0 * s;
-                let r = self.popup_at(across, high + 56.0 * s, foot, *along);
+                // Its controls, if it plays something
+                let player = self.media_of(key);
+                let r = self.popup_at(across, high + if player.is_some() { 92.0 } else { 56.0 } * s, foot, *along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
                 let mut x = r.x + 6.0 * s;
                 for (w, p, wide, tall, all) in cards {
@@ -506,6 +564,29 @@ impl Dock {
                     }
                     x += all;
                 }
+                if let Some(p) = player {
+                    let shown: Vec<usize> = (0..3).filter(|k| *k == 1 || p.can[*k]).collect();
+                    let wide = shown.len() as f32 * 36.0 * s;
+                    let free = r.w - 32.0 * s - wide;
+                    let bars = if self.config.visualizer { (free - 10.0 * s).min(130.0 * s) } else { 0.0 };
+                    let y = r.y + high + 53.0 * s;
+                    // The bars and the buttons together, in the middle. They stay where they are when it is paused,
+                    // so that the same place starts it again.
+                    let mut x = r.x + (r.w - wide - if bars > 0.0 { bars + 10.0 * s } else { 0.0 }) / 2.0;
+                    if bars > 0.0 {
+                        let at = Rect::new(x, y - 1.0 * s, bars, 21.0 * s);
+                        if p.playing { self.wave(c, at, t) } else { self.paint_bars(c, &at, &Default::default(), t.muted) }
+                        x += bars + 10.0 * s;
+                    }
+                    for k in shown {
+                        let b = Rect::new(x, y, 34.0 * s, 28.0 * s);
+                        self.control(c, b, k, p.playing, p.can[k], t);
+                        if p.can[k] {
+                            hits.push((b, Do::Play(p.app.clone(), k)));
+                        }
+                        x += 36.0 * s;
+                    }
+                }
                 r
             }
         };
@@ -534,30 +615,13 @@ impl Dock {
         self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, t.muted, most, Side::Left);
         for (k, what) in [Do::Previous, Do::Toggle, Do::Next].into_iter().enumerate() {
             let b = Rect::new(x + (100.0 + k as f32 * 36.0) * s, y + 46.0 * s, 34.0 * s, 28.0 * s);
-            let can = p.can[k];
-            if can && self.over(&b) {
-                c.round(b, 9.0 * s, t.text.alpha(0.14));
-            }
-            let ink = t.text.alpha(if can { 1.0 } else { 0.35 });
-            let (mx, my) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
-            match k {
-                0 => {
-                    c.arrow(mx + 6.0 * s, my - 6.0 * s, -10.0 * s, 12.0 * s, ink);
-                    c.round(Rect::new(mx - 7.0 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
-                }
-                1 if p.playing => {
-                    c.round(Rect::new(mx - 5.0 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
-                    c.round(Rect::new(mx + 1.4 * s, my - 6.0 * s, 3.6 * s, 12.0 * s), 0.0, ink);
-                }
-                1 => c.arrow(mx - 4.0 * s, my - 6.0 * s, 11.0 * s, 12.0 * s, ink),
-                _ => {
-                    c.arrow(mx - 6.0 * s, my - 6.0 * s, 10.0 * s, 12.0 * s, ink);
-                    c.round(Rect::new(mx + 4.4 * s, my - 6.0 * s, 2.6 * s, 12.0 * s), 0.0, ink);
-                }
-            }
-            if can {
+            self.control(c, b, k, p.playing, p.can[k], t);
+            if p.can[k] {
                 hits.push((b, what));
             }
+        }
+        if p.playing && self.config.visualizer {
+            self.wave(c, Rect::new(x + 218.0 * s, y + 45.0 * s, 100.0 * s, 21.0 * s), t);
         }
         if p.length > 0.0 {
             let bar = Rect::new(tx, y + 79.0 * s, 210.0 * s, 4.0 * s);
@@ -686,6 +750,7 @@ impl Dock {
         toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
         toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
+        toggle!("Move bars with the sound in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
         toggle!("Take colors from the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
         toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));

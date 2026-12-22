@@ -21,6 +21,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
+- **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
+  next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
 - **Window previews.** Rest on a running app to see its windows live, then click one to go to it, or middle click to close it.
@@ -188,6 +190,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `musicColors` | Take the colors of what's playing from its cover. Off to begin with |
 | `searchFiles` | Find files when searching: in Desktop, Documents, Downloads, Pictures, Music and Videos, by name |
 | `media` | Show what's playing |
+| `visualizer` | Move bars with the sound in previews |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |

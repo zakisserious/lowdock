@@ -355,6 +355,45 @@ foreach ($hide in $true, $false) {
     Stop-Process $dock; Wait-A 1.5
 }
 
+# What plays is paused from the preview of its window, and so are the next and the one before. A window of
+# Windows PowerShell stands in for a music player: it has a list of three, and writes down what it is doing.
+$tune = "$env:TEMP/tune.wav"; $said = "$env:TEMP/player.txt"
+$sound = New-Object byte[] (8000 * 90); for ($i = 0; $i -lt $sound.Length; $i++) { $sound[$i] = 128 + 6 * [math]::Sign([math]::Sin($i * 0.35)) }
+$w = New-Object IO.BinaryWriter ([IO.File]::Create($tune)); $w.Write([Text.Encoding]::ASCII.GetBytes("RIFF")); $w.Write([int](36 + $sound.Length)); $w.Write([Text.Encoding]::ASCII.GetBytes("WAVEfmt "))
+$w.Write([int]16); $w.Write([int16]1); $w.Write([int16]1); $w.Write([int]8000); $w.Write([int]8000); $w.Write([int16]1); $w.Write([int16]8); $w.Write([Text.Encoding]::ASCII.GetBytes("data")); $w.Write([int]$sound.Length); $w.Write($sound); $w.Close()
+@'
+Add-Type -AssemblyName System.Windows.Forms
+foreach ($t in "MediaPlayer", "MediaPlaybackList", "MediaPlaybackItem") { $null = Invoke-Expression "[Windows.Media.Playback.$t, Windows.Media, ContentType = WindowsRuntime]" }
+$null = [Windows.Media.Core.MediaSource, Windows.Media, ContentType = WindowsRuntime]
+$list = New-Object Windows.Media.Playback.MediaPlaybackList
+$add = [Collections.Generic.ICollection[Windows.Media.Playback.MediaPlaybackItem]].GetMethod("Add")
+foreach ($n in "One", "Two", "Three") {
+    $i = New-Object Windows.Media.Playback.MediaPlaybackItem ([Windows.Media.Core.MediaSource]::CreateFromUri([Uri]("file:///" + "$env:TEMP/tune.wav".Replace("\", "/"))))
+    $p = $i.GetDisplayProperties(); $p.Type = "Music"; $p.MusicProperties.Title = "Song $n"; $i.ApplyDisplayProperties($p); [void]$add.Invoke($list.Items, @($i))
+}
+$player = New-Object Windows.Media.Playback.MediaPlayer; $player.Source = $list; $player.Play()
+$f = New-Object Windows.Forms.Form; $f.Text = "Test player"; $f.StartPosition = "Manual"; $f.Left = 200; $f.Top = 60; $f.Width = 640; $f.Height = 360; $f.BackColor = "MidnightBlue"
+$t = New-Object Windows.Forms.Timer; $t.Interval = 200; $t.add_Tick({ "$($player.PlaybackSession.PlaybackState) $($list.CurrentItemIndex)" | Set-Content "$env:TEMP/player.txt" }); $t.Start()
+[Windows.Forms.Application]::Run($f)
+'@ | Set-Content "$env:TEMP/player.ps1"
+$shell = "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+$before = Get-Content $settings -Raw
+$j = $before | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j.pinned = @([pscustomobject]@{ name = "Test player"; path = $shell }) + @($j.pinned); $j.ignored = @($j.ignored | Where-Object { $_ -ne $shell.ToLower() })
+$j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$s = 1
+$play = Start-Process $shell -ArgumentList "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "$env:TEMP\player.ps1" -PassThru
+Wait-A 5; "player: $(Get-Content $said)"
+$dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
+function Said { "$(Get-Content $said -ErrorAction SilentlyContinue)" }
+function Open-Preview { $p = Spot 0; At $p[0] $p[1]; Wait-A 1.5; $script:px = $p[0]; $script:py = [int]((Box).Y + 4 - 0.6 * (Box).Icon - 16); At $px ($py - 50) }
+function Press-It($along, $name) { At ($px + 69 + $along) $py; Picture "m-$name"; [W]::Click($false); Wait-A 1.5; $now = Said; Write-Host "media: $name, $now"; $now }
+Open-Preview; Picture "m-preview"
+Expect "the preview's button pauses" ((Press-It 0 "pause")[-1] -eq "Paused 0")
+Expect "and in the same place plays it again" ((Press-It 0 "play")[-1] -eq "Playing 0")
+Expect "the next" ((Press-It 36 "next")[-1] -eq "Playing 1")
+Expect "and the one before" ((Press-It -36 "back")[-1] -eq "Playing 0")
+Away; Stop-Process $dock, $play; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
+
 # Whether to start with Windows is asked until it's answered, and that follows the program when it moves
 $run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"
 function At-Login { (Get-ItemProperty $run -ErrorAction SilentlyContinue).lowdock }

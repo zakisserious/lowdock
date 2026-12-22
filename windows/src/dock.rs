@@ -324,6 +324,11 @@ pub struct Panel {
 pub struct Dock {
     pub hwnd: HWND,
     pub config: Config,
+    /// The sound of the preview with this key, and when its bars last moved
+    wave: Option<(String, crate::wave::Wave, Instant)>,
+    pub bars: [f32; crate::wave::BARS],
+    /// Where the bars are, and what is behind them
+    pub bars_at: Option<(Rect, (usize, usize, Picture), Colour)>,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -632,6 +637,12 @@ impl Dock {
 
     pub fn playing(&self) -> Option<Playing> {
         self.media.now.lock().unwrap().clone()
+    }
+
+    /// What the app with this key plays, or has paused
+    pub fn media_of(&self, key: &str) -> Option<Playing> {
+        let program = &self.items.iter().find(|i| i.kind == Kind::App && i.key() == key)?.app.program;
+        self.media.of(program).filter(|p| p.can[1])
     }
 
     pub fn loudness(&self, item: &Item) -> Option<(f32, bool)> {
@@ -1027,7 +1038,9 @@ impl Dock {
         if moved {
             self.place(None);
         }
-        self.media.want(self.config.media);
+        let near = self.open && (self.hovering || matches!(self.popup, Popup::Preview { .. }));
+        self.media.want(self.config.media || near && self.config.previews);
+        self.media.look_closer(near && self.config.previews);
         let host = self.config.replace_taskbar;
         if host != self.tray.is_some() {
             self.tray = host.then(Tray::start);
@@ -1516,6 +1529,7 @@ impl Dock {
             }
             self.draw_status();
         }
+        self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
         let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open;
@@ -2138,11 +2152,43 @@ impl Dock {
         }
     }
 
+    /// Starts and stops listening, and moves the bars. The rest of the dock is left as it is for that.
+    fn follow_wave(&mut self) {
+        let key = match &self.popup {
+            Popup::Preview { key, .. } if self.config.visualizer && self.bars_at.is_some() => key.clone(),
+            _ => {
+                self.wave = None;
+                self.bars = Default::default();
+                return;
+            }
+        };
+        if self.wave.as_ref().is_none_or(|w| w.0 != key) {
+            let w = if key == "&media" {
+                self.playing().and_then(|p| self.windows.iter().find(|w| media::plays(&p.app.to_lowercase(), &w.program)))
+            } else {
+                self.items.iter().find(|i| i.key() == key).and_then(|i| i.windows.first())
+            };
+            let pid = w.and_then(|w| {
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(w.hwnd(), Some(&mut pid)) };
+                (pid != 0).then_some(pid)
+            });
+            self.wave = Some((key, crate::wave::Wave::of(pid), Instant::now()));
+        }
+        let Some(wave) = self.wave.as_mut().filter(|w| w.2.elapsed() > Duration::from_millis(30)) else { return };
+        wave.2 = Instant::now();
+        let now = *wave.1.now.lock().unwrap();
+        if now == self.bars {
+            return;
+        }
+        self.bars = now;
+        self.move_bars();
+    }
+
     fn go_to_player(&mut self) {
         let Some(p) = self.playing() else { return };
         let id = p.app.to_lowercase();
-        let stem = id.rsplit('\\').next().unwrap_or(&id).split(['.', '!', '_']).next().unwrap_or(&id).to_string();
-        let w = self.windows.iter().find(|w| w.program.contains(&id)).or_else(|| self.windows.iter().find(|w| w.program.rsplit('\\').next().is_some_and(|n| n.contains(&stem))));
+        let w = self.windows.iter().find(|w| media::plays(&id, &w.program));
         match w {
             Some(w) => desktop::go_to(w),
             None if id.contains('!') => desktop::open(&format!("shell:AppsFolder\\{}", p.app)),
@@ -2323,6 +2369,10 @@ impl Dock {
             Do::Close(w) => unsafe {
                 let _ = PostMessageW(Some(w.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
+            Do::Play(app, k) => {
+                let a = [media::Ask::Previous, media::Ask::Toggle, media::Ask::Next].into_iter().nth(k).unwrap_or(media::Ask::Toggle);
+                self.media.ask_of(app, a);
+            }
             Do::Previous => self.media.ask(media::Ask::Previous),
             Do::Toggle => self.media.ask(media::Ask::Toggle),
             Do::Next => self.media.ask(media::Ask::Next),
@@ -3008,6 +3058,9 @@ pub fn run() -> Result<()> {
             hwnd,
             ask_login: (!at_login && !config.asked_login).then_some(now + Duration::from_secs(2)),
             config,
+            wave: None,
+            bars: Default::default(),
+            bars_at: None,
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),

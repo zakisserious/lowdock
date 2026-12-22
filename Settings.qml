@@ -195,6 +195,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Move bars with the sound in previews"
+                    on: panel.config.visualizer
+                    onToggled: panel.shell.set("visualizer", !on)
+                }
+
+                Toggle {
                     label: "Take colors from the music"
                     on: panel.config.musicColors
                     onToggled: panel.shell.set("musicColors", !on)

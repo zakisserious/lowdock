@@ -32,6 +32,7 @@ mod tray;
 mod updates;
 #[cfg(windows)]
 mod view;
+mod wave;
 mod search;
 
 fn main() {
