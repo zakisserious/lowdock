@@ -191,6 +191,18 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Take colors from the music"
+                    on: panel.config.musicColors
+                    onToggled: panel.shell.set("musicColors", !on)
+                }
+
+                Toggle {
+                    label: "Show USB drives"
+                    on: panel.config.drives
+                    onToggled: panel.shell.set("drives", !on)
+                }
+
+                Toggle {
                     label: "Mark apps that are playing sound"
                     on: panel.config.sounds
                     onToggled: panel.shell.set("sounds", !on)

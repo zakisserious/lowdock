@@ -120,6 +120,7 @@ ShellRoot {
         const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windowsByApp[id]);
         const running = Object.keys(windowsByApp).filter(id => !pinned.includes(id));
         const places = config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home));
+        places.push(...drives.ids);
         if (config.trash)
             places.push("@trash");
         if (config.media && player)
@@ -155,6 +156,8 @@ ShellRoot {
             return `Search the web for \u201c${id.slice(1)}\u201d`;
         if (id[0] === "%")
             return id.split("/").pop();
+        if (id[0] === "^")
+            return drives.busy[id] ? `Ejecting ${drives.all[id]?.name}\u2026` : drives.all[id]?.name ?? "";
         if (id === "@trash")
             return "Trash";
         return isPlace(id) ? id.split("/").pop() || "/" : entryFor(id)?.name ?? id;
@@ -189,6 +192,8 @@ ShellRoot {
             return Quickshell.iconPath("system-search", "web-browser");
         if (id[0] === "%")
             return isPicture(id) ? fileUrl(id.slice(1)) : Quickshell.iconPath(fileIcon(id), "text-x-generic");
+        if (id[0] === "^")
+            return Quickshell.iconPath("drive-removable-media", "drive-harddisk");
         if (id === "@trash")
             return Qt.resolvedUrl(trashFiles.count ? "trash-full.svg" : "trash.svg").toString();
         if (isPlace(id))
@@ -203,6 +208,13 @@ ShellRoot {
     }
 
     // ---- Search, sound and what's playing ----
+
+    Drives {
+        id: drives
+
+        on: config.drives
+        onOpened: path => root.openFolder(root.fileUrl(path))
+    }
 
     Search {
         id: finder
@@ -477,6 +489,11 @@ ShellRoot {
             hide();
             return;
         }
+        if (id[0] === "^") {
+            drives.open(id);
+            hide();
+            return;
+        }
         const titled = finder.query ? finder.titled(id) : null;
         if (id === "@trash") {
             openFolder("trash:///");
@@ -575,7 +592,7 @@ ShellRoot {
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
         const paths = files.map(u => decodeURIComponent(u.slice(7)));
-        if (!files.length || isDivider(id) || /^[&=?!%]/.test(id))
+        if (!files.length || isDivider(id) || /^[&=?!%^]/.test(id))
             return;
         if (id === "@trash")
             Quickshell.execDetached(["gio", "trash", "--", ...paths]);
@@ -701,6 +718,13 @@ ShellRoot {
             return [{ text: "Stop the Timer", run: () => timers.stop() }, { text: "One More Minute", run: () => timers.start(Math.max(0, timers.left) + 60) }];
         if (id[0] === "!")
             return [{ text: nameOf(id), run: () => activate(id, false) }];
+        if (id[0] === "^")
+            return [
+                { text: "Open", run: () => activate(id, false) },
+                { text: "Eject", run: () => drives.eject(id) },
+                {},
+                { text: "Don't Show Drives", run: () => set("drives", false) }
+            ];
         if (id[0] === "%")
             return [
                 { text: "Open", run: () => activate(id, false) },
@@ -842,7 +866,7 @@ ShellRoot {
 
         // The first app is 1. Folders, the trash and the like aren't counted
         function app(n: int): void {
-            const id = root.slots.filter(s => !root.isDivider(s) && !/^[@&=?!%]/.test(s))[n - 1];
+            const id = root.slots.filter(s => !root.isDivider(s) && !/^[@&=?!%^]/.test(s))[n - 1];
             if (id)
                 root.activate(id, false);
         }
@@ -1156,6 +1180,8 @@ ShellRoot {
             property string terminal: "foot" // for apps that run in a terminal
             property list<string> folders: ["~/Downloads"]
             property bool trash: true
+            property bool drives: true // USB sticks and the like, while they are in
+            property bool musicColors: false // takes the colours of what's playing from its cover
             property bool search: true // a button for it, beside the folders
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
@@ -1212,6 +1238,7 @@ ShellRoot {
         property var file: null // colors.json, written by matugen or anything else
         property var caelestia: null
         property var pywal: null
+        readonly property var music: quantizer.art && quantizer.colors.length ? fromCover(quantizer.colors) : null
         property real caelestiaAlpha: 1
         readonly property real alpha: Math.max(0, Math.min(1, config.opacity ?? caelestiaAlpha))
 
@@ -1226,7 +1253,7 @@ ShellRoot {
 
         // First source that has a usable value for this colour
         function pick(name: string): color {
-            for (const source of [config.colors, file, caelestia, pywal]) {
+            for (const source of [config.musicColors ? music : null, config.colors, file, caelestia, pywal]) {
                 const value = source?.[name];
                 try {
                     if (value)
@@ -1256,6 +1283,17 @@ ShellRoot {
             return out;
         }
 
+        // The cover's strongest colour, made dark enough to read on and light enough to be seen
+        function fromCover(found: var): var {
+            const best = [...found].sort((a, b) => b.hslSaturation * (1 - Math.abs(b.hslLightness * 2 - 1)) - a.hslSaturation * (1 - Math.abs(a.hslLightness * 2 - 1)))[0];
+            if (!best)
+                return null;
+            const strength = best.hslSaturation * (1 - Math.abs(best.hslLightness * 2 - 1));
+            const grey = strength < 0.08; // black and white covers
+            const shade = (most, light) => Qt.hsla(Math.max(0, best.hslHue), grey ? 0 : Math.min(most, best.hslSaturation), light, 1);
+            return { surface: shade(0.4, 0.12), raised: shade(0.35, 0.19), text: shade(0.5, 0.93), muted: shade(0.2, 0.62), line: shade(0.3, 0.31), accent: shade(0.9, 0.76) };
+        }
+
         function fromPywal(w: var): var {
             const bg = Qt.color(w.special.background);
             const fg = Qt.color(w.special.foreground);
@@ -1276,6 +1314,45 @@ ShellRoot {
         Behavior on muted { ColorAnimation { duration: 300 } }
         Behavior on line { ColorAnimation { duration: 300 } }
         Behavior on accent { ColorAnimation { duration: 300 } }
+    }
+
+    ColorQuantizer {
+        id: quantizer
+
+        readonly property string art: config.musicColors && root.player?.isPlaying ? root.player.trackArtUrl ?? "" : ""
+        property string picture: "" // on this computer
+
+        depth: 3
+        rescaleSize: 64
+        source: picture
+        onArtChanged: {
+            coverLoader.running = false;
+            if (/^https?:/.test(art))
+                coverLoader.fetch(art);
+            else
+                picture = art;
+        }
+    }
+
+    // Covers from the web, as Spotify has them, have to be here to be looked at
+    Process {
+        id: coverLoader
+
+        property int count: 0
+        property string file
+
+        function fetch(url: string): void {
+            file = `${Quickshell.env("XDG_RUNTIME_DIR")}/lowdock-cover-${++count % 2}`;
+            command = ["curl", "-sfL", "--proto", "=http,https", "--max-time", "10", "--max-filesize", "10M", "-o", file, "--", url];
+            running = true;
+        }
+
+        onExited: code => {
+            if (code === 0 && quantizer.art) {
+                quantizer.picture = "";
+                quantizer.picture = root.fileUrl(file);
+            }
+        }
     }
 
     ThemeFile {
@@ -2079,7 +2156,7 @@ ShellRoot {
                     const id = root.slots[win.slotAt(win.cursor)] ?? "";
                     if (root.isDivider(id))
                         win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                    else if (id && !/^[@&=?!%]/.test(id))
+                    else if (id && !/^[@&=?!%^]/.test(id))
                         win.pressedId = id;
                     win.pressedAt = mouse.x;
                     win.pressedY = mouse.y;

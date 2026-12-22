@@ -60,7 +60,21 @@ enum Side {
 
 impl Dock {
     pub fn theme(&self) -> Theme {
-        config::theme(&self.config, self.raw_theme)
+        let mut t = config::theme(&self.config, self.raw_theme);
+        if self.config.music_colors
+            && let Some(art) = self.playing().filter(|p| p.playing).and_then(|p| p.art)
+        {
+            // Worked out once for each cover, which is kept so that another can't take its place in memory
+            let mut last = self.cover.borrow_mut();
+            if !last.as_ref().is_some_and(|l| std::sync::Arc::ptr_eq(&l.0, &art)) {
+                let hue = config::cover_hue(&art.px);
+                *last = Some((art, hue));
+            }
+            let hue = last.as_ref().and_then(|l| l.1);
+            let c = |s: f32, l: f32| Colour::hsl(hue.unwrap_or(0.0), if hue.is_some() { s } else { 0.0 }, l);
+            (t.surface, t.raised, t.text, t.muted, t.line, t.accent) = (c(0.4, 0.12), c(0.35, 0.19), c(0.5, 0.93), c(0.2, 0.62), c(0.3, 0.31), c(0.9, 0.76));
+        }
+        t
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -559,6 +573,8 @@ impl Dock {
         toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
         toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
+        toggle!("Take colors from the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
+        toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
         toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));
         toggle!("Show the Recycle Bin", cf.trash, true, Do::Flip(|c| &mut c.trash));

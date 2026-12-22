@@ -275,7 +275,7 @@ foreach ($s in 1.0, 1.5) {
             $k = Box; At ([int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))) ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.8; Picture "u-hand-menu-$s"
             $r = New-Object W+R; $d = [W]::FindWindow("lowdock", "lowdock"); [void][W]::GetWindowRect($d, [ref]$r)
             $x = [int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))
-            foreach ($up in 170, 175, 165, 180) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; [W]::Key(0x1B); Wait-A 0.4; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
+            foreach ($up in $(if ($s -eq 1) { 188 } else { 170 }), 180, 175, 192) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; [W]::Key(0x1B); Wait-A 0.4; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
         }
         $r = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindow("lowdock-settings", "Dock Settings"), [ref]$r)
         At ([int]($r.L + $q[1] * $s)) ([int]($r.T + 278 * $s)); [W]::Click($false); Wait-A 1
@@ -303,6 +303,11 @@ $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHi
 $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
 function Titles { (Get-Process notepad -ErrorAction SilentlyContinue).MainWindowTitle -join "|" }
+# C: stands in for a USB stick. After it are only the bin and the edge
+$w0 = (Box).W; $env:LOWDOCK_DRIVE = "C:\"; Stop-Process $dock; Wait-A 1.5
+$dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 4; Remove-Item Env:LOWDOCK_DRIVE; Away
+$k = Box; Expect "a drive that is put in shows on the dock ($w0 then $($k.W))" ($k.W -gt $w0 -or $k.Icon -lt 52)
+At ([int]($k.X + $k.W - 8 - 1.5 * ($k.Icon + 10))) ([int]($k.Y + $k.H / 2)); Wait-A 0.8; Picture "f-drive"; [W]::Click($true); Wait-A 0.8; Picture "f-drive-menu"; [W]::Click($true); Wait-A 0.4; Away
 $p = Spot 0; At $p[0] $p[1]; Wait-A 0.6; Send-Text "ZEBRA"; Wait-A 1.5; Picture "f-files"
 [W]::Key(0x0D); Wait-A 3; "files: $(Titles)"
 Expect "typing finds a file and Enter opens it" ((Titles) -match "zebra notes & more")

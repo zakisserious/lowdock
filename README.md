@@ -23,6 +23,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
 - **Window previews.** Rest on a running app to see its windows live, then click one to go to it, or middle click to close it.
 - **Polite.** Reserves no screen space and only takes keyboard focus when you ask it to.
+- **USB drives.** A stick or memory card shows up while it's in. Click to open it, right click to eject it.
+- **Colors from the music.** If you like, the dock takes on the colors of the cover of what's playing.
 - **Bottom, left or right.** Icons, names, menus and previews stay upright on the side.
 - **Magnification, labels, running dots, unread badges, download progress, and a bounce when an app wants you.**
 - **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit.
@@ -158,6 +160,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
 | `search` | Show the search button |
+| `drives` | Show USB sticks and memory cards while they're in |
+| `musicColors` | Take the colors of what's playing from its cover. Off to begin with |
 | `searchFiles` | Find files when searching: in Desktop, Documents, Downloads, Pictures, Music and Videos, by name |
 | `media` | Show what's playing |
 | `sounds` | Mark apps that are playing sound |

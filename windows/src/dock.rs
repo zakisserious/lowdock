@@ -43,6 +43,7 @@ pub enum Kind {
     Search,
     Media,
     Folder,
+    Drive,
     Bin,
     Answer(String),
     Web(String),
@@ -139,6 +140,7 @@ enum Act {
     Player,
     Activate(usize),
     Copy(String),
+    Eject(String),
     Minute,
 }
 
@@ -211,6 +213,9 @@ pub struct Dock {
     bin_full: bool,
     used: HashMap<String, u32>,
     files: Arc<Mutex<Vec<String>>>,
+    drives: Arc<Mutex<Vec<(String, String)>>>,
+    /// The cover the colours came from, and its hue
+    pub cover: RefCell<Option<(Arc<Picture>, Option<f32>)>>,
     pub at_login: bool,
     start_apps: bool,
 
@@ -286,6 +291,8 @@ pub struct Dock {
 
 /// The files to search have been looked up anew
 static FOUND: AtomicBool = AtomicBool::new(false);
+/// A drive has been put in or taken out
+static PLUGGED: AtomicBool = AtomicBool::new(false);
 thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
 
 const HOTKEY: i32 = 1;
@@ -619,6 +626,13 @@ impl Dock {
             (i.app.path, i.app.program) = (f.clone(), f.to_lowercase());
             places.push(i);
         }
+        if self.config.drives {
+            for (root, name) in self.drives.lock().unwrap().iter() {
+                let mut i = Item::plain(Kind::Drive, name);
+                (i.app.path, i.app.program) = (root.clone(), root.to_lowercase());
+                places.push(i);
+            }
+        }
         if self.config.trash {
             places.push(Item::plain(Kind::Bin, "Recycle Bin"));
         }
@@ -681,7 +695,7 @@ impl Dock {
 
     pub fn picture_of(&mut self, item: &Item) -> Option<Rc<Picture>> {
         let key = match &item.kind {
-            Kind::App | Kind::Folder | Kind::File => item.app.path.clone(),
+            Kind::App | Kind::Folder | Kind::File | Kind::Drive => item.app.path.clone(),
             Kind::Bin => format!("|bin{}", self.bin_full),
             _ => return None,
         };
@@ -1087,6 +1101,10 @@ impl Dock {
         let step = self.last_frame.elapsed().as_secs_f32().min(0.1);
         self.last_frame = Instant::now();
         self.follow_pointer();
+        if PLUGGED.swap(false, Ordering::Relaxed) {
+            self.refresh_items();
+            self.dirty = true;
+        }
         if FOUND.swap(false, Ordering::Relaxed) && !self.query.is_empty() {
             self.refresh_items();
             self.dirty = true;
@@ -1252,6 +1270,7 @@ impl Dock {
                 }
                 desktop::power(*n);
             }
+            Kind::Drive => desktop::open(&item.app.path),
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
             // With Shift+Enter or the middle button, the folder it is in
@@ -1432,6 +1451,12 @@ impl Dock {
             }
             Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
             Kind::Timer(_) | Kind::Do(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
+            Kind::Drive => vec![
+                row("Open", Act::Activate(i.unwrap_or(0))),
+                row("Eject", Act::Eject(item.app.path.clone())),
+                gap(),
+                row("Don't Show Drives", Act::Flip(|c| &mut c.drives)),
+            ],
             Kind::File => vec![
                 row("Open", Act::Activate(i.unwrap_or(0))),
                 row("Show in Folder", Act::OpenFolder(item.app.path.rsplit_once('\\').map_or("", |p| p.0).into())),
@@ -1523,6 +1548,11 @@ impl Dock {
                 let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION);
             },
             Act::OpenFolder(p) => desktop::open(&p),
+            // Can take a while, and says it itself if it can't
+            Act::Eject(p) => drop(std::thread::spawn(move || {
+                let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+                desktop::eject(&p);
+            })),
             Act::Copy(p) => desktop::copy(self.hwnd, &p),
             Act::RemoveFolder(p) => {
                 self.config.folders.retain(|f| *f != p);
@@ -2271,6 +2301,21 @@ pub fn run() -> Result<()> {
             let _ = send.send(desktop::installed());
         });
 
+        let drives: Arc<Mutex<Vec<(String, String)>>> = Default::default();
+        let known = drives.clone();
+        std::thread::spawn(move || {
+            // Without this, Windows asks for a disk to be put in when a reader is empty
+            let _ = windows::Win32::System::Diagnostics::Debug::SetThreadErrorMode(windows::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS, None);
+            loop {
+                let now = desktop::drives();
+                if *known.lock().unwrap() != now {
+                    *known.lock().unwrap() = now;
+                    PLUGGED.store(true, Ordering::Relaxed);
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+
         let config = Config::load();
         let pins = config.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
         let used = std::fs::read_to_string(desktop::config_dir().join("used.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -2299,6 +2344,8 @@ pub fn run() -> Result<()> {
             bin_full: false,
             used,
             files: Default::default(),
+            drives,
+            cover: RefCell::new(None),
             at_login: desktop::starts_at_login(),
             start_apps: args.iter().any(|a| a == "--login"),
             media: Media::start(),

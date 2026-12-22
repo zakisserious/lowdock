@@ -23,6 +23,10 @@ pub struct Config {
     /// Searching finds files in Documents, Downloads and the like too
     pub search_files: bool,
     pub media: bool,
+    /// Takes the colours of what's playing from its cover
+    pub music_colors: bool,
+    /// USB sticks and the like, while they are in
+    pub drives: bool,
     pub sounds: bool,
     pub attention: bool,
     pub auto_hide: bool,
@@ -64,6 +68,8 @@ impl Default for Config {
             search: true,
             search_files: true,
             media: true,
+            music_colors: false,
+            drives: true,
             sounds: true,
             attention: true,
             auto_hide: true,
@@ -197,6 +203,45 @@ pub fn palette(hue: f32, light: f32) -> HashMap<String, String> {
         c(0.9, either(0.76, 0.38)),
     ];
     NAMES.iter().map(|n| n.to_string()).zip(all).collect()
+}
+
+/// The strongest colour in a cover, as a hue, or none if it is black and white. Pixels are blue, green, red
+pub fn cover_hue(px: &[[u8; 4]]) -> Option<f32> {
+    let mut bins = [(0.0f32, 0.0f32); 24]; // how much there is, and its hue times that
+    let mut seen = 0.0;
+    for p in px.iter().step_by((px.len() / 4000).max(1)) {
+        let [b, g, r] = [p[0], p[1], p[2]].map(|c| c as f32 / 255.0);
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let chroma = most - least;
+        seen += 1.0;
+        if chroma < 0.12 {
+            continue;
+        }
+        let hue = if most == r { ((g - b) / chroma).rem_euclid(6.0) } else if most == g { (b - r) / chroma + 2.0 } else { (r - g) / chroma + 4.0 } / 6.0;
+        let bin = &mut bins[(hue * 24.0) as usize % 24];
+        *bin = (bin.0 + chroma, bin.1 + hue * chroma);
+    }
+    let best = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (best.0 > seen * 0.02).then(|| best.1 / best.0)
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::cover_hue;
+
+    #[test]
+    fn finds_the_colour_of_a_cover() {
+        let near = |px: [u8; 4], hue: f32| (cover_hue(&[px; 100]).unwrap() - hue).abs() < 0.02;
+        assert!(near([255, 60, 10, 255], 0.633)); // blue
+        assert!(near([0, 120, 255, 255], 0.078)); // orange
+        assert!(near([20, 200, 20, 255], 0.333));
+        assert!(cover_hue(&[[90, 90, 90, 255]; 100]).is_none());
+        assert!(cover_hue(&[]).is_none());
+        // A little red on black and white is still red
+        let mut some = vec![[255u8, 255, 255, 255]; 90];
+        some.extend([[20, 20, 220, 255]; 10]);
+        assert!(cover_hue(&some).unwrap() < 0.02);
+    }
 }
 
 /// Windows' own light or dark and accent, with the user's colours over them

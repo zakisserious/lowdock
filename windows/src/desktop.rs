@@ -550,6 +550,47 @@ pub fn all_files() -> Vec<String> {
     all.into_iter().map(|f| f.1).collect()
 }
 
+/// USB sticks and memory cards that are in: "E:\\" and a name. Slow with some card readers
+pub fn drives() -> Vec<(String, String)> {
+    // Stands in for a stick, for checking
+    let pretend = std::env::var("LOWDOCK_DRIVE").unwrap_or_default();
+    let all = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (2..26u8)
+        .filter(|n| all & 1 << n != 0)
+        .filter_map(|n| {
+            let root = format!("{}:\\", (b'A' + n) as char);
+            let at = wide(&root);
+            let mut label = [0u16; 64];
+            unsafe {
+                if windows::Win32::Storage::FileSystem::GetDriveTypeW(PCWSTR(at.as_ptr())) != 2 && root != pretend {
+                    return None;
+                }
+                // Fails for a reader with no card in it
+                windows::Win32::Storage::FileSystem::GetVolumeInformationW(PCWSTR(at.as_ptr()), Some(&mut label), None, None, None, None).ok()?;
+            }
+            let end = label.iter().position(|c| *c == 0).unwrap_or(label.len());
+            let name = String::from_utf16_lossy(&label[..end]);
+            Some((root.clone(), if name.is_empty() { format!("USB Drive ({}:)", (b'A' + n) as char) } else { name }))
+        })
+        .collect()
+}
+
+/// As Eject in Explorer does, which says so itself if the drive is still being used
+pub fn eject(root: &str) {
+    let root = wide(root);
+    let mut how = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST,
+        lpVerb: w!("eject"),
+        lpFile: PCWSTR(root.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut how);
+    }
+}
+
 pub fn downloads() -> Option<String> {
     folder(&FOLDERID_Downloads)
 }
