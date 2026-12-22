@@ -234,11 +234,14 @@ foreach ($a in "0", "4", "5") {
     foreach ($end in "quit", "crash") {
         $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
         "icons: dock running $(-not $dock.HasExited), taskbar shown $(Taskbar-Shown), $([W]::Room())"
+        Expect "the dock starts (arranged $a, $end)" (-not $dock.HasExited -and -not (Taskbar-Shown))
         $in = Icons
         Expect "icons stay when the dock starts (arranged $a, $end)" ($was -and ($in -replace "arranged=\w+") -eq ($was -replace "arranged=\w+"))
         if ($end -eq "quit") { [void][W]::PostMessage([W]::FindWindow("lowdock", "lowdock"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } else { Stop-Process $dock }
         Wait-A 4
         "icons: dock gone, taskbar shown $(Taskbar-Shown), $([W]::Room())"
+        Expect "the dock is gone (arranged $a, $end)" ($dock.HasExited -and (Taskbar-Shown))
+        if (-not $dock.HasExited) { "icons: still there, its threads: $(($dock.Threads | ForEach-Object { "$($_.ThreadState)/$($_.WaitReason)" }) -join ' ')"; Stop-Process $dock }
         $after = Icons
         Expect "icons stay when it ends (arranged $a, $end)" ($was -and $after -eq $was)
         if ($in -ne $was -or $after -ne $was) { "icons during: $in"; "icons after:  $after" }
