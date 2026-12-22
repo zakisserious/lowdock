@@ -2016,7 +2016,10 @@ unsafe extern "system" fn on_status(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 WM_MBUTTONUP => tray::Button::Middle,
                 _ => tray::Button::Right,
             };
-            with(|d| d.click_status(button));
+            // Busy, it would miss the click, so that comes again
+            if with(|d| d.click_status(button)).is_none() {
+                let _ = unsafe { PostMessageW(Some(hwnd), message, w, l) };
+            }
         }
         WM_MOUSEWHEEL => {
             with(|d| d.scroll_status((w.0 >> 16) as i16 as i32));
