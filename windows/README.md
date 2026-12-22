@@ -15,17 +15,38 @@ it on a PC yet. Please [report](https://github.com/zakisserious/lowdock/issues) 
 ## The taskbar
 
 While lowdock runs, the Windows taskbar steps aside. It comes back when lowdock closes, even if it crashes. A small bar
-in the corner has your tray icons, the network, sound, battery, time and date:
+in the corner has your tray icons, the network, Bluetooth, sound, battery, time and date:
 
 | On it | Action |
 |---|---|
 | The arrow | Your tray icons, to click and right-click as usual |
-| Network or battery | Quick Settings |
+| Network or battery | Quick Settings. The icon shows a cable, Wi-Fi or no connection, and has a dot with a VPN |
+| Bluetooth | Its settings, and the names of what is connected with the pointer on it. Only there when Bluetooth is on |
 | Sound | Scroll to change the volume, middle click to mute |
 | The time | Notifications and the calendar |
 
-The Windows key still opens Start, and right-clicking a divider has Start, Quick Settings and Notifications too. To keep
-the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
+### The Start menu
+
+The Start button and the Windows key open lowdock's own Start menu, on the screen the pointer is on. On the left are your
+pinned apps, all apps, and groups such as Games, Internet and Coding, then Documents, Downloads and Pictures. On the right
+are the apps, with what you use most and what is new under the pinned ones. At the bottom are Settings, Lock, Sleep, Restart
+and Shut Down. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
+Type to search apps, files and the web; Tab goes from group to group. Over a fullscreen window the
+Windows key opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the
+settings (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Settings and Run.
+
+Unread counts and download
+progress show on the icons of apps that put them on the taskbar, and an app's own menu entries, such as a new private
+window, are in its menu, with the files it had open last. Those are left out where Windows is set not to remember them.
+
+To keep the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
+
+### More than one screen
+
+Every screen has the dock and the clock, with the apps you keep in the dock and those with a window on that screen. Only
+the one by the pointer is live; the others are still pictures of it, so more screens cost next to nothing. **Show it on
+every screen** and **Only show apps on the screen they are on** in the settings turn this off (`everyScreen` and
+`ownWindows` in `dock.json`).
 
 Your desktop icons stay where they are. For that, Windows' **Auto arrange icons** and **Align icons to grid** are off while
 lowdock replaces the taskbar, and go back to how you had them when it closes.
@@ -43,12 +64,30 @@ kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
 
 ![The settings](../assets/windows-settings.png)
 
+### Newer versions
+
+Once a day, lowdock asks GitHub which version is the newest, and says so in the Start menu and in the menu of a divider.
+It sends nothing but its own name, and installs nothing by itself. **Say when there is a newer version** in the settings
+(`updates` in `dock.json`) turns that off.
+
 What differs:
 
-- Unread counts and download progress aren't there, as Windows shows those only to its own taskbar, and nor are an app's
-  own extra menu entries.
-- The glass picks up what is behind it as windows change. There is a fully live setting too, but Windows then leaves the
+- The glass picks up what is behind it as windows change, and within a second or two of a film or a page moving behind it. There is a fully live setting too, but Windows then leaves the
   dock out of screen sharing, recordings and screenshots.
+
+- `colors.json` beside `dock.json` works as on Linux, but there is no Caelestia or pywal to take colours from.
+
+## Commands
+
+Run these with `lowdock.exe` from a shortcut or a script, while the dock runs:
+
+| Command | What it does |
+|---|---|
+| `lowdock app 1` | Opens or switches to the first app in the dock, and so on |
+| `lowdock keys` | The dock from the keyboard, like Ctrl+Alt+D |
+| `lowdock menu` | The Start menu |
+| `lowdock settings` | The settings |
+| `lowdock restart`, `lowdock stop` | Starts it again, or closes it |
 
 ## Build
 

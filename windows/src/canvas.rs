@@ -91,7 +91,17 @@ impl Picture {
 
     /// As `between`, but repeating the edge outside
     fn clamped(&self, x: f32, y: f32) -> [f32; 4] {
-        self.between(x.clamp(0.0, self.w as f32 - 1.001), y.clamp(0.0, self.h as f32 - 1.001))
+        self.between(x.clamp(0.0, (self.w as f32 - 1.001).max(0.0)), y.clamp(0.0, (self.h as f32 - 1.001).max(0.0)))
+    }
+
+    /// The middle of it, as the picture of a video is wide
+    pub fn square(self) -> Self {
+        let n = self.w.min(self.h);
+        if self.w == self.h {
+            return self;
+        }
+        let (x, y) = ((self.w - n) / 2, (self.h - n) / 2);
+        Self { w: n, h: n, px: (y..y + n).flat_map(|row| self.px[row * self.w + x..row * self.w + x + n].iter().copied()).collect() }
     }
 
     /// Fits into a square of this many pixels, averaging
@@ -191,6 +201,15 @@ pub struct Canvas<'a> {
     pub w: usize,
     pub h: usize,
     pub px: &'a mut [[u8; 4]],
+    /// What has been drawn on: left, top, right, bottom
+    pub used: [usize; 4],
+}
+
+pub const UNUSED: [usize; 4] = [usize::MAX, usize::MAX, 0, 0];
+
+/// What holds both
+pub fn both(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 /// How far outside a rounded rectangle a point is; below 0 inside. And which way is out.
@@ -215,9 +234,13 @@ fn smooth(from: f32, to: f32, v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-impl Canvas<'_> {
-    pub fn clear(&mut self) {
-        self.px.fill([0; 4]);
+impl<'a> Canvas<'a> {
+    /// With what was drawn on it before wiped off, which is far less than all of it
+    pub fn new(w: usize, h: usize, px: &'a mut [[u8; 4]], was: [usize; 4]) -> Self {
+        for y in was[1]..was[3].min(h) {
+            px[y * w + was[0]..y * w + was[2].min(w)].fill([0; 4]);
+        }
+        Self { w, h, px, used: UNUSED }
     }
 
     /// Lays a premultiplied colour (0 to 255) over a pixel
@@ -230,6 +253,9 @@ impl Canvas<'_> {
     fn each(&mut self, r: &Rect, mut f: impl FnMut(f32, f32) -> Option<[f32; 4]>) {
         let (x0, y0) = (r.x.floor().max(0.0) as usize, r.y.floor().max(0.0) as usize);
         let (x1, y1) = (((r.x + r.w).ceil().max(0.0) as usize).min(self.w), ((r.y + r.h).ceil().max(0.0) as usize).min(self.h));
+        if x0 < x1 && y0 < y1 {
+            self.used = both(self.used, [x0, y0, x1, y1]);
+        }
         for y in y0..y1 {
             for x in x0..x1 {
                 if let Some(c) = f(x as f32 + 0.5, y as f32 + 0.5) {
@@ -242,12 +268,37 @@ impl Canvas<'_> {
     /// Too faint to see, but enough for the pointer to find
     pub fn touchable(&mut self, r: Rect) {
         let across = r.x.max(0.0) as usize..((r.x + r.w).max(0.0) as usize).min(self.w);
-        for y in r.y.max(0.0) as usize..((r.y + r.h).max(0.0).ceil() as usize).min(self.h) {
+        let down = r.y.max(0.0) as usize..((r.y + r.h).max(0.0).ceil() as usize).min(self.h);
+        if !across.is_empty() && !down.is_empty() {
+            self.used = both(self.used, [across.start, down.start, across.end, down.end]);
+        }
+        for y in down {
             for p in &mut self.px[y * self.w..][across.clone()] {
                 if p[3] == 0 {
                     p[3] = 1;
                 }
             }
+        }
+    }
+
+    /// What is drawn here, to be laid down again as it is
+    pub fn copy(&self, r: &Rect) -> (usize, usize, Picture) {
+        let (x0, y0) = ((r.x.floor().max(0.0) as usize).min(self.w), (r.y.floor().max(0.0) as usize).min(self.h));
+        let (x1, y1) = (((r.x + r.w).ceil().max(0.0) as usize).clamp(x0, self.w), ((r.y + r.h).ceil().max(0.0) as usize).clamp(y0, self.h));
+        let mut p = Picture::new(x1 - x0, y1 - y0);
+        for y in y0..y1 {
+            p.px[(y - y0) * p.w..(y - y0 + 1) * p.w].copy_from_slice(&self.px[y * self.w + x0..y * self.w + x1]);
+        }
+        (x0, y0, p)
+    }
+
+    pub fn paste(&mut self, (x, y, p): &(usize, usize, Picture)) {
+        if p.w == 0 || p.h == 0 || x + p.w > self.w || y + p.h > self.h {
+            return;
+        }
+        self.used = both(self.used, [*x, *y, x + p.w, y + p.h]);
+        for j in 0..p.h {
+            self.px[(y + j) * self.w + x..(y + j) * self.w + x + p.w].copy_from_slice(&p.px[j * p.w..(j + 1) * p.w]);
         }
     }
 
@@ -422,9 +473,28 @@ mod tests {
     fn glass_is_solid_inside_and_clear_outside() {
         let behind = Picture { w: 100, h: 50, px: vec![[80, 120, 40, 255]; 5000] };
         let mut px = vec![[0u8; 4]; 200 * 100];
-        let mut c = Canvas { w: 200, h: 100, px: &mut px };
+        let mut c = Canvas::new(200, 100, &mut px, UNUSED);
         c.glass(Rect::new(50.0, 30.0, 100.0, 40.0), 12.0, &behind, &behind, (0.0, 0.0), Colour::hex(0), 0.0, 1.0);
         assert_eq!(px[50 * 200 + 100][3], 255);
         assert_eq!(px[0], [0; 4]);
+    }
+
+    #[test]
+    fn knows_what_it_drew_on() {
+        let mut px = vec![[0u8; 4]; 200 * 100];
+        let mut c = Canvas::new(200, 100, &mut px, UNUSED);
+        assert_eq!(c.used, UNUSED);
+        c.round(Rect::new(50.0, 30.0, 100.0, 40.0), 12.0, Colour::hex(0xffffff));
+        c.touchable(Rect::new(20.0, 60.0, 30.0, 500.0));
+        assert_eq!(c.used, [20, 30, 150, 100]);
+        let kept = c.copy(&Rect::new(50.0, 30.0, 100.0, 40.0));
+        let used = c.used;
+        // Wiping what was used leaves nothing, and what was kept goes back as it was
+        let before = px.clone();
+        let mut c = Canvas::new(200, 100, &mut px, used);
+        assert!(c.px.iter().all(|p| *p == [0; 4]));
+        c.paste(&kept);
+        assert_eq!(c.used, [50, 30, 150, 70]);
+        assert_eq!(px[50 * 200 + 100], before[50 * 200 + 100]);
     }
 }

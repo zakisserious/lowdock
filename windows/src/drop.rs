@@ -1,6 +1,7 @@
 //! Files dragged onto the dock.
 
 use crate::dock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::{
     Win32::{
         Foundation::*,
@@ -9,6 +10,9 @@ use windows::{
     },
     core::*,
 };
+
+/// Whether files are over the dock
+pub static OVER: AtomicBool = AtomicBool::new(false);
 
 #[implement(IDropTarget)]
 pub struct Target;
@@ -36,17 +40,20 @@ impl IDropTarget_Impl for Target_Impl {
     }
 
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        OVER.store(true, Ordering::Relaxed);
         dock::with(|d| d.files_over = true);
         unsafe { *effect &= DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK };
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        OVER.store(false, Ordering::Relaxed);
         dock::with(|d| d.files_over = false);
         Ok(())
     }
 
     fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        OVER.store(false, Ordering::Relaxed);
         let files = files(data);
         dock::with(|d| {
             d.files_over = false;

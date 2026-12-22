@@ -91,7 +91,10 @@ fn links(dir: &Path, deep: u32, out: &mut Vec<App>) {
         } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
             let app = app_from(&path.to_string_lossy());
             let name = app.name.to_lowercase();
-            if !["uninstall", "readme", "release notes", "website"].iter().any(|w| name.contains(w)) {
+            let leaves = ["uninstall", "deinstall", "désinstall", "desinstal", "disinstall", "卸载", "readme", "release notes", "website"].iter().any(|w| name.contains(w));
+            // Windows leaves manuals and the like out as well
+            let reading = [".html", ".htm", ".chm", ".txt", ".pdf", ".rtf", ".url"].iter().any(|x| app.program.ends_with(x));
+            if !leaves && !reading {
                 out.push(app);
             }
         }
@@ -151,6 +154,11 @@ pub fn taskbar() -> Vec<App> {
         all.insert(0, App { name: "File Explorer".into(), ..app_from(explorer) });
     }
     all
+}
+
+/// Where Windows keeps what was used lately
+pub fn recent() -> std::path::PathBuf {
+    folder(&FOLDERID_Recent).unwrap_or_default().into()
 }
 
 pub fn config_dir() -> std::path::PathBuf {
@@ -265,13 +273,16 @@ pub fn windows(known: &[Window]) -> Vec<Window> {
 /// Whether a window in view is over part of the screen, and whether one covers a whole screen
 pub fn in_the_way(windows: &[Window], area: &RECT, screen: &RECT) -> (bool, bool) {
     let (mut over, mut full) = (false, false);
+    // A film on one screen stays fullscreen while the window in front is on another
+    let middle = POINT { x: (screen.left + screen.right) / 2, y: (screen.top + screen.bottom) / 2 };
+    let top = unsafe { GetAncestor(WindowFromPoint(middle), GA_ROOT) };
     for w in windows {
         if unsafe { IsIconic(w.hwnd()).as_bool() || !IsWindowVisible(w.hwnd()).as_bool() } || ghost(w.hwnd()) {
             continue;
         }
         let r = bounds(w.hwnd());
         over |= r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
-        let front = unsafe { GetForegroundWindow() } == w.hwnd();
+        let front = top == w.hwnd() || unsafe { GetForegroundWindow() } == w.hwnd();
         full |= front && !framed(w.hwnd()) && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom;
     }
     (over, full)
@@ -495,6 +506,35 @@ fn registry(key: PCWSTR, name: PCWSTR) -> Option<u32> {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut c_void), Some(&mut n)).is_ok().then_some(v) }
 }
 
+/// The picture of whoever is signed in
+pub fn face() -> Option<Picture> {
+    use windows::Win32::Security::{Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        // Aligned as the numbers in it need
+        let mut room = [0u64; 32];
+        let mut n = 0;
+        let got = GetTokenInformation(token, TokenUser, Some(room.as_mut_ptr() as *mut c_void), size_of_val(&room) as u32, &mut n);
+        let _ = CloseHandle(token);
+        got.ok()?;
+        let mut sid = PWSTR::null();
+        ConvertSidToStringSidW((*(room.as_ptr() as *const TOKEN_USER)).User.Sid, &mut sid).ok()?;
+        let key = wide(&format!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\{}", sid.to_string().unwrap_or_default()));
+        LocalFree(Some(HLOCAL(sid.0 as *mut c_void)));
+        let mut path = [0u16; 1024];
+        let mut n = size_of_val(&path) as u32;
+        RegGetValueW(HKEY_LOCAL_MACHINE, PCWSTR(key.as_ptr()), w!("Image96"), RRF_RT_REG_SZ, None, Some(path.as_mut_ptr() as *mut c_void), Some(&mut n)).ok().ok()?;
+        decode(&std::fs::read(text(&path)).ok()?)
+    }
+}
+
+/// Whether Windows is to remember, and show, which files were open
+pub fn shows_recent() -> bool {
+    let off = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer");
+    registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"), w!("Start_TrackDocs")) != Some(0) && registry(off, w!("NoRecentDocsHistory")).unwrap_or(0) == 0
+}
+
 /// Whether apps are light, and the accent colour
 pub fn theme() -> (bool, u32) {
     let light = registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme")) == Some(1);
@@ -580,7 +620,14 @@ pub fn all_files() -> Vec<String> {
     use std::os::windows::fs::MetadataExt;
     let places = [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos];
     let mut left: Vec<(std::path::PathBuf, u8)> = places.into_iter().filter_map(folder).map(|p| (p.into(), 5)).collect();
+    // Only the newest are kept, a few at a time, so that a great many never take much memory
     let mut all = Vec::new();
+    let mut seen = 0;
+    let cut = |all: &mut Vec<(std::time::SystemTime, String)>| {
+        all.sort_unstable_by(|a, b| b.cmp(a));
+        all.dedup();
+        all.truncate(10_000);
+    };
     while let Some((dir, deep)) = left.pop() {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let Ok(m) = e.metadata() else { continue };
@@ -592,16 +639,18 @@ pub fn all_files() -> Vec<String> {
             if m.is_dir() && deep > 1 {
                 left.push((e.path(), deep - 1));
             } else if m.is_file() {
-                all.push((m.last_write_time(), e.path().to_string_lossy().into_owned()));
+                all.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), e.path().to_string_lossy().into_owned()));
             }
         }
-        if all.len() > 200_000 {
+        seen += 1;
+        if all.len() > 15_000 {
+            cut(&mut all);
+        }
+        if seen > 40_000 {
             break;
         }
     }
-    all.sort_unstable_by(|a, b| b.cmp(a));
-    all.dedup();
-    all.truncate(30_000);
+    cut(&mut all);
     all.into_iter().map(|f| f.1).collect()
 }
 
@@ -696,6 +745,15 @@ pub fn picture_window(h: isize, most: usize) -> Option<Picture> {
     }
 }
 
+/// The screen most of a window is on, or would be if it is minimised
+pub fn screen_of(w: &Window) -> RECT {
+    unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromWindow(w.hwnd(), MONITOR_DEFAULTTONEAREST), &mut info);
+        info.rcMonitor
+    }
+}
+
 /// Every screen: all of it, and what the taskbar leaves
 pub fn screens() -> Vec<(RECT, RECT, f32)> {
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
@@ -784,6 +842,8 @@ pub struct Sheet {
     bits: *mut [u8; 4],
     pub w: usize,
     pub h: usize,
+    /// What has been drawn on, as Canvas keeps it
+    pub used: [usize; 4],
 }
 
 impl Sheet {
@@ -793,7 +853,7 @@ impl Sheet {
             let mut bits = std::ptr::null_mut();
             let bitmap = CreateDIBSection(Some(dc), &header(w as i32, h as i32), DIB_RGB_COLORS, &mut bits, None, 0)?;
             let old = SelectObject(dc, bitmap.into());
-            Ok(Self { dc, bitmap, old, bits: bits as *mut [u8; 4], w, h })
+            Ok(Self { dc, bitmap, old, bits: bits as *mut [u8; 4], w, h, used: crate::canvas::UNUSED })
         }
     }
 
@@ -833,6 +893,86 @@ pub fn behind(sheet: &mut Option<Sheet>, r: &Rect) -> Option<Picture> {
     Some(p)
 }
 
+/// Whether the desktop is what is on the screen, and not the lock screen or a question from Windows, which are black in pictures
+pub fn in_view() -> bool {
+    use windows::Win32::System::StationsAndDesktops::*;
+    unsafe {
+        let Ok(d) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) else { return false };
+        let _ = CloseDesktop(d);
+    }
+    true
+}
+
+/// The colours along a strip of the screen, a few of them: enough to notice that something changed
+pub fn glance(r: &Rect) -> Vec<[u8; 4]> {
+    thread_local! {
+        static STRIP: std::cell::RefCell<Option<Sheet>> = const { std::cell::RefCell::new(None) };
+    }
+    let p = STRIP.with(|s| behind(&mut s.borrow_mut(), r));
+    p.map_or(Vec::new(), |p| p.px.iter().step_by(7).copied().collect())
+}
+
+/// Whether two glances are of different things, leaving out what can't be seen
+pub fn differ(a: &[[u8; 4]], b: &[[u8; 4]]) -> bool {
+    let far = |a: &[u8; 4], b: &[u8; 4]| (0..3).map(|i| a[i].abs_diff(b[i]) as u32).sum::<u32>() > 24;
+    a.len() != b.len() || a.iter().zip(b).filter(|(a, b)| far(a, b)).count() * 50 > a.len()
+}
+
+/// Whether a picture of the screen has a window of the dock in it, which was drawn from `sheet` and whose
+/// corner is at `from` in the picture. Only the edges of icons and words count, as plain parts of the dock
+/// can look like what is behind it.
+pub fn shows(p: &Picture, sheet: &mut Sheet, from: (i32, i32)) -> bool {
+    let (w, h, used) = (sheet.w, sheet.h, sheet.used);
+    let px = sheet.pixels();
+    let near = |a: &[u8; 4], b: &[u8; 4], by: u8| (0..3).all(|i| a[i].abs_diff(b[i]) <= by);
+    let (mut edges, mut same) = (0, 0);
+    for y in (used[1]..used[3].min(h)).step_by(3) {
+        for x in (used[0]..used[2].min(w).saturating_sub(3)).step_by(2) {
+            let (a, b) = (&px[y * w + x], &px[y * w + x + 3]);
+            if a[3] < 255 || b[3] < 255 || near(a, b, 40) {
+                continue;
+            }
+            let (u, v) = (x as i32 + from.0, y as i32 + from.1);
+            if u < 0 || v < 0 || u + 3 >= p.w as i32 || v >= p.h as i32 {
+                continue;
+            }
+            let at = v as usize * p.w + u as usize;
+            edges += 1;
+            same += (near(a, &p.px[at], 3) && near(b, &p.px[at + 3], 3)) as u32;
+        }
+    }
+    edges >= 24 && same * 2 > edges
+}
+
+/// A name on two lines, broken where it fits, without drawing it to find out
+pub fn two_lines(name: &str, size: f32, most: f32) -> (String, String) {
+    let line: Vec<u16> = name.encode_utf16().filter(|c| *c >= 32).take(200).collect();
+    let mut fits = 0;
+    let mut all = SIZE::default();
+    unsafe {
+        let Ok(probe) = Sheet::new(1, 1) else { return (name.into(), String::new()) };
+        let font = CreateFontW(-size.round() as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+        let old = SelectObject(probe.dc, font.into());
+        let _ = GetTextExtentExPointW(probe.dc, PCWSTR(line.as_ptr()), line.len() as i32, most as i32, Some(&mut fits), None, &mut all);
+        SelectObject(probe.dc, old);
+        let _ = DeleteObject(font.into());
+    }
+    if line.is_empty() || all.cx as f32 <= most {
+        return (name.into(), String::new());
+    }
+    let fits = (fits as usize).clamp(1, line.len() - 1);
+    let gap = |c: u16| matches!(char::from_u32(c as u32), Some(' ' | '-' | '_' | '.'));
+    // After a gap, or at one, as a space at the end takes no room
+    let at = (fits / 3 + 1..=fits + 1).rev().find(|i| line.get(i - 1).is_some_and(|c| gap(*c) && (*i <= fits || *c == 32))).unwrap_or(fits);
+    // Not through the middle of a sign that takes two
+    let at = if at < line.len() && (0xdc00..0xe000).contains(&line[at]) { at - 1 } else { at }.max(1);
+    let part = |c: &[u16]| String::from_utf16_lossy(c).trim().to_string();
+    (part(&line[..at]), part(&line[at..]))
+}
+
+/// In place of a weight, for the font with signs in it that Windows 10 and 11 both have
+pub const SIGNS: i32 = 1;
+
 /// Words as pictures of ink, kept as they are needed every frame
 #[derive(Default)]
 pub struct Words(HashMap<(String, i32, i32, i32), std::rc::Rc<Picture>>);
@@ -858,7 +998,8 @@ impl Words {
 
     fn draw(s: &str, size: i32, weight: i32, most: i32) -> Option<Picture> {
         unsafe {
-            let font = CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, w!("Segoe UI"));
+            let (weight, face) = if weight == SIGNS { (400, w!("Segoe MDL2 Assets")) } else { (weight, w!("Segoe UI")) };
+            let font = CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, 0, face);
             let mut line: Vec<u16> = s.encode_utf16().filter(|c| *c >= 32).collect();
             if line.is_empty() {
                 line.push(32);
@@ -882,5 +1023,53 @@ impl Words {
             }
             Some(p)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_itself_in_a_picture() {
+        let mut s = Sheet::new(80, 40).unwrap();
+        s.used = [0, 0, 80, 40];
+        for (i, p) in s.pixels().iter_mut().enumerate() {
+            *p = if i / 3 % 2 == 0 { [200, 30, 90, 255] } else { [10, 160, 20, 255] };
+        }
+        let own = s.pixels().to_vec();
+        let mut screen = Picture { w: 100, h: 60, px: vec![[120, 120, 120, 255]; 6000] };
+        assert!(!shows(&screen, &mut s, (10, 10)));
+        for y in 0..40 {
+            screen.px[(y + 10) * 100 + 10..(y + 10) * 100 + 90].copy_from_slice(&own[y * 80..(y + 1) * 80]);
+        }
+        assert!(shows(&screen, &mut s, (10, 10)));
+        assert!(!shows(&screen, &mut s, (14, 10)));
+        // A plain dock over the same plain colour says nothing
+        s.pixels().fill([120, 120, 120, 255]);
+        assert!(!shows(&Picture { w: 100, h: 60, px: vec![[120, 120, 120, 255]; 6000] }, &mut s, (10, 10)));
+    }
+
+    #[test]
+    fn breaks_names() {
+        let two = |s: &str| two_lines(s, 12.0, 90.0);
+        assert_eq!(two("Steam"), ("Steam".into(), String::new()));
+        assert_eq!(two(""), (String::new(), String::new()));
+        assert_eq!(two("Visual Studio Installer").1.is_empty(), false);
+        assert!(!two("Visual Studio Installer").0.ends_with(' '));
+        for odd in ["Averyveryverylongnamewithoutanygapsinit", "\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}\u{1f600}"] {
+            let (a, b) = two(odd);
+            assert!(!a.is_empty() && !b.is_empty() && a + &b == odd);
+        }
+    }
+
+    #[test]
+    fn notices_a_change() {
+        let a = vec![[50, 50, 50, 255]; 100];
+        let mut b = a.clone();
+        b[3] = [255; 4];
+        assert!(!differ(&a, &b) && !differ(&a, &a));
+        (0..10).for_each(|i| b[i] = [255; 4]);
+        assert!(differ(&a, &b) && differ(&a, &[]));
     }
 }
