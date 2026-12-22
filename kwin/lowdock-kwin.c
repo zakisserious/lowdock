@@ -465,6 +465,18 @@ static bool save(const char *path, const uint8_t *from, uint32_t w, uint32_t h, 
     return ok;
 }
 
+// Without OpenGL, KWin crashes when it's asked for a picture, and takes every window with it
+static bool can_picture(sd_bus *bus)
+{
+    char *type = NULL;
+    int r = sd_bus_get_property_string(bus, "org.kde.KWin", "/Compositor", "org.kde.kwin.Compositing", "compositingType", NULL, &type);
+    bool can = r < 0 || strcmp(type, "none");
+    free(type);
+    if (!can)
+        fprintf(stderr, "lowdock-kwin: no pictures of windows, as KWin runs without OpenGL\n");
+    return can;
+}
+
 static bool take(sd_bus *bus, const struct shot *shot, const char *path, uint32_t *out_w, uint32_t *out_h)
 {
     int fds[2];
@@ -528,6 +540,7 @@ static void *picture_thread(void *unused)
     if (sd_bus_open_user(&bus) < 0)
         return NULL;
     sd_bus_set_method_call_timeout(bus, 2000000);
+    int can = -1; // not asked yet
     for (;;) {
         pthread_mutex_lock(&shots_lock);
         while (!shots)
@@ -540,7 +553,9 @@ static void *picture_thread(void *unused)
         char path[320];
         snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, count++ % PICTURES);
         uint32_t w = 0, h = 0;
-        bool ok = take(bus, shot, path, &w, &h);
+        if (can < 0)
+            can = can_picture(bus);
+        bool ok = can && take(bus, shot, path, &w, &h);
 
         pthread_mutex_lock(&printing);
         printf("{\"shot\":");
