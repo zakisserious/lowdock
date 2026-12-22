@@ -140,6 +140,9 @@ enum Act {
     Player,
     Activate(usize),
     Copy(String),
+    MoveMenu(Vec<Window>),
+    /// Windows, and where each goes: see desktop::arrange
+    Arrange(Vec<(Window, usize)>),
     Eject(String),
     Minute,
 }
@@ -1484,6 +1487,7 @@ impl Dock {
                 if !item.windows.is_empty() {
                     m.push(row("Never Show in Dock", Act::Never(item.app.program.clone())));
                     m.push(gap());
+                    m.push(row("Move Window\u{2026}", Act::MoveMenu(item.windows.clone())));
                     m.push(if item.hidden() { row("Show", Act::Show(item.clone())) } else { row("Hide", Act::Hide(item.windows.clone())) });
                     let n = item.windows.len();
                     m.push(row(if n > 1 { format!("Quit ({n} windows)") } else { "Quit".into() }, Act::Quit(item.windows.clone())));
@@ -1494,6 +1498,20 @@ impl Dock {
     }
 
     /// Shows other rows in the same menu
+    /// Where an app's windows could go: the one in use, or the first, and two side by side
+    fn moves(&self, all: &[Window]) -> Vec<Row> {
+        let Some(w) = all.iter().find(|w| w.handle == self.front).or(all.first()) else { return Vec::new() };
+        let to = |text: &str, n: usize| row(text, Act::Arrange(vec![(w.clone(), n)]));
+        let mut m = vec![to("Left Half", 0), to("Right Half", 1), to("Fill the Screen", 2)];
+        if let [a, b, ..] = all {
+            m.extend([gap(), row("Two Side by Side", Act::Arrange(vec![(a.clone(), 0), (b.clone(), 1)]))]);
+        }
+        if desktop::screens().len() > 1 {
+            m.extend([gap(), to("Next Screen", 3)]);
+        }
+        m
+    }
+
     fn turn_menu(&mut self, new: Vec<Row>) {
         if let Popup::Menu { rows, chosen, .. } = &mut self.popup {
             if chosen.is_some_and(|c| new.get(c).is_none_or(|r| r.text.is_empty())) {
@@ -1510,6 +1528,7 @@ impl Dock {
         // These keep the menu open, so colours can be tried one after another
         match &act {
             Act::Colours => return self.turn_menu(self.colours()),
+            Act::MoveMenu(all) => return self.turn_menu(self.moves(all)),
             Act::AskEmpty => return self.turn_menu(vec![row("Permanently delete everything in it", Act::Empty), row("Cancel", Act::Nothing)]),
             Act::FollowTheme | Act::Preset(_) | Act::Look(_) => {
                 match act {
@@ -1553,6 +1572,7 @@ impl Dock {
                 let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
                 desktop::eject(&p);
             })),
+            Act::Arrange(all) => all.iter().enumerate().for_each(|(i, (w, to))| desktop::arrange(w, *to, if i > 0 { Some(&all[0].0) } else { None })),
             Act::Copy(p) => desktop::copy(self.hwnd, &p),
             Act::RemoveFolder(p) => {
                 self.config.folders.retain(|f| *f != p);

@@ -52,6 +52,7 @@ ShellRoot {
         readonly property string name: ""
         readonly property bool pictures: false
         readonly property bool canHide: false
+        readonly property bool canArrange: false
         readonly property var windows: []
         readonly property var activeWindow: null
         readonly property var focusedScreen: Quickshell.screens[0]
@@ -691,6 +692,32 @@ ShellRoot {
         ];
     }
 
+    // Where the app's windows could go: the one in use, or the latest, and the first two side by side
+    function moveMenu(id: string): var {
+        const windows = windowsByApp[id] ?? [];
+        const w = windows.find(o => o === lastActive) ?? windows[0];
+        const row = (text, where) => ({
+                    text: text,
+                    run: () => {
+                        desk.arrange(w, where);
+                        hide();
+                    }
+                });
+        const pair = () => {
+            desk.arrange(windows[0], "left");
+            desk.arrange(windows[1], "right", windows[0]);
+            hide();
+        };
+        return [
+            row("Left Half", "left"),
+            row("Right Half", "right"),
+            row("Fill the Screen", "fill"),
+            ...windows.length > 1 ? [{}, { text: "Two Side by Side", run: pair }] : [],
+            ...Quickshell.screens.length > 1 ? [{}, row("Next Screen", "next")] : [],
+            ...desk.floats?.(w) ? [{}, row("Back Among the Others", "tile")] : []
+        ];
+    }
+
     // Menu rows: { text, run, checked?, swatch? }, or {} for a divider. `run` returns true to keep the menu
     // open. Built once per opening, so a window changing its title can't shuffle the menu under the
     // pointer.
@@ -815,7 +842,13 @@ ShellRoot {
             });
 
         if (windows.length)
-            rows.push({}, ...!desk.canHide ? [] : [windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }], {
+            rows.push({}, ...!desk.canArrange ? [] : [{
+                    text: "Move Window\u2026",
+                    run: () => {
+                        win.menuRows = moveMenu(id);
+                        return true;
+                    }
+                }], ...!desk.canHide ? [] : [windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }], {
                 text: windows.length > 1 ? `Quit (${windows.length} windows)` : "Quit",
                 run: () => {
                     for (const w of [...(windowsByApp[id] ?? [])])

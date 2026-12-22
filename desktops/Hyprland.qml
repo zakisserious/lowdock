@@ -13,6 +13,7 @@ Scope {
 
     readonly property string name: "hyprland"
     readonly property bool canHide: true
+    readonly property bool canArrange: true
     readonly property bool pictures: true // of windows
     readonly property var windows: ToplevelManager.toplevels.values
     readonly property var activeWindow: ToplevelManager.activeToplevel
@@ -104,6 +105,49 @@ Scope {
         // Special and unknown workspaces have ids below 1; use the current one for those
         move(address, String(from > 0 ? from : Hyprland.focusedWorkspace?.id ?? 1), follow);
         delete hiddenFrom[address];
+    }
+
+    function floats(window: var): bool {
+        return hypr(window)?.lastIpcObject.floating ?? false;
+    }
+
+    // One of "left", "right", "fill", "next" (screen) and "tile". Tiled windows float to be put somewhere.
+    // With `beside`, on the screen and workspace of that window
+    function arrange(window: var, where: string, beside: var): void {
+        const h = hypr(window);
+        if (!h)
+            return;
+        if (isHidden(window))
+            unhide(window, true);
+        const lua = Hyprland.usingLua;
+        const at = `address:0x${h.address}`;
+        const screens = Quickshell.screens;
+        const other = beside ? hypr(beside) : null;
+        const here = Math.max(0, screens.findIndex(s => s.name === (other ?? h).monitor?.name));
+        if (other?.workspace && other.workspace !== h.workspace)
+            move(h.address, other.workspace.id > 0 ? String(other.workspace.id) : `name:${other.workspace.name}`, false);
+        if (where === "next") {
+            const to = monitorOf(screens[(here + 1) % screens.length]);
+            if (to?.activeWorkspace)
+                move(h.address, to.activeWorkspace.id > 0 ? String(to.activeWorkspace.id) : `name:${to.activeWorkspace.name}`, true);
+            return;
+        }
+        if (h.lastIpcObject.fullscreen)
+            Hyprland.dispatch(lua ? `hl.dsp.window.fullscreen_state({ window = "${at}", internal = 0, client = 0, action = "set" })` : `fullscreenstate 0 0`);
+        Hyprland.dispatch(lua ? `hl.dsp.window.float({ window = "${at}", action = "${where === "tile" ? "disable" : "enable"}" })` : `${where === "tile" ? "settiled" : "setfloating"} ${at}`);
+        if (where !== "tile") {
+            const s = screens[here];
+            const gap = 10;
+            const [l, t, r, b] = reservedOn(s);
+            const all = s.width - l - r - gap * 2;
+            const w = Math.floor(where === "fill" ? all : (all - gap) / 2);
+            const tall = s.height - t - b - gap * 2;
+            const x = s.x + l + gap + (where === "right" ? all - w : 0), y = s.y + t + gap;
+            Hyprland.dispatch(lua ? `hl.dsp.window.resize({ window = "${at}", x = ${w}, y = ${tall} })` : `resizewindowpixel exact ${w} ${tall},${at}`);
+            Hyprland.dispatch(lua ? `hl.dsp.window.move({ window = "${at}", x = ${x}, y = ${y} })` : `movewindowpixel exact ${x} ${y},${at}`);
+        }
+        Hyprland.dispatch(lua ? `hl.dsp.focus({ window = "${at}" })` : `focuswindow ${at}`);
+        refresh();
     }
 
     Connections {

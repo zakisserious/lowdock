@@ -8,6 +8,8 @@ Scope {
 
     readonly property string name: "plasma"
     readonly property bool canHide: true
+    readonly property bool canArrange: true
+    property var moves: [] // [window id, KWin shortcut] still to do
     readonly property bool pictures: true
     property var windows: []
     readonly property var activeWindow: windows.find(w => w.activated) ?? null
@@ -60,6 +62,50 @@ Scope {
     function refresh(): void {}
 
     function refreshScreens(): void {}
+
+    // KWin does this itself, for the window in use, so that comes first. One at a time
+    function arrange(window: var, where: string, beside: var): void {
+        const what = { left: "Window Quick Tile Left", right: "Window Quick Tile Right", fill: "Window Maximize", next: "Window to Next Screen" }[where];
+        if (!what)
+            return;
+        // To the screen of the window it goes beside, one screen at a time
+        const on = w => Quickshell.screens.findIndex(s => placedOn(s)?.some(p => p.window === w));
+        const from = beside ? on(window) : 0, to = beside ? on(beside) : 0, n = Quickshell.screens.length;
+        const steps = from < 0 || to < 0 ? 0 : (to - from + n) % n;
+        moves = [...moves, ...Array(steps).fill([window.wid, "Window to Next Screen"]), [window.wid, what]];
+        if (!moving.running)
+            nextMove();
+    }
+
+    function nextMove(): void {
+        if (!moves.length)
+            return;
+        send(`activate ${moves[0][0]}`);
+        moving.restart();
+    }
+
+    Timer {
+        id: moving
+
+        interval: 350
+        onTriggered: {
+            const [wid, what] = desk.moves[0];
+            // Someone may have gone to another window meanwhile, which should be left alone
+            if (desk.activeWindow?.wid === wid)
+                Quickshell.execDetached(["gdbus", "call", "--session", "--dest", "org.kde.kglobalaccel", "--object-path", "/component/kwin", "--method", "org.kde.kglobalaccel.Component.invokeShortcut", what]);
+            after.restart();
+        }
+    }
+
+    Timer {
+        id: after
+
+        interval: 150
+        onTriggered: {
+            desk.moves = desk.moves.slice(1);
+            desk.nextMove();
+        }
+    }
 
     function isHidden(window: var): bool {
         return window?.minimized ?? false;

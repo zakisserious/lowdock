@@ -320,6 +320,31 @@ $j = Get-Content $settings | ConvertFrom-Json; $j.searchFiles = $false; $j | Con
 $p = Spot 0; At $p[0] $p[1]; Wait-A 0.6; Send-Text "ZEBRA"; Wait-A 1.2; Picture "f-files-off"; [W]::Key(0x1B); [W]::Key(0x1B); Wait-A 0.5
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process; Stop-Process $dock; Wait-A 1.5; Remove-Item -Recurse "$docs/deep"
 
+# Windows are put on a half, over the screen and on the next screen from the menu. Two pretend screens, as there is only one
+$j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+function Note-At { $r = New-Object W+R; $h = (Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [void][W]::GetWindowRect($h, [ref]$r); $r }
+function Move-To($up) { # so far above the menu's foot
+    $k = Box; $foot = $k.Y - 10.6 - 0.6 * $k.Icon; $p = Spot 1; Away
+    At $p[0] $p[1]; [W]::Click($true); Wait-A 0.8; Picture "m-menu"; At $p[0] ([int]($foot - 81)); [W]::Click($false); Wait-A 0.7; Picture "m-moves"
+    At $p[0] ([int]($foot - $up)); [W]::Click($false); Wait-A 1.2; $r = Note-At; Write-Host "move: $($r.L),$($r.T) to $($r.Rt),$($r.B) | $((Box).Line)"; $r
+}
+function Near($a, $b) { [math]::Abs($a - $b) -le 12 }
+foreach ($split in $false, $true) {
+    if ($split) { $env:LOWDOCK_SPLIT = "1" }
+    $wide = if ($split) { $b.Width / 2 } else { $b.Width }; $more = if ($split) { 39 } else { 0 }
+    $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3; Start-Process notepad; Wait-A 2.5
+    if ($split) {
+        At ([int]($wide * 1.5)) ($b.Height - 1); Wait-A 1; Expect "the dock goes to the other screen" ((Box).X -ge $wide); Picture "m-second"; Away
+        At ([int]($wide / 2)) ($b.Height - 1); Wait-A 1; Expect "and comes back" ((Box).X -lt $wide); Away
+    }
+    $r = Move-To (81 + $more); Expect "a window goes to the left half (split $split)" ((Near $r.L 0) -and (Near $r.Rt ($wide / 2)) -and (Near $r.B $b.Height))
+    $r = Move-To (51 + $more); Expect "and to the right half (split $split)" ((Near $r.L ($wide / 2)) -and (Near $r.Rt $wide))
+    if ($split) { $r = Move-To 21; Expect "and to the next screen" (($r.L + $r.Rt) / 2 -gt $wide) }
+    else { $r = Move-To 21; Expect "and over the whole screen" ((Near $r.L 0) -and (Near $r.Rt $b.Width)) }
+    Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process; Stop-Process $dock; Wait-A 1.5
+}
+Remove-Item Env:LOWDOCK_SPLIT
+
 # The icons on the desktop stay where they are: arranged by Windows or by hand, coming, going and crashing
 function Icons { (cargo test --locked say_icons -- --ignored --nocapture 2>$null | Select-String "icons: .*").Matches.Value }
 $desk = [Environment]::GetFolderPath("Desktop")

@@ -415,6 +415,61 @@ pub fn go_to(w: &Window) {
     }
 }
 
+/// Puts a window on the left half (0) or the right (1), over the whole screen (2), or on the next one (3).
+/// With `beside`, on the screen of that window
+pub fn arrange(w: &Window, to: usize, beside: Option<&Window>) {
+    let h = w.hwnd();
+    let screens = screens();
+    unsafe {
+        if IsIconic(h).as_bool() || to < 2 && IsZoomed(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() || screens.is_empty() {
+            return;
+        }
+        let mut by = r;
+        if let Some(b) = beside {
+            let _ = GetWindowRect(b.hwnd(), &mut by);
+        }
+        let (mx, my) = ((by.left + by.right) / 2, (by.top + by.bottom) / 2);
+        let here = screens.iter().position(|(s, ..)| mx >= s.left && mx < s.right && my >= s.top && my < s.bottom).unwrap_or(0);
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        match to {
+            2 => drop(ShowWindow(h, SW_MAXIMIZE)),
+            3 => {
+                let full = IsZoomed(h).as_bool();
+                if full {
+                    let _ = ShowWindow(h, SW_RESTORE);
+                    let _ = GetWindowRect(h, &mut r);
+                }
+                let (from, onto) = (screens[here].1, screens[(here + 1) % screens.len()].1);
+                let wide = (r.right - r.left).min(onto.right - onto.left);
+                let tall = (r.bottom - r.top).min(onto.bottom - onto.top);
+                let x = (onto.left + (r.left - from.left).max(0)).min(onto.right - wide);
+                let y = (onto.top + (r.top - from.top).max(0)).min(onto.bottom - tall);
+                let _ = SetWindowPos(h, None, x, y, wide, tall, flags);
+                if full {
+                    let _ = ShowWindow(h, SW_MAXIMIZE);
+                }
+            }
+            _ => {
+                let work = screens[here].1;
+                let half = (work.right - work.left) / 2;
+                let left = if to == 0 { work.left } else { work.right - half };
+                // Windows have an edge around them that can't be seen, but is part of their size
+                let mut seen = r;
+                let _ = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as *mut c_void, size_of::<RECT>() as u32);
+                let (l, t, rt, b) = (seen.left - r.left, seen.top - r.top, r.right - seen.right, r.bottom - seen.bottom);
+                // Those that can't be resized are only moved
+                let size = if GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 { SWP_NOSIZE } else { Default::default() };
+                let _ = SetWindowPos(h, None, left - l, work.top - t, half + l + rt, work.bottom - work.top + t + b, flags | size);
+            }
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
 pub fn copy(owner: HWND, s: &str) {
     unsafe {
         let data = wide(s);
@@ -656,9 +711,17 @@ pub fn screens() -> Vec<(RECT, RECT, f32)> {
         }
         true.into()
     }
-    let mut all = Vec::new();
+    let mut all: Vec<(RECT, RECT, f32)> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    // To try the dock as with two screens: the halves of the one there is
+    static SPLIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SPLIT.get_or_init(|| std::env::var("LOWDOCK_SPLIT").is_ok())
+        && let Some(&(s, w, d)) = all.first()
+    {
+        let mid = (s.left + s.right) / 2;
+        all = vec![(RECT { right: mid, ..s }, RECT { right: mid, ..w }, d), (RECT { left: mid, ..s }, RECT { left: mid, ..w }, d)];
     }
     // To try the dock as on a screen set to 150%
     static SCALE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
