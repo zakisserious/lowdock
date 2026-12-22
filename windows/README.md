@@ -4,9 +4,13 @@ The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't r
 nothing to install.
 
 **[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.4.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
-may warn about an unknown app; **More info**, then **Run anyway** gets past that.
+may warn about an unknown app; **More info**, then **Run anyway** gets past that. To have it start when you sign in, switch
+on **Start with Windows** in the settings.
 
-![The dock and the clock, in place of the taskbar](../assets/windows-pointer.png)
+**That download is 0.4.0**, and this page is about what has come since as well: the Start menu, the dock on every screen,
+the new look and Task Manager in the menus. Until the next version is out, [build it](#build) to have those.
+
+![The Start menu, the dock and the clock, in place of the taskbar](../assets/windows-start.png)
 ![Finding an app by typing over the dock](../assets/windows-search.png)
 
 **An early version.** It is checked on Windows Server 2025 by GitHub with every change, but few people have lived with
@@ -33,10 +37,13 @@ are the apps, with what you use most and what is new under the pinned ones. At t
 and Shut Down. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
 Type to search apps, files and the web; Tab goes from group to group. Over a fullscreen window the
 Windows key opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the
-settings (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Settings and Run.
+settings (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Task Manager,
+Settings and Run.
 
-Unread counts and download
-progress show on the icons of apps that put them on the taskbar, and an app's own menu entries, such as a new private
+### On the icons
+
+A dot stands for each window, up to three, and a longer mark for the app you are in. Clicking that app goes to its next
+window, or puts it away if it has only one. Unread counts and download progress show on the icons of apps that put them on the taskbar, and an app's own menu entries, such as a new private
 window, are in its menu, with the files it had open last. Those are left out where Windows is set not to remember them.
 
 To keep the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
@@ -59,7 +66,7 @@ the titles of windows, and it stays on your computer unless you [send it](https:
 ![A window preview](../assets/windows-preview.png)
 
 Everything in [the main README](../README.md#use): previews, folders, music, sound marks, search, menus, colours, any
-edge, more than one screen, and dropping files. The shortcut is **Ctrl+Alt+D**. Right-click a divider for its settings,
+edge, and dropping files. The shortcut is **Ctrl+Alt+D**. Right-click a divider for Task Manager and the settings,
 kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
 
 ![The settings](../assets/windows-settings.png)
@@ -70,12 +77,16 @@ Once a day, lowdock asks GitHub which version is the newest, and says so in the 
 It sends nothing but its own name, and installs nothing by itself. **Say when there is a newer version** in the settings
 (`updates` in `dock.json`) turns that off.
 
-What differs:
+### What differs from Linux
 
-- The glass picks up what is behind it as windows change, and within a second or two of a film or a page moving behind it. There is a fully live setting too, but Windows then leaves the
-  dock out of screen sharing, recordings and screenshots.
-
+- The glass picks up what is behind it as windows change, and within a second or two of a film or a page moving behind it.
+  There is a fully live setting too, but Windows then leaves the dock out of screen sharing, recordings and screenshots.
 - `colors.json` beside `dock.json` works as on Linux, but there is no Caelestia or pywal to take colours from.
+
+### What it uses
+
+On a PC with two screens: about 17 MB of memory, 19 with the Start menu open, and 2 more for the small helper that brings
+the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
 
 ## Commands
 
@@ -91,6 +102,10 @@ Run these with `lowdock.exe` from a shortcut or a script, while the dock runs:
 
 ## Build
 
+With [Rust](https://rustup.rs) installed, in this folder:
+
 ```
 cargo build --release
 ```
+
+The program is then `target\release\lowdock.exe`.
