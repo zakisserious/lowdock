@@ -2254,6 +2254,9 @@ pub fn run() -> Result<()> {
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        // Everything has been given back by now. Tidying up any further happens while Windows is already
+        // closing the program, where it can get stuck, and then the dock couldn't be started again.
+        let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
         Ok(())
     }
 }
