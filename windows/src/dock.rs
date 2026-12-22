@@ -217,6 +217,8 @@ pub struct Dock {
     used: HashMap<String, u32>,
     files: Arc<Mutex<Vec<String>>>,
     drives: Arc<Mutex<Vec<(String, String)>>>,
+    /// A menu, preview or the like was open when last looked
+    raised: bool,
     /// The cover the colours came from, and its hue
     pub cover: RefCell<Option<(Arc<Picture>, Option<f32>)>>,
     pub at_login: bool,
@@ -1115,6 +1117,13 @@ impl Dock {
             self.look();
         }
         self.follow_previews();
+        if self.popup_open() != self.raised {
+            self.raised = self.popup_open();
+            // The clock is in the same corner as a menu at the end of the dock, which belongs over it
+            if self.raised {
+                let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            }
+        }
         if self.keys {
             let now = unsafe { GetFocus() } == self.hwnd;
             if !now && (self.focused || self.asked.elapsed() > Duration::from_secs(1)) {
@@ -2364,6 +2373,7 @@ pub fn run() -> Result<()> {
             used,
             files: Default::default(),
             drives,
+            raised: false,
             cover: RefCell::new(None),
             at_login: desktop::starts_at_login(),
             start_apps: args.iter().any(|a| a == "--login"),
