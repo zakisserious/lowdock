@@ -135,6 +135,13 @@ PanelWindow {
                 }
 
                 Toggle {
+                    enabled: !panel.config.autoHide
+                    label: "Keep windows off it"
+                    on: panel.config.makeRoom
+                    onToggled: panel.shell.set("makeRoom", !on)
+                }
+
+                Toggle {
                     enabled: panel.config.autoHide
                     label: "Keep it out until a window is in its way"
                     on: panel.config.showOnEmpty

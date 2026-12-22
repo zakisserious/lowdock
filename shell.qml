@@ -124,6 +124,8 @@ ShellRoot {
             places.push("@trash");
         if (config.media && player)
             places.unshift("&media");
+        if (timers.running)
+            places.unshift("&timer");
         if (config.search)
             places.unshift("&search");
         const apps = [...pinned, ...(running.length && pinned.length ? ["|"] : []), ...running];
@@ -143,6 +145,10 @@ ShellRoot {
             return "Search";
         if (id === "&media")
             return player?.trackTitle || player?.identity || "";
+        if (id[0] === "!")
+            return finder.sayAction(id);
+        if (id === "&timer")
+            return timers.left > 0 ? `${timers.say(timers.left)} left` : "Time's up";
         if (id[0] === "=")
             return `${id.slice(1)}  \u2014  Enter copies it`;
         if (id[0] === "?")
@@ -153,6 +159,8 @@ ShellRoot {
     }
 
     function iconOf(id: string): string {
+        if (id[0] === "!" || id === "&timer")
+            return Quickshell.iconPath(finder.actionIcon(id), "preferences-system");
         if (id === "&search")
             return Quickshell.iconPath("system-search", "edit-find");
         if (id === "&media")
@@ -182,9 +190,52 @@ ShellRoot {
         shell: root
         onQueryChanged: win.select(0)
         onResultsChanged: if (query) win.select(0)
+        onTimed: seconds => timers.start(seconds)
     }
 
     onKeysChanged: finder.query = ""
+
+    // A countdown started from the search
+    QtObject {
+        id: timers
+
+        property real ends: 0
+        property real length: 1
+        property int left: 0
+        property bool running: false
+
+        function start(seconds: int): void {
+            length = seconds;
+            left = seconds;
+            ends = Date.now() + seconds * 1000;
+            running = true;
+        }
+
+        function stop(): void {
+            running = false;
+        }
+
+        function say(s: int): string {
+            const two = n => String(n).padStart(2, "0");
+            return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+        }
+    }
+
+    Timer {
+        interval: 250
+        repeat: true
+        running: timers.running && timers.left > 0
+        onTriggered: {
+            timers.left = Math.max(0, Math.ceil((timers.ends - Date.now()) / 1000));
+            if (timers.left)
+                return;
+            Quickshell.execDetached(["notify-send", "-a", "lowdock", "-i", "alarm-symbolic", "Time's up", `Your ${timers.say(timers.length)} timer has finished`]);
+            if (!root.open) {
+                peek.restart();
+                root.show(root.desk.focusedScreen);
+            }
+        }
+    }
 
     // How often each app has been opened from the dock, so the usual ones come first
     FileView {
@@ -236,6 +287,8 @@ ShellRoot {
     // Apps that want to be looked at
     readonly property var wanting: {
         const ids = desk.attention.map(w => Object.keys(windowsByApp).find(id => windowsByApp[id].includes(w)));
+        if (timers.running && !timers.left)
+            ids.push("&timer");
         for (const id in badges)
             if (badges[id].urgent)
                 ids.push(id);
@@ -365,6 +418,15 @@ ShellRoot {
             toggleKeys();
             return;
         }
+        if (id === "&timer") {
+            timers.stop();
+            return;
+        }
+        if (id[0] === "!") {
+            if (finder.act(id))
+                hide();
+            return;
+        }
         if (id === "&media") {
             player?.togglePlaying();
             return;
@@ -475,7 +537,7 @@ ShellRoot {
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
         const paths = files.map(u => decodeURIComponent(u.slice(7)));
-        if (!files.length || isDivider(id) || /^[&=?]/.test(id))
+        if (!files.length || isDivider(id) || /^[&=?!]/.test(id))
             return;
         if (id === "@trash")
             Quickshell.execDetached(["gio", "trash", "--", ...paths]);
@@ -597,6 +659,10 @@ ShellRoot {
                 { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
+        if (id === "&timer")
+            return [{ text: "Stop the Timer", run: () => timers.stop() }, { text: "One More Minute", run: () => timers.start(Math.max(0, timers.left) + 60) }];
+        if (id[0] === "!")
+            return [{ text: nameOf(id), run: () => activate(id, false) }];
         if (id === "&search")
             return [
                 { text: "Search", run: () => toggleKeys() },
@@ -1046,6 +1112,7 @@ ShellRoot {
             property bool clock: false // the time and the system tray, for a desktop without a bar
             property bool attention: true // come up when an app wants to be looked at
             property bool autoHide: true
+            property bool makeRoom: false // with hiding off, keep windows off the dock instead of floating over them
             property string position: "bottom" // or "left" or "right"
             property bool showOnEmpty: true // stay out while no windows are in view
             property int iconSize: 52
@@ -1211,9 +1278,13 @@ ShellRoot {
         readonly property bool glass: config.glass && shot.hasContent
         property bool shooting: false
 
+        // Whether windows are kept off it, as a bar does. Otherwise it floats over them.
+        readonly property bool reserves: !config.autoHide && config.makeRoom
+
         function shoot(): void {
             if (!config.glass)
                 return;
+            pictured = liveWindows;
             shooting = true;
             shot.source = null;
             shotDelay.restart();
@@ -1259,7 +1330,7 @@ ShellRoot {
 
             interval: 700
             onTriggered: {
-                if (!root.open || config.autoHide)
+                if (!root.open || !win.reserves)
                     return;
                 root.desk.refreshScreens(); // the picture is lined up by the space bars reserve
                 root.desk.refresh(); // and windows have moved to make room
@@ -1271,7 +1342,7 @@ ShellRoot {
             id: settledShot
 
             interval: 200
-            onTriggered: if (root.open && !config.autoHide) win.shoot()
+            onTriggered: if (root.open && win.reserves) win.shoot()
         }
 
         // Menus, previews and names open over windows, which change while an always-shown dock waits.
@@ -1279,7 +1350,7 @@ ShellRoot {
         property bool aboveShooting: false
 
         onEngagedChanged: {
-            if (!engaged || config.autoHide || !config.glass)
+            if (!engaged || !win.reserves || !config.glass)
                 return;
             aboveShooting = true;
             aboveShot.source = null;
@@ -1320,6 +1391,18 @@ ShellRoot {
             return placed.filter(p => p.window && p.known && p.x < a.x + a.width && p.x + p.width > a.x && p.y < a.y + a.height && p.y + p.height > a.y).map(p => p.window);
         }
 
+        // A window in the still picture that has since gone would haunt the glass of a dock that stays out
+        property var pictured: []
+
+        onLiveWindowsChanged: if (!config.autoHide && root.open && pictured.some(w => !liveWindows.includes(w))) hauntTimer.restart()
+
+        Timer {
+            id: hauntTimer
+
+            interval: 450
+            onTriggered: if (root.open) win.shoot()
+        }
+
         // About 20 pictures a second is plenty behind blurred glass, and far cheaper than every frame.
         // Windows can move without Hyprland saying so, as when tiles make room, so where they are is
         // asked again each second.
@@ -1347,7 +1430,7 @@ ShellRoot {
             readonly property var reserved: root.reservedOn(win.screen)
 
             // Space other bars reserve on the dock's edge; an always-shown dock sits inside it
-            readonly property real beyond: config.autoHide ? 0 : reserved[win.edge] - win.exclusiveZone
+            readonly property real beyond: !win.reserves ? 0 : reserved[win.edge] - win.exclusiveZone
 
             visible: config.glass
             // Lined up with the screen
@@ -1369,7 +1452,7 @@ ShellRoot {
             Item {
                 readonly property real skip: scene.reserved[win.edge] + win.overflow + 30
 
-                visible: !config.autoHide && aboveShot.hasContent
+                visible: win.reserves && aboveShot.hasContent
                 x: config.position === "left" ? skip : 0
                 width: parent.width - (win.sideways ? skip : 0)
                 height: parent.height - (win.sideways ? 0 : skip)
@@ -1471,7 +1554,7 @@ ShellRoot {
 
         // When always shown, the dock reserves its own space inside the frame instead
         readonly property int edge: ({ left: 0, right: 2 })[config.position] ?? 3 // as indexed in reservedOn()
-        readonly property int frame: config.autoHide ? root.reservedOn(screen)[edge] : 0
+        readonly property int frame: !win.reserves ? root.reservedOn(screen)[edge] : 0
         readonly property real margin: 8 + frame
 
         // Pointer position along the unmagnified row. The magnified row is laid out so the
@@ -1796,6 +1879,10 @@ ShellRoot {
         Connections {
             target: config
 
+            function onMakeRoomChanged(): void {
+                onAutoHideChanged();
+            }
+
             function onAutoHideChanged(): void {
                 win.remaking = true;
                 remake.restart();
@@ -1820,7 +1907,7 @@ ShellRoot {
         margins.left: config.position === "left" ? -frame : 0
         margins.right: config.position === "right" ? -frame : 0
         margins.bottom: sideways ? 0 : -frame
-        exclusiveZone: config.autoHide ? 0 : pillHeight + margin
+        exclusiveZone: !win.reserves ? 0 : pillHeight + margin
         WlrLayershell.namespace: "quickshell-dock"
         // Left alone on an empty workspace it drops a layer, still above any window, so that launchers and
         // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
@@ -1925,7 +2012,7 @@ ShellRoot {
                     const id = root.slots[win.slotAt(win.cursor)] ?? "";
                     if (root.isDivider(id))
                         win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                    else if (id && !/^[@&=?]/.test(id))
+                    else if (id && !/^[@&=?!]/.test(id))
                         win.pressedId = id;
                     win.pressedAt = mouse.x;
                     win.pressedY = mouse.y;
@@ -2045,8 +2132,9 @@ ShellRoot {
                         required property int index
 
                         readonly property bool media: modelData === "&media"
-                        readonly property bool working: media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
-                        readonly property real progress: media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
+                        readonly property bool timing: modelData === "&timer"
+                        readonly property bool working: timing ? true : media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
+                        readonly property real progress: timing ? timers.left / timers.length : media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
                         readonly property bool wanted: root.wanting.includes(modelData)
                         readonly property bool separator: root.isDivider(modelData)
                         readonly property var windows: root.windowsByApp[modelData] ?? []

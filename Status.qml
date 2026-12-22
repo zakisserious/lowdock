@@ -25,18 +25,38 @@ PanelWindow {
 
     screen: dock.screen
     color: "transparent"
-    implicitWidth: row.width + 20
-    implicitHeight: 48
+    implicitWidth: Math.max(row.width + 20, expanded ? drawer.width : 0)
+    implicitHeight: 48 + (expanded ? drawer.height + 8 : 0)
     exclusiveZone: 0
     anchors.right: true
     anchors.bottom: true
-    margins.right: 8 + (beside && config.autoHide ? deep : 0)
-    margins.bottom: 8 + (meets && config.autoHide ? deep : 0)
+    margins.right: 8 + (beside && !dock.reserves ? deep : 0)
+    margins.bottom: 8 + (meets && !dock.reserves ? deep : 0)
     WlrLayershell.namespace: "quickshell-dock-status"
     WlrLayershell.layer: WlrLayer.Top
 
     HoverHandler {
         id: hover
+    }
+
+    // Tray icons are kept in a drawer over the arrow
+    property bool expanded: false
+
+    onVisibleChanged: expanded = false
+
+    Timer {
+        interval: 1500
+        running: bar.expanded && !bar.hovered
+        onTriggered: bar.expanded = false
+    }
+
+    // Nothing under the empty space beside the drawer is blocked
+    mask: Region {
+        item: panel
+
+        Region {
+            item: bar.expanded ? drawer : null
+        }
     }
 
     PwObjectTracker {
@@ -50,7 +70,38 @@ PanelWindow {
     }
 
     Rectangle {
-        anchors.fill: parent
+        id: drawer
+
+        visible: bar.expanded
+        anchors.right: parent.right
+        width: icons.width + 16
+        height: icons.height + 16
+        radius: 16
+        color: Qt.alpha(bar.theme.raised, 0.96)
+        border.width: 1
+        border.color: Qt.alpha(bar.theme.line, 0.7)
+
+        Grid {
+            id: icons
+
+            anchors.centerIn: parent
+            columns: Math.min(6, Math.max(1, SystemTray.items.values.length))
+
+            Repeater {
+                model: SystemTray.items
+
+                TrayIcon {}
+            }
+        }
+    }
+
+    Rectangle {
+        id: panel
+
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: row.width + 20
+        height: 48
         radius: 18
         color: Qt.alpha(bar.theme.surface, bar.config.glass ? 0.6 : bar.theme.alpha)
         border.width: 1
@@ -60,42 +111,21 @@ PanelWindow {
     Row {
         id: row
 
-        anchors.centerIn: parent
+        anchors.centerIn: panel
         height: 36
         spacing: 0
 
-        Repeater {
-            model: SystemTray.items
+        Spot {
+            visible: SystemTray.items.values.length > 0
+            onClicked: bar.expanded = !bar.expanded
 
-            Spot {
-                id: spot
+            Words {
+                anchors.centerIn: parent
+                rotation: bar.expanded ? 180 : 0
+                text: "\u2303"
+                font.pixelSize: 16
 
-                required property var modelData
-
-                onClicked: mouse => {
-                    if (mouse.button === Qt.MiddleButton)
-                        modelData.secondaryActivate();
-                    else if (mouse.button === Qt.RightButton || modelData.onlyMenu)
-                        menu.open();
-                    else
-                        modelData.activate();
-                }
-                onTurned: by => modelData.scroll(by, false)
-
-                IconImage {
-                    anchors.centerIn: parent
-                    implicitSize: 18
-                    source: spot.modelData.icon
-                }
-
-                QsMenuAnchor {
-                    id: menu
-
-                    menu: spot.modelData.menu
-                    anchor.item: spot
-                    anchor.edges: Edges.Top
-                    anchor.gravity: Edges.Top
-                }
+                Behavior on rotation { NumberAnimation { duration: 140 } }
             }
         }
 
@@ -147,6 +177,39 @@ PanelWindow {
                 font.pixelSize: 11
                 text: clock.date.toLocaleDateString(Qt.locale(), Locale.ShortFormat)
             }
+        }
+    }
+
+    component TrayIcon: Spot {
+        id: spot
+
+        required property var modelData
+
+        width: 34
+        height: 34
+        onClicked: mouse => {
+            if (mouse.button === Qt.MiddleButton)
+                modelData.secondaryActivate();
+            else if (mouse.button === Qt.RightButton || modelData.onlyMenu)
+                menu.open();
+            else
+                modelData.activate();
+        }
+        onTurned: by => modelData.scroll(by, false)
+
+        IconImage {
+            anchors.centerIn: parent
+            implicitSize: 20
+            source: spot.modelData.icon
+        }
+
+        QsMenuAnchor {
+            id: menu
+
+            menu: spot.modelData.menu
+            anchor.item: spot
+            anchor.edges: Edges.Top
+            anchor.gravity: Edges.Top
         }
     }
 

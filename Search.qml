@@ -24,8 +24,122 @@ QtObject {
             if (!found.some(f => f[0] === id) && titled(id))
                 found.push([id, 55]);
         found.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-        const sum = answer(query);
-        return [...sum === null ? [] : ["=" + sum], ...found.slice(0, 7).map(f => f[0]), "?" + query.trim()];
+        const sum = answer(query) ?? converted(query);
+        const time = timer(query);
+        const acts = Object.keys(actions).filter(a => wanted.length > 2 && actions[a].words.some(w => w.startsWith(wanted)));
+        // Exactly the word comes first; the start of one after any apps
+        const exact = acts.filter(a => actions[a].words.includes(wanted)).map(a => "!" + a);
+        const near = acts.map(a => "!" + a).filter(a => !exact.includes(a));
+        return [...sum === null ? [] : ["=" + sum], ...time ? ["!timer:" + time] : [], ...exact, ...found.slice(0, 7).map(f => f[0]), ...near, "?" + query.trim()];
+    }
+
+    // ---- Things to do ----
+
+    signal timed(seconds: int)
+
+    property string sure: "" // asked for once; restarting and the like want Enter twice
+
+    onQueryChanged: sure = ""
+
+    readonly property var actions: ({
+            lock: { name: "Lock the Screen", icon: "system-lock-screen", words: ["lock"], run: ["loginctl", "lock-session"] },
+            sleep: { name: "Sleep", icon: "system-suspend", words: ["sleep", "suspend"], run: ["systemctl", "suspend"] },
+            logout: { name: "Log Out", icon: "system-log-out", words: ["log out", "logout", "sign out"], twice: true, run: ["sh", "-c", 'loginctl terminate-session "$XDG_SESSION_ID"'] },
+            restart: { name: "Restart", icon: "system-reboot", words: ["restart", "reboot"], twice: true, run: ["systemctl", "reboot"] },
+            off: { name: "Shut Down", icon: "system-shutdown", words: ["shut down", "shutdown", "power off"], twice: true, run: ["systemctl", "poweroff"] }
+        })
+
+    function sayAction(id: string): string {
+        if (id.startsWith("!timer:"))
+            return `Start a timer for ${sayTime(Number(id.slice(7)))}`;
+        const a = actions[id.slice(1)];
+        return sure === id ? `Press Enter again to ${a.name.toLowerCase()}` : a.name;
+    }
+
+    function actionIcon(id: string): string {
+        return id === "&timer" || id.startsWith("!timer:") ? "alarm-symbolic" : actions[id.slice(1)].icon;
+    }
+
+    // Says whether it is done, or wants asking again
+    function act(id: string): bool {
+        if (id.startsWith("!timer:")) {
+            timed(Number(id.slice(7)));
+            return true;
+        }
+        const a = actions[id.slice(1)];
+        if (a.twice && sure !== id) {
+            sure = id;
+            return false;
+        }
+        Quickshell.execDetached(a.run);
+        return true;
+    }
+
+    function sayTime(s: int): string {
+        const part = (n, word) => n ? [`${n} ${word}${n === 1 ? "" : "s"}`] : [];
+        return [...part(Math.floor(s / 3600), "hour"), ...part(Math.floor(s / 60) % 60, "minute"), ...part(s % 60, "second")].join(" ");
+    }
+
+    // "timer 5m", "timer 1h 30m", "20 min timer", "timer 10"
+    function timer(text: string): int {
+        const t = text.trim().toLowerCase();
+        if (!/^timer\b|\btimer$/.test(t))
+            return 0;
+        const rest = t.replace(/^timer|timer$/, "").replace(/\b(for|of|a)\b/g, "").trim();
+        if (/^\d+(\.\d+)?$/.test(rest))
+            return Math.min(86400, Math.round(rest * 60));
+        let sum = 0;
+        const left = rest.replace(/(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/g, (_, n, u) => {
+            sum += n * (u[0] === "h" ? 3600 : u[0] === "m" ? 60 : 1);
+            return "";
+        });
+        return left.trim() ? 0 : Math.min(86400, Math.round(sum));
+    }
+
+    readonly property var units: {
+        const all = {};
+        const add = (kind, size, names) => names.split(" ").forEach(n => all[n] = [kind, size]);
+        add("length", 0.001, "mm millimetre millimetres millimeter millimeters");
+        add("length", 0.01, "cm centimetre centimetres centimeter centimeters");
+        add("length", 1, "m metre metres meter meters");
+        add("length", 1000, "km kilometre kilometres kilometer kilometers");
+        add("length", 0.0254, "in inch inches");
+        add("length", 0.3048, "ft foot feet");
+        add("length", 0.9144, "yd yard yards");
+        add("length", 1609.344, "mi mile miles");
+        add("weight", 0.001, "g gram grams");
+        add("weight", 1, "kg kilo kilos kilogram kilograms");
+        add("weight", 0.028349523125, "oz ounce ounces");
+        add("weight", 0.45359237, "lb lbs pound pounds");
+        add("volume", 0.001, "ml millilitre millilitres milliliter milliliters");
+        add("volume", 1, "l litre litres liter liters");
+        add("volume", 0.2365882365, "cup cups");
+        add("volume", 3.785411784, "gal gallon gallons");
+        add("speed", 1, "kmh km/h kph");
+        add("speed", 1.609344, "mph");
+        add("data", 1, "mb megabyte megabytes");
+        add("data", 1000, "gb gigabyte gigabytes");
+        add("data", 1000000, "tb terabyte terabytes");
+        add("time", 1, "seconds second secs sec s");
+        add("time", 60, "minutes minute mins min");
+        add("time", 3600, "hours hour hrs hr h");
+        add("time", 86400, "days day");
+        add("time", 604800, "weeks week");
+        return all;
+    }
+
+    // "10 km in miles", "70f to c"
+    function converted(text: string): var {
+        const m = /^(-?\d+(?:\.\d+)?)\s*(\S+?)\s+(?:in|to|as|=)\s+(\S+)$/.exec(text.trim().toLowerCase().replace(/\u00b0/g, ""));
+        if (!m)
+            return null;
+        const n = Number(m[1]);
+        const say = v => String(Number(v.toPrecision(6)));
+        const heat = { c: "c", celsius: "c", f: "f", fahrenheit: "f" };
+        if (heat[m[2]] && heat[m[3]])
+            return `${say(heat[m[2]] === heat[m[3]] ? n : heat[m[2]] === "c" ? n * 9 / 5 + 32 : (n - 32) * 5 / 9)} \u00b0${heat[m[3]].toUpperCase()}`;
+        const a = units[m[2]], b = units[m[3]];
+        return a && b && a[0] === b[0] ? `${say(n * a[1] / b[1])} ${m[3]}` : null;
     }
 
     // An open window of the app with the words in its title
