@@ -38,7 +38,7 @@ jobs:
         run: |
           case ${{ matrix.desktop }} in
             sway) pacman -S --noconfirm --needed sway grim ;;
-            kwin) pacman -S --noconfirm --needed kwin plasma-wayland-protocols base-devel ;;
+            kwin) pacman -S --noconfirm --needed kwin plasma-wayland-protocols base-devel gdb ;;
           esac
           # They ask for a say in scheduling, which a container doesn't give
           setcap -r "$(command -v sway || command -v kwin_wayland)" || true
