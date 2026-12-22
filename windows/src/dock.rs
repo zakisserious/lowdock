@@ -126,6 +126,7 @@ impl Row {
             Act::Flip(_) if self.text.starts_with("Remove") => '\u{e77a}',
             Act::Colours => '\u{e790}',
             Act::Settings => '\u{e713}',
+            Act::TaskManager => '\u{e9d9}',
             Act::Start => '\u{e80f}',
             Act::Keys(VK_D) => '\u{e7f4}',
             Act::Keys(VK_TAB) => '\u{e7c4}',
@@ -173,6 +174,7 @@ enum Act {
     Nothing,
     Add,
     Flip(fn(&mut Config) -> &mut bool),
+    TaskManager,
     Colours,
     FollowTheme,
     Preset(usize),
@@ -1824,6 +1826,7 @@ impl Dock {
         let Some(item) = i.and_then(|i| self.items.get(i)).filter(|i| i.kind != Kind::Divider) else {
             let mut m = vec![
                 row("Add an App\u{2026}", Act::Add),
+                row("Task Manager", Act::TaskManager),
                 gap(),
                 row(either(c.auto_hide, "Hiding"), Act::Flip(|c| &mut c.auto_hide)),
                 row(either(c.magnify, "Magnification"), Act::Flip(|c| &mut c.magnify)),
@@ -1854,6 +1857,7 @@ impl Dock {
             Kind::Start => vec![
                 row("Show the Desktop", Act::Keys(VK_D)),
                 row("Task View", Act::Keys(VK_TAB)),
+                row("Task Manager", Act::TaskManager),
                 gap(),
                 row("Settings", Act::Keys(VK_I)),
                 row("Run\u{2026}", Act::Keys(VK_R)),
@@ -1996,6 +2000,10 @@ impl Dock {
             }
             Act::Flip(f) => self.flip(f),
             Act::Settings => self.open_settings(),
+            Act::TaskManager => {
+                self.hide();
+                desktop::open("taskmgr.exe");
+            }
             Act::Start => {
                 self.hide();
                 taskbar::windows_key(None);

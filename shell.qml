@@ -21,6 +21,9 @@ ShellRoot {
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
     property bool settingsOpen: false
+    property bool startOpen: false
+    readonly property bool panelOpen: settingsOpen || startOpen
+    readonly property var used: finder.used // app id -> times opened, for the Start menu
     property bool keys: false // being used from the keyboard, after `lowdock keys`
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
@@ -93,6 +96,13 @@ ShellRoot {
 
     Binding {
         target: root.desk
+        property: "near"
+        value: root.open
+        when: root.desk.name === "hyprland"
+    }
+
+    Binding {
+        target: root.desk
         property: "position"
         value: config.position
         when: root.desk.name === "other"
@@ -130,7 +140,7 @@ ShellRoot {
             places.unshift("&timer");
         if (config.search)
             places.unshift("&search");
-        const apps = [...pinned, ...(running.length && pinned.length ? ["|"] : []), ...running];
+        const apps = [...(config.start ? ["&start"] : []), ...pinned, ...(running.length && pinned.length ? ["|"] : []), ...running];
         return [...apps, ...(apps.length && places.length ? ["|places"] : []), ...places];
     }
 
@@ -145,6 +155,8 @@ ShellRoot {
     function nameOf(id: string): string {
         if (id === "&search")
             return "Search";
+        if (id === "&start")
+            return "Start";
         if (id === "&media")
             return player?.trackTitle || player?.identity || "";
         if (id[0] === "!")
@@ -185,6 +197,8 @@ ShellRoot {
             return Quickshell.iconPath(finder.actionIcon(id), "preferences-system");
         if (id === "&search")
             return Quickshell.iconPath("system-search", "edit-find");
+        if (id === "&start")
+            return Qt.resolvedUrl("start.svg").toString();
         if (id === "&media")
             return player?.trackArtUrl || Quickshell.iconPath(DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.icon ?? "multimedia-player", "audio-x-generic");
         if (id[0] === "=")
@@ -231,6 +245,8 @@ ShellRoot {
         finder.query = "";
         if (keys)
             finder.look();
+        else
+            finder.files = []; // up to 30,000 names, listed again next time
     }
 
     // A countdown started from the search
@@ -260,7 +276,8 @@ ShellRoot {
     }
 
     Timer {
-        interval: 250
+        // Out of sight, only its end matters
+        interval: root.open ? 250 : Math.max(50, timers.ends - Date.now())
         repeat: true
         running: timers.running && timers.left > 0
         onTriggered: {
@@ -366,6 +383,7 @@ ShellRoot {
 
     function hide(): void {
         settingsOpen = false;
+        startOpen = false;
         keys = false;
         summoned = false;
         if (!config.autoHide || resting) {
@@ -448,6 +466,10 @@ ShellRoot {
             if (!screens.length || screens.includes(win.screen))
                 return;
             root.open = false;
+            root.keys = false;
+            root.settingsOpen = false;
+            root.startOpen = false;
+            root.summoned = false;
             win.closePopup();
             win.screen = screens[0];
             if (!config.autoHide)
@@ -461,7 +483,10 @@ ShellRoot {
 
         interval: 2000
         running: true
-        onTriggered: root.desk.refreshScreens()
+        onTriggered: {
+            root.desk.refreshScreens();
+            root.desk.refresh(); // where windows are changes with the screens
+        }
     }
 
     // ---- Actions ----
@@ -469,6 +494,10 @@ ShellRoot {
     function activate(id: string, newWindow: bool): void {
         if (id === "&search") {
             toggleKeys();
+            return;
+        }
+        if (id === "&start") {
+            toggleStart();
             return;
         }
         if (id === "&timer") {
@@ -516,10 +545,8 @@ ShellRoot {
             return;
         }
 
-        if (keys && entryFor(id)) {
-            finder.opened(id);
-            usedFolder.running = true;
-        }
+        if (keys && entryFor(id))
+            count(id);
         const windows = windowsByApp[id] ?? [];
         if (titled && !newWindow) {
             focusWindow(titled);
@@ -543,6 +570,15 @@ ShellRoot {
         closeTimer.restart();
     }
 
+    function count(id: string): void {
+        finder.opened(id);
+        usedFolder.running = true;
+    }
+
+    function startTimer(seconds: int): void {
+        timers.start(seconds);
+    }
+
     // Scrolling on an icon goes through the app's windows, and on what's playing changes the volume
     function scroll(id: string, step: int): void {
         if (id === "&media") {
@@ -557,6 +593,7 @@ ShellRoot {
 
     function focusWindow(window: var): void {
         focusTimer.target = window;
+        focusTimer.interval = open ? 300 : 1;
         win.chosen = true;
         hide();
         focusTimer.restart();
@@ -603,12 +640,20 @@ ShellRoot {
     // Files dropped on an icon: bin them, move them into the folder, or open them with the app
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
-        const paths = files.map(u => decodeURIComponent(u.slice(7)));
+        // A name that isn't UTF-8 can't be turned into a path here; the bin takes the address itself
+        const paths = [];
+        for (const u of files) {
+            try {
+                paths.push(decodeURIComponent(u.slice(7)));
+            } catch (e) {
+                console.warn("Ignoring a dropped file with an unreadable name:", u);
+            }
+        }
         if (!files.length || isDivider(id) || /^[&=?!%^]/.test(id))
             return;
         if (id === "@trash")
-            Quickshell.execDetached(["gio", "trash", "--", ...paths]);
-        else if (isPlace(id))
+            Quickshell.execDetached(["gio", "trash", "--", ...files]);
+        else if (isPlace(id) && paths.length)
             Quickshell.execDetached(["mv", "-n", "-t", id.slice(1), "--", ...paths]);
         else if (entryFor(id))
             Quickshell.execDetached(["gtk-launch", id, ...files]);
@@ -619,8 +664,22 @@ ShellRoot {
         return desk.focusedScreen;
     }
 
+    function toggleStart(): void {
+        if (startOpen) {
+            hide();
+            return;
+        }
+        keys = false;
+        settingsOpen = false;
+        if (!open || win.screen !== focusedScreen() && !win.hovering)
+            show(focusedScreen());
+        win.closePopup();
+        startOpen = true;
+    }
+
     function openSettings(): void {
         keys = false;
+        startOpen = false;
         if (!open)
             show(focusedScreen());
         settingsOpen = true;
@@ -636,6 +695,7 @@ ShellRoot {
             show(focusedScreen());
         win.closePopup();
         settingsOpen = false;
+        startOpen = false;
         keys = true;
         const active = slots.findIndex(id => windowsByApp[id]?.includes(activeWindow));
         win.select(active >= 0 ? active : win.nextSlot(-1, 1));
@@ -729,14 +789,61 @@ ShellRoot {
         ];
     }
 
+    // Signs for menu rows that are always the same. The icon theme may not have the first
+    function signsOf(text: string): var {
+        const t = (text ?? "").replace("\u2026", "");
+        return ({
+                "Open": ["document-open-symbolic"],
+                "New Window": ["window-new-symbolic", "list-add-symbolic"],
+                "Add an App": ["list-add-symbolic"],
+                "Keep in Dock": ["view-pin-symbolic", "pin-symbolic", "starred-symbolic"],
+                "Remove from Dock": ["window-unpin-symbolic", "list-remove-symbolic"],
+                "Open at Login": ["system-run-symbolic"],
+                "Never Show in Dock": ["view-hidden-symbolic", "action-unavailable-symbolic"],
+                "Move Window": ["view-dual-symbolic", "view-split-left-right-symbolic"],
+                "Hide": ["window-minimize-symbolic"],
+                "Show": ["window-restore-symbolic"],
+                "Quit": ["window-close-symbolic", "application-exit-symbolic"],
+                "Mute": ["audio-volume-muted-symbolic"],
+                "Colors": ["preferences-color-symbolic", "color-select-symbolic", "applications-graphics-symbolic"],
+                "Dock Settings": ["preferences-system-symbolic", "configure-symbolic"],
+                "Eject": ["media-eject-symbolic"],
+                "Empty Trash": ["user-trash-full-symbolic", "edit-delete-symbolic"],
+                "Show in Folder": ["folder-open-symbolic", "folder-symbolic"],
+                "Copy Path": ["edit-copy-symbolic"],
+                "Copy": ["edit-copy-symbolic"],
+                "Search": ["system-search-symbolic", "edit-find-symbolic"],
+                "Play": ["media-playback-start-symbolic"],
+                "Pause": ["media-playback-pause-symbolic"],
+                "Next": ["media-skip-forward-symbolic"],
+                "Previous": ["media-skip-backward-symbolic"]
+            })[t] ?? (/^Quit \(\d+ windows\)$/.test(t) ? ["window-close-symbolic", "application-exit-symbolic"] : []);
+    }
+
     // Menu rows: { text, run, checked?, swatch? }, or {} for a divider. `run` returns true to keep the menu
     // open. Built once per opening, so a window changing its title can't shuffle the menu under the
     // pointer.
+    // The system monitors that are installed, the desktop's own first, and otherwise what says it is one
+    function monitors(): var {
+        const known = ["org.kde.plasma-systemmonitor", "org.gnome.SystemMonitor", "gnome-system-monitor", "io.missioncenter.MissionCenter", "net.nokyan.Resources", "org.kde.ksysguard", "xfce4-taskmanager", "mate-system-monitor", "qps", "btop", "htop", "bottom"];
+        const all = DesktopEntries.applications.values.filter(e => !e.noDisplay && (known.includes(e.id) || (e.categories ?? []).includes("Monitor")));
+        const place = e => known.includes(e.id) ? known.indexOf(e.id) : known.length;
+        return all.sort((a, b) => place(a) - place(b)).slice(0, 3).map(e => ({
+                    text: e.name,
+                    signs: ["utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-statistics-symbolic"],
+                    run: () => {
+                        launch(e.id);
+                        hide();
+                    }
+                }));
+    }
+
     function menuFor(id: string): var {
         const add = { text: "Add an App\u2026", run: () => addApp() };
         if (!id || isDivider(id))
             return [
                 add,
+                ...monitors(),
                 {},
                 { text: config.autoHide ? "Turn Hiding Off" : "Turn Hiding On", run: () => set("autoHide", !config.autoHide) },
                 { text: config.magnify ? "Turn Magnification Off" : "Turn Magnification On", run: () => set("magnify", !config.magnify) },
@@ -768,6 +875,13 @@ ShellRoot {
                 { text: "Open", run: () => activate(id, false) },
                 { text: "Show in Folder", run: () => activate(id, true) },
                 { text: "Copy Path", run: () => { Quickshell.clipboardText = id.slice(1); hide(); } }
+            ];
+        if (id === "&start")
+            return [
+                { text: startOpen ? "Close" : "Open", run: () => toggleStart() },
+                ...monitors(),
+                { text: "Dock Settings\u2026", run: () => openSettings() },
+                { text: "Remove from Dock", run: () => set("start", false) }
             ];
         if (id === "&search")
             return [
@@ -887,7 +1001,23 @@ ShellRoot {
     }
 
     function save(): void {
-        configFile.writeAdapter();
+        if (configFile.broken)
+            keepBroken.running = true;
+        else
+            configFile.writeAdapter();
+    }
+
+    // A dock.json with a slip in it can't be read, and would be lost if settings were saved over it
+    Process {
+        id: keepBroken
+
+        command: ["cp", "--backup=numbered", "--", configFile.path, configFile.path + ".bad"]
+        onExited: code => {
+            if (code !== 0)
+                return;
+            configFile.broken = false;
+            configFile.writeAdapter();
+        }
     }
 
     function toggleLogin(id: string): void {
@@ -906,6 +1036,15 @@ ShellRoot {
 
         function keys(): void {
             root.toggleKeys();
+        }
+
+        function menu(): void {
+            root.toggleStart();
+        }
+
+        // For scripts that change the wallpaper, as the glass keeps a picture of it
+        function refresh(): void {
+            wallpaperTimer.restart();
         }
 
         // The first app is 1. Folders, the trash and the like aren't counted
@@ -965,7 +1104,7 @@ ShellRoot {
     function dragTo(id: string, cursor: real, out: bool): void {
         const order = dragOrder ?? slots.filter(p => config.pinned.includes(p));
         const others = order.filter(p => p !== id);
-        const index = Math.floor(cursor / win.cell);
+        const index = Math.floor(cursor / win.cell) - (config.start ? 1 : 0);
         if (!out && (config.pinned.includes(id) || index < order.length))
             others.splice(Math.max(0, index), 0, id);
         if (others.join() !== order.join() || !dragOrder)
@@ -993,7 +1132,6 @@ ShellRoot {
 
         property var target: null
 
-        interval: 300
         onTriggered: {
             if (target && root.isHidden(target))
                 root.unhide(target, true);
@@ -1013,7 +1151,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && (win.popupOpen || (config.autoHide ? !root.resting : root.summoned)) && !root.settingsOpen && !root.keys && !peek.running && !(statusLoader.item?.hovered ?? false) && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || (config.autoHide ? !root.resting : root.summoned)) && !root.panelOpen && !root.keys && !peek.running && !(statusLoader.item?.hovered ?? false) && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -1048,7 +1186,8 @@ ShellRoot {
         stdout: SplitParser {
             onRead: line => {
                 try {
-                    const [uri, props] = JSON.parse(line).payload.data;
+                    const message = JSON.parse(line);
+                    const [uri, props] = message.payload.data;
                     const name = uri.replace(/^application:\/\//, "").replace(/\.desktop$/, "");
                     const id = root.entryFor(name)?.id ?? DesktopEntries.heuristicLookup(name)?.id ?? name;
                     const old = root.badges[id] ?? { count: 0, visible: false };
@@ -1057,12 +1196,36 @@ ShellRoot {
                         visible: props["count-visible"]?.data ?? old.visible,
                         progress: props.progress?.data ?? old.progress ?? 0,
                         working: props["progress-visible"]?.data ?? old.working ?? false,
-                        urgent: props.urgent?.data ?? old.urgent ?? false
+                        urgent: props.urgent?.data ?? old.urgent ?? false,
+                        sender: message.sender ?? ""
                     };
                     root.badges = Object.assign({}, root.badges, { [id]: badge });
                 } catch (e) {
                     console.warn("Ignoring unreadable badge update:", e);
                 }
+            }
+        }
+    }
+
+    // An app that crashes doesn't take its badge back. Only listens while there is one
+    Process {
+        running: Object.values(root.badges).some(b => b.sender && (b.visible || b.working || b.urgent))
+        command: ["busctl", "--user", "--json=short", "monitor", "--match=type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg2=''"]
+
+        stdout: SplitParser {
+            onRead: line => {
+                let gone;
+                try {
+                    gone = JSON.parse(line).payload.data[0];
+                } catch (e) {
+                    return;
+                }
+                const ids = Object.keys(root.badges), left = {};
+                for (const id of ids)
+                    if (root.badges[id].sender !== gone)
+                        left[id] = root.badges[id];
+                if (Object.keys(left).length !== ids.length)
+                    root.badges = left;
             }
         }
     }
@@ -1214,10 +1377,23 @@ ShellRoot {
     FileView {
         id: configFile
 
+        property bool broken: false
+
         path: `${root.configDir}/dock.json`
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
+        onLoaded: {
+            let wrong = "";
+            try {
+                JSON.parse(text());
+            } catch (e) {
+                wrong = String(e);
+            }
+            if (wrong && !broken)
+                Quickshell.execDetached(["notify-send", "-a", "lowdock", "-i", "dialog-warning", "--", "The dock's settings can't be read", `There is a mistake in ${path}: ${wrong}. If you change a setting before fixing it, that file is kept as dock.json.bad.`]);
+            broken = wrong !== "";
+        }
         onLoadFailed: error => {
             if (error === FileViewError.FileNotFound)
                 firstRun.running = true;
@@ -1235,6 +1411,8 @@ ShellRoot {
             property bool drives: true // USB sticks and the like, while they are in
             property bool musicColors: false // takes the colours of what's playing from its cover
             property bool search: true // a button for it, beside the folders
+            property bool start: false // a button for the Start menu, before the apps
+            property list<string> startPinned: [] // on its first page; those on the dock if there are none
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
             property bool sounds: true // mark apps playing sound
@@ -1492,6 +1670,7 @@ ShellRoot {
                 shot.source = null;
                 aboveShot.source = null;
                 picturing = false;
+                root.desk.tidy?.();
             }
         }
 
@@ -1920,12 +2099,12 @@ ShellRoot {
 
         Timer {
             interval: win.listening ? 1 : 150
-            running: win.listening !== (config.typeOver && win.hovering && !win.chosen && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.settingsOpen)
+            running: win.listening !== (config.typeOver && win.hovering && !win.chosen && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.panelOpen)
             onTriggered: win.listening = !win.listening
         }
 
         // Not every desktop gives the keyboard back to the window that had it
-        readonly property bool typing: listening || root.keys || root.settingsOpen
+        readonly property bool typing: listening || root.keys || root.panelOpen
         onTypingChanged: typing ? giveBack.stop() : giveBack.restart()
 
         Timer {
@@ -2063,7 +2242,7 @@ ShellRoot {
 
         // With hiding off, gone while something is fullscreen. Only being behind it isn't enough: a window
         // that can't be seen isn't drawn, and then can't change its layer to come out again either.
-        readonly property bool away: !config.autoHide && !root.summoned && !root.keys && !root.settingsOpen && root.fullscreenOn(root.shownOn) === true
+        readonly property bool away: !config.autoHide && !root.summoned && !root.keys && !root.panelOpen && root.fullscreenOn(root.shownOn) === true
 
         Timer {
             id: remake
@@ -2114,7 +2293,7 @@ ShellRoot {
         // Left alone it drops a layer, still above any window, so that launchers and
         // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
         // them in front.
-        WlrLayershell.layer: (low || !config.autoHide && !root.settled && !root.summoned) && !root.keys && !root.settingsOpen ? WlrLayer.Top : WlrLayer.Overlay
+        WlrLayershell.layer: (low || !config.autoHide && !root.settled && !root.summoned) && !root.keys && !root.panelOpen ? WlrLayer.Top : WlrLayer.Overlay
 
         property bool low: false
         readonly property bool lowWanted: root.settled && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
@@ -2257,7 +2436,7 @@ ShellRoot {
                     win.pressedId = "";
                     if (win.resizeFrom) {
                         win.resizeFrom = null;
-                        configFile.writeAdapter();
+                        root.save();
                     } else if (win.dragId) {
                         root.endDrag(true);
                     } else {
@@ -2315,7 +2494,7 @@ ShellRoot {
                     radius: 22
                     color: win.glass ? "transparent" : Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
                     border.width: win.glass ? 0 : 1
-                    border.color: Qt.alpha(theme.line, 0.6)
+                    border.color: Qt.alpha(theme.text, 0.13)
 
                     Glass {
                         visible: win.glass
@@ -2368,6 +2547,22 @@ ShellRoot {
                             NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                         }
 
+                        // The app in use, and the icon under the pointer where nothing is magnified
+                        Rectangle {
+                            readonly property bool under: win.hot === slot.index && !config.magnify && !root.keys
+                            readonly property bool inUse: slot.windows.includes(root.activeWindow) || slot.modelData === "&start" && root.startOpen
+
+                            visible: !slot.separator && !slot.dragged && (under || inUse)
+                            x: -width / 2
+                            y: -slot.size - 4 - slot.bounce
+                            width: slot.size + 8
+                            height: slot.size + 8
+                            radius: 10 + slot.size * 0.06
+                            color: Qt.alpha(theme.text, under ? 0.14 : 0.08)
+                            border.width: 1
+                            border.color: Qt.alpha(theme.text, 0.1)
+                        }
+
                         // The icon chosen from the keyboard, which may not be magnified
                         Rectangle {
                             visible: root.keys && win.hot === slot.index
@@ -2402,22 +2597,38 @@ ShellRoot {
                                 Scale { origin.x: iconImage.width / 2; origin.y: iconImage.height / 2; yScale: win.flipped ? -1 : 1 },
                                 Rotation { origin.x: iconImage.width / 2; origin.y: iconImage.height / 2; angle: -win.turn }
                             ]
-                            opacity: slot.hiddenApp ? 0.5 : 1
+                            opacity: slot.hiddenApp ? 0.65 : 1
                             // Rendered once at full size, so magnifying never re-rasterises
                             sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
                             source: slot.separator ? "" : root.iconOf(slot.modelData)
                             fillMode: Image.PreserveAspectFit
                             mipmap: true
+                            asynchronous: slot.modelData[0] === "%" // a photo takes a while
                         }
 
-                        Rectangle {
+                        // A mark for each window, up to three, and a longer one for the one in use
+                        Row {
                             visible: slot.windows.length > 0
                             x: -width / 2
                             y: 5
-                            width: slot.windows.includes(root.activeWindow) ? 14 : 4
-                            height: 4
-                            radius: 2
-                            color: slot.wanted ? theme.badge : slot.windows.includes(root.activeWindow) ? theme.accent : win.glass ? theme.text : theme.muted
+                            spacing: 3
+
+                            Repeater {
+                                model: Math.min(3, slot.windows.length)
+
+                                Rectangle {
+                                    required property int index
+                                    // Windows after the third are counted with it
+                                    readonly property int used: Math.min(2, slot.windows.indexOf(root.activeWindow))
+
+                                    width: used === index ? 16 : 4
+                                    height: 4
+                                    radius: 2
+                                    color: slot.wanted ? theme.badge : used === index ? theme.accent : win.glass ? theme.text : theme.muted
+
+                                    Behavior on width { NumberAnimation { duration: 120 } }
+                                }
+                            }
                         }
 
                         // The icon's square, upright, for what goes on its corners
@@ -2478,6 +2689,7 @@ ShellRoot {
                                 streams: sounds.byApp[slot.modelData] ?? []
                                 muted: sounds.muted(slot.modelData)
                                 active: win.visible
+                                calm: !win.engaged
                                 color: theme.raised
                                 ink: theme.text
                             }
@@ -2535,10 +2747,10 @@ ShellRoot {
                     // On a turned dock the background is laid out turned too, and the name turned back upright
                     width: win.sideways ? 30 : labelText.implicitWidth + 24
                     height: win.sideways ? labelText.implicitWidth + 24 : 30
-                    radius: 15
-                    color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.95)
+                    radius: 10
+                    color: win.glass ? "transparent" : Qt.alpha(Qt.tint(theme.raised, Qt.alpha(theme.text, 0.07)), 0.98)
                     border.width: win.glass ? 0 : 1
-                    border.color: Qt.alpha(theme.line, 0.6)
+                    border.color: Qt.alpha(theme.text, 0.18)
 
                     Glass {
                         visible: win.glass
@@ -2558,6 +2770,7 @@ ShellRoot {
                             Rotation { origin.x: labelText.width / 2; origin.y: labelText.height / 2; angle: -win.turn }
                         ]
                         text: root.nameOf(label.appId)
+                        textFormat: Text.PlainText
                         color: theme.text
                         font.family: "Rubik"
                         font.pixelSize: 13
@@ -2762,7 +2975,7 @@ ShellRoot {
                             MediaCard {
                             anchors.horizontalCenter: parent.horizontalCenter
                             z: current ? 1 : 0
-                            player: root.player
+                            player: config.media ? root.player : null
                             theme: theme
                             current: win.previewId === "&media"
                             onCurrentChanged: if (current) win.previewGroup = this
@@ -2915,6 +3128,20 @@ ShellRoot {
         }
     }
 
+    LazyLoader {
+        active: root.startOpen
+
+        Start {
+            shell: root
+            config: config
+            theme: theme
+            dock: win
+            screen: win.screen
+            visible: true
+            onDismissed: root.startOpen = false
+        }
+    }
+
     // A JSON file that may not exist, read again whenever it changes
     component ThemeFile: FileView {
         required property var read
@@ -2989,7 +3216,7 @@ ShellRoot {
                 limit: Qt.size(card.maxWidth / scale, card.maxHeight / scale)
                 width: thumb.width / scale
                 height: thumb.height / scale
-                scale: 0.25
+                scale: 0.5
                 transformOrigin: Item.TopLeft
                 layer.enabled: true
                 layer.mipmap: true
@@ -3128,22 +3355,35 @@ ShellRoot {
         required property int index
         readonly property bool divider: !modelData.text
 
-        implicitHeight: divider ? 9 : 30
-        radius: 8
-        color: Qt.alpha(theme.text, !divider && (rowMouse.containsMouse || win.menuOpen && index >= 0 && win.menuIndex === index) ? 0.12 : 0)
+        implicitHeight: divider ? 9 : rowText.lineCount > 1 ? 44 : 30
+        radius: 7
+        color: Qt.alpha(theme.text, !divider && (rowMouse.containsMouse || win.menuOpen && index >= 0 && win.menuIndex === index) ? 0.11 : 0)
+
+        Loader {
+            readonly property var signs: row.modelData.signs ?? root.signsOf(row.modelData.text)
+
+            active: !row.divider && !row.modelData.checked && signs.length > 0
+            anchors.verticalCenter: parent.verticalCenter
+            x: 10
+
+            sourceComponent: Sign {
+                names: row.modelData.signs ?? root.signsOf(row.modelData.text)
+                ink: Qt.alpha(theme.text, rowMouse.containsMouse ? 0.95 : 0.7)
+            }
+        }
 
         Rectangle {
             visible: row.divider
             anchors.centerIn: parent
             width: parent.width - 16
             height: 1
-            color: theme.line
+            color: Qt.alpha(theme.text, 0.1)
         }
 
         Text {
             visible: row.modelData.checked ?? false
             anchors.verticalCenter: parent.verticalCenter
-            x: 8
+            x: 12
             text: "\u2713"
             color: theme.accent
             font.pixelSize: 13
@@ -3162,13 +3402,18 @@ ShellRoot {
         }
 
         Text {
+            id: rowText
+
             visible: !row.divider
             anchors.verticalCenter: parent.verticalCenter
-            x: 26
-            width: parent.width - 36
+            x: 36
+            width: parent.width - (row.modelData.swatch ? 72 : 46)
             text: row.modelData.text ?? ""
             textFormat: Text.PlainText
             elide: Text.ElideRight
+            // A window's long title gets a second line rather than being cut
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             color: theme.text
             font.family: "Rubik"
             font.pixelSize: 13

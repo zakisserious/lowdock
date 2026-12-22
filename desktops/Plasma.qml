@@ -29,6 +29,11 @@ Scope {
             helper.write(line + "\n");
     }
 
+    // The pictures KWin took aren't wanted any more
+    function tidy(): void {
+        send("tidy all");
+    }
+
     function screenOf(screen: var): var {
         return screens.find(s => s.name === screen?.name) ?? null;
     }
@@ -207,8 +212,11 @@ Scope {
         stderr: SplitParser {
             onRead: line => console.warn(line)
         }
+        onStarted: again.since = Date.now()
         onExited: code => {
             desk.windows = [];
+            // Less and less often, if KWin won't have it
+            again.interval = Date.now() - again.since > 20000 ? 3000 : Math.min(300000, again.interval * 2);
             again.start();
         }
     }
@@ -216,6 +224,8 @@ Scope {
     // KWin may have restarted
     Timer {
         id: again
+
+        property real since: 0
 
         interval: 3000
         onTriggered: helper.running = true
