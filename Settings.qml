@@ -171,6 +171,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Show a Start button"
+                    on: panel.config.start
+                    onToggled: panel.shell.set("start", !on)
+                }
+
+                Toggle {
                     label: "Show the search button"
                     on: panel.config.search
                     onToggled: panel.shell.set("search", !on)

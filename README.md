@@ -13,11 +13,13 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
 - **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D: the dock turns into the apps, open windows, files and sums you mean.
+- **A Start menu.** Pinned apps, what you use most, every app by letter or by kind, search, and the way out. On Linux,
+  switch its button on in the settings or put `lowdock menu` on a key.
 - **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
   and `shut down` do that. The last two ask twice.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
-  wait in a drawer behind an arrow.
+  wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
@@ -133,6 +135,15 @@ The number is the app's place in the dock.
 Press **Super+Alt+D** (added by `lowdock enable`; change it there), or run `lowdock keys`. The dock opens on the
 app you're in.
 
+`lowdock menu` opens the Start menu. To have it on the Super key alone in Hyprland:
+
+```
+bindr = SUPER, Super_L, exec, lowdock menu             # hyprland.conf
+hl.bind("Super_L", hl.dsp.exec_cmd("lowdock menu"), { release = true })  -- hyprland.lua
+```
+
+In it, type to search, use the arrows and Enter, and Tab for the next page. Right click an app to pin it.
+
 | Key | Action |
 |---|---|
 | Left and Right (Up and Down on the side), Tab | Move along the dock |
@@ -162,6 +173,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
+| `start` | Show a button for the Start menu. Off to begin with |
+| `startPinned` | Apps on the Start menu's first page. Those on the dock if there are none |
 | `search` | Show the search button |
 | `drives` | Show USB sticks and memory cards while they're in |
 | `musicColors` | Take the colors of what's playing from its cover. Off to begin with |
@@ -230,6 +243,9 @@ under other running apps, and `line` the borders and dividers.
   that asks for it, so it needs the package rather than a clone.
 - With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
+- If `dock.json` can't be read, it is kept as `dock.json.bad` before anything new is saved.
+- After changing the wallpaper or colours by hand, `lowdock refresh` has the dock look again.
+- The network and Bluetooth in the corner need Quickshell 0.3 or newer, NetworkManager and BlueZ.
 - On Sway, niri and the like, a bar is taken to be at the top, as they don't say where one is.
 - Liquid glass shows windows behind it live, about 20 times a second, and the rest of the screen (wallpaper, bars)
   as it was when the dock opened.

@@ -9,7 +9,12 @@ license=('MIT')
 depends=('bash' 'fuzzel' 'glib2' 'python' 'qt6-declarative' 'qt6-svg' 'quickshell' 'systemd-libs' 'wayland' 'xdg-utils')
 makedepends=('plasma-wayland-protocols')
 optdepends=('gtk3: drop files on an app to open them'
-            'xdg-user-dirs: find a renamed Downloads folder')
+            'xdg-user-dirs: find a renamed Downloads folder'
+            'udisks2: show USB drives'
+            'libnotify: say when a timer ends or a drive can be taken out'
+            'curl: take colours from covers on the web'
+            'networkmanager: show the network in the corner'
+            'bluez: show Bluetooth in the corner')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('3bd7a272911740c63a9b83559925bed25342528e64687c52ec5c46ac0b7644ed')
 
@@ -20,7 +25,7 @@ build() {
 package() {
   cd "$pkgname-$pkgver"
   local dest="$pkgdir/etc/xdg/quickshell/lowdock"
-  install -Dm644 -t "$dest" ./*.qml glass.frag.qsb trash.svg trash-full.svg matugen.json
+  install -Dm644 -t "$dest" ./*.qml glass.frag.qsb start.svg trash.svg trash-full.svg matugen.json
   install -Dm644 -t "$dest/desktops" desktops/*.qml
   install -Dm755 -t "$dest" add-app.py first-run.py
   # KWin shares its windows only with programs that have a desktop file
