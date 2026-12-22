@@ -221,6 +221,80 @@ if ($dock.HasExited) { throw "It stopped while in use: $($dock.ExitCode)" }
 [void]$dock.CloseMainWindow(); Stop-Process $dock -ErrorAction SilentlyContinue; Wait-A 2
 Expect "the taskbar is back at the end" (Taskbar-Shown)
 
+# Used as a person would: hiding switched from the menu, the edge chosen in the settings while it runs, and
+# apps clicked with a maximised window behind. Also with many apps, and as on a screen set to 150%.
+function Box {
+    $l = Get-Content "$env:APPDATA/lowdock/log.txt" | Select-Object -Last 1
+    if ($l -notmatch 'dock (\d+)x(\d+) at (-?\d+),(-?\d+), icons (\d+)') { throw "no log: $l" }
+    [pscustomobject]@{ W = [int]$Matches[1]; H = [int]$Matches[2]; X = [int]$Matches[3]; Y = [int]$Matches[4]; Icon = [int]$Matches[5]; Line = $l }
+}
+function Spot($n) { # the middle of an icon at rest
+    $k = Box; $along = [int](8 * $s + ($k.Icon + 10 * $s) * ($n + 0.5))
+    if ($k.W -gt $k.H) { ($k.X + $along), ($k.Y + [int]($k.H / 2)) } else { ($k.X + [int]($k.W / 2)), ($k.Y + $along) }
+}
+function Press-App($n) { $p = Spot $n; At $p[0] $p[1]; [W]::Click($false); Wait-A 1 }
+function Front { $id = 0; [void][W]::GetWindowThreadProcessId([W]::GetForegroundWindow(), [ref]$id); (Get-Process -Id $id).ProcessName }
+function Away { At ([int]($b.Width / 2)) ([int]($b.Height / 3)); Wait-A 0.6 }
+$apps = "explorer.exe", "System32\notepad.exe", "System32\cmd.exe", "regedit.exe", "System32\charmap.exe", "System32\mspaint.exe", "System32\msinfo32.exe", "System32\dxdiag.exe", "System32\cleanmgr.exe", "System32\Taskmgr.exe", "System32\perfmon.exe", "System32\mmc.exe"
+foreach ($s in 1.0, 1.5) {
+    $env:LOWDOCK_SCALE = "$s"
+    $j = Get-Content $settings | ConvertFrom-Json
+    $j | Add-Member -Force position "bottom"; $j | Add-Member -Force autoHide $true
+    $j | Add-Member -Force pinned @($apps | ForEach-Object { @{ name = (Split-Path $_ -LeafBase); path = "C:\Windows\$_" } })
+    $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+    $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
+    Start-Process notepad; Start-Process regedit; Wait-A 2.5
+    foreach ($p in "notepad", "regedit") { Get-Process $p | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) } }; Wait-A 1
+    foreach ($edge in "bottom", "left", "right") {
+        foreach ($hide in $true, $false) {
+            # Edited in the file for the edge, and switched in the settings for hiding where the panel can be reached
+            $j = Get-Content $settings | ConvertFrom-Json; $j.position = $edge; $j.autoHide = $hide
+            $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings; Wait-A 2.2; Away
+            $what = "$edge, hiding $(if ($hide) { 'on' } else { 'off' }), $($s * 100)%"
+            $k = Box
+            Expect "it fits the screen ($what)" ($k.X -ge 0 -and $k.Y -ge 0 -and $k.X + $k.W -le $b.Width -and $k.Y + $k.H -le $b.Height)
+            foreach ($go in @(1, "notepad"), @(3, "regedit"), @(1, "notepad")) {
+                if ($hide) { if ($edge -eq "bottom") { At ([int]($b.Width / 2)) ($b.Height - 1) } elseif ($edge -eq "left") { At 0 ([int]($b.Height / 2)) } else { At ($b.Width - 1) ([int]($b.Height / 2)) }; Wait-A 0.7 }
+                $p = Spot $go[0]
+                $there = Dock-At $p[0] $p[1]
+                Press-App $go[0]; $f = Front
+                Expect "clicking $($go[1]) goes to it ($what)" ($there -and $f -eq $go[1])
+                if (-not $there -or $f -ne $go[1]) { "use: there $there, front $f, at $($p -join ','), over $([W]::Name([W]::Under($p[0], $p[1])))"; "use: $((Box).Line)" }
+                Away
+            }
+            if ($hide) { if ($edge -eq "bottom") { At ([int]($b.Width / 2)) ($b.Height - 1) } elseif ($edge -eq "left") { At 0 ([int]($b.Height / 2)) } else { At ($b.Width - 1) ([int]($b.Height / 2)) }; Wait-A 0.7 }
+            $p = Spot 3; At $p[0] $p[1]; Wait-A 1.4; Picture "u-$edge-$hide-$s"
+            [W]::Click($true); Wait-A 0.7; Picture "u-$edge-$hide-$s-menu"; [W]::Key(0x1B); Away
+        }
+    }
+    # The same switches by hand. The dock is out, at the right
+    foreach ($q in @("left", 84), @("bottom", 220), @("right", 356)) {
+        if (-not [W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) {
+            $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings; Wait-A 2.2
+            $k = Box; At ([int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))) ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.8; Picture "u-hand-menu-$s"
+            $r = New-Object W+R; $d = [W]::FindWindow("lowdock", "lowdock"); [void][W]::GetWindowRect($d, [ref]$r)
+            $x = [int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))
+            for ($up = 150; $up -lt 260; $up += 10) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
+        }
+        $r = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindow("lowdock-settings", "Dock Settings"), [ref]$r)
+        At ([int]($r.L + $q[1] * $s)) ([int]($r.T + 278 * $s)); [W]::Click($false); Wait-A 1
+        Expect "the settings move it to the $($q[0]) ($($s * 100)%)" ((Box).Line.StartsWith($q[0]))
+        foreach ($n in 1, 2) { # hiding on, and off again
+            $was = (Get-Content $settings | ConvertFrom-Json).autoHide
+            At ([int]($r.L + 200 * $s)) ([int]($r.T + 174 * $s)); [W]::Click($false); Wait-A 1
+            Expect "the settings switch hiding ($($q[0]), $($s * 100)%)" ((Get-Content $settings | ConvertFrom-Json).autoHide -ne $was)
+        }
+    }
+    Picture "u-hand-$s"
+    [W]::Key(0x1B); Wait-A 0.6; Away
+    $p = Spot 3; $there = Dock-At $p[0] $p[1]; Press-App 3
+    Expect "it can still be used after all that ($($s * 100)%)" ($there -and (Front) -eq "regedit")
+    "use: $((Box).Line)"
+    Get-Process notepad, regedit -ErrorAction SilentlyContinue | Stop-Process; Stop-Process $dock; Wait-A 1.5
+}
+Copy-Item "$env:APPDATA/lowdock/log.txt" "$pwd/use-log.png" # so that it is kept with the pictures
+Remove-Item Env:LOWDOCK_SCALE
+
 # The icons on the desktop stay where they are: arranged by Windows or by hand, coming, going and crashing
 function Icons { (cargo test --locked say_icons -- --ignored --nocapture 2>$null | Select-String "icons: .*").Matches.Value }
 $desk = [Environment]::GetFolderPath("Desktop")

@@ -476,6 +476,7 @@ ShellRoot {
         if (!entryFor(id))
             return;
         keys = false;
+        win.chosen = true;
         launch(id);
         launching = id;
         closeTimer.restart();
@@ -495,6 +496,7 @@ ShellRoot {
 
     function focusWindow(window: var): void {
         focusTimer.target = window;
+        win.chosen = true;
         hide();
         focusTimer.restart();
     }
@@ -1532,7 +1534,12 @@ ShellRoot {
         }
 
 
-        readonly property real icon: config.iconSize
+        // As big as asked for, or as fits: a long row on a short side of the screen has to be smaller
+        readonly property real icon: {
+            const lines = root.slots.filter(id => root.isDivider(id)).length;
+            const room = length - 32 - lines * 17;
+            return Math.max(12, Math.min(config.iconSize, room / Math.max(1, root.slots.length - lines) - 10));
+        }
         readonly property real cell: icon + 10
         readonly property real pad: 8
         readonly property real pillHeight: icon + 24
@@ -1726,9 +1733,14 @@ ShellRoot {
         // Resting the pointer on the dock gives it the keyboard, so that typing starts a search
         property bool listening: false
 
+        // An app was just chosen. No window can be given the keyboard while the dock holds it, and a dock that
+        // stays out would go on holding it, so it lets go until the pointer has been away.
+        property bool chosen: false
+        onHoveringChanged: if (!hovering && !focusTimer.running) chosen = false
+
         Timer {
             interval: win.listening ? 1 : 150
-            running: win.listening !== (config.typeOver && win.hovering && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.settingsOpen)
+            running: win.listening !== (config.typeOver && win.hovering && !win.chosen && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.settingsOpen)
             onTriggered: win.listening = !win.listening
         }
 
@@ -1817,7 +1829,7 @@ ShellRoot {
 
         Timer {
             interval: 200
-            running: root.open && config.previews
+            running: win.visible && root.open && config.previews && !win.picturing
             onTriggered: win.picturing = true
         }
 

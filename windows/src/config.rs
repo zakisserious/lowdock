@@ -108,6 +108,20 @@ impl Config {
         c
     }
 
+    /// The settings if the file has been edited since `last`, which is what it held
+    pub fn edited(&self, last: &mut String) -> Option<Self> {
+        let s = std::fs::read_to_string(desktop::config_dir().join("dock.json")).ok()?;
+        if s == *last {
+            return None;
+        }
+        let old = std::mem::replace(last, s);
+        // Not what the dock itself has just saved, nor half a file
+        if old.is_empty() || serde_json::to_string_pretty(self).is_ok_and(|mine| mine == *last) || serde_json::from_str::<Self>(last.trim_start_matches('\u{feff}')).is_err() {
+            return None;
+        }
+        Some(Self::load())
+    }
+
     pub fn save(&self) {
         let dir = desktop::config_dir();
         let _ = std::fs::create_dir_all(&dir);

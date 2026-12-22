@@ -479,6 +479,7 @@ impl Dock {
         let mut y = 20.0 * s - self.scrolled;
 
         self.say(c, "Dock Settings", x, y + 14.0 * s, 17.0, 600, t.text, w, Side::Left);
+        self.say(c, concat!("lowdock ", env!("CARGO_PKG_VERSION")), x + 132.0 * s, y + 15.5 * s, 12.0, 400, t.muted, 160.0 * s, Side::Left);
         let shut = Rect::new(x + w - 28.0 * s, y, 28.0 * s, 28.0 * s);
         c.round(shut, 8.0 * s, t.text.alpha(if self.over(&shut) { 0.16 } else { 0.08 }));
         cross(c, shut, 4.5 * s, 1.6 * s, t.text);

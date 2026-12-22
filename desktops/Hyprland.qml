@@ -55,7 +55,7 @@ Scope {
                 width: ipc.size?.[0] ?? 0,
                 height: ipc.size?.[1] ?? 0,
                 floating: ipc.floating ?? false,
-                fullscreen: !!ipc.fullscreen,
+                fullscreen: ipc.fullscreen >= 2, // 1 is maximised, with the bars still showing
                 // Floating windows over tiled ones, the latest used on top
                 z: (t.workspace.name.startsWith("special") ? 200 : 0) + (ipc.floating ? 100 - (ipc.focusHistoryID ?? 0) : 0)
             };

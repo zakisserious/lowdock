@@ -270,6 +270,11 @@ pub struct Dock {
     /// Whether Windows can leave the dock out of pictures of the screen; from Windows 10 2004
     pub can_hide: bool,
     placed: Vec<(isize, [i32; 4], bool)>,
+    /// What the settings file holds, and when it was last looked at
+    file: (String, Instant),
+    /// The size the pictures of the icons were made for
+    pictured_at: f32,
+    log: (String, u32),
     stale: bool,
     pub dirty: bool,
     room: (i32, String),
@@ -289,8 +294,12 @@ fn gap() -> Row {
 }
 
 impl Dock {
+    /// As big as asked for, or as fits: a long row on a short side of the screen has to be smaller
     pub fn icon(&self) -> f32 {
-        self.config.icon_size * self.scale
+        let lines = self.items.iter().filter(|i| i.kind == Kind::Divider).count() as f32;
+        let icons = (self.items.len() as f32 - lines).max(1.0);
+        let room = self.length() - (self.pad() + self.margin()) * 2.0 - lines * 17.0 * self.scale;
+        (self.config.icon_size * self.scale).min(room / icons - 10.0 * self.scale).max(12.0 * self.scale)
     }
 
     fn cell(&self) -> f32 {
@@ -749,6 +758,22 @@ impl Dock {
             self.tray = host.then(Tray::start);
         }
         self.look_at_status();
+        if self.file.1.elapsed() > Duration::from_secs(1) && self.panel.is_none() && self.drag.is_none() && self.resize.is_none() {
+            self.file.1 = Instant::now();
+            if let Some(c) = self.config.edited(&mut self.file.0) {
+                self.pins = c.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
+                self.config = c;
+                self.close_popup();
+                self.icons.clear();
+                self.refresh_items();
+                self.place(None);
+            }
+        }
+        if (self.icon() - self.pictured_at).abs() > 0.5 && self.resize.is_none() {
+            self.pictured_at = self.icon();
+            self.icons.clear();
+            self.dirty = true;
+        }
         if let Some(c) = self.countdown {
             self.dirty = true;
             if c.left() <= 0.0 && !c.told {
@@ -798,6 +823,9 @@ impl Dock {
             return;
         }
         let covered = here.is_some_and(|h| self.blocked(&h).1);
+        if self.open && !covered {
+            self.stay_on_top();
+        }
         let using = self.hovering || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering;
         let peeking = self.peek.is_some_and(|p| p.elapsed() < Duration::from_millis(2600));
         let resting = if !self.config.auto_hide {
@@ -839,6 +867,48 @@ impl Dock {
             self.at_edge = None;
         }
         self.sounds.active.store((self.config.sounds || self.config.clock) && self.open, Ordering::Relaxed);
+        self.note(covered, resting);
+    }
+
+    /// Windows, and programs, can put themselves over windows that stay on top
+    fn stay_on_top(&self) {
+        let r = self.to_window(self.resting());
+        let p = POINT { x: self.at.x + (r.x + r.w / 2.0) as i32, y: self.at.y + (r.y + r.h / 2.0) as i32 };
+        unsafe {
+            let over = GetAncestor(WindowFromPoint(p), GA_ROOT);
+            let lost = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0;
+            // A menu, or Start, belongs over the dock and is on top itself
+            if lost || self.slide >= 1.0 && over != self.hwnd && GetWindowLongPtrW(over, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                let _ = SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
+        }
+    }
+
+    /// Keeps a short log of why the dock is where it is, beside the settings, for when something is wrong
+    fn note(&mut self, covered: bool, resting: bool) {
+        let c = &self.config;
+        let r = self.to_window(self.resting());
+        let now = format!(
+            "{} hiding={} open={} resting={resting} covered={covered} using={} | screen {},{} to {},{} work to {},{} at {:.0}% | dock {:.0}x{:.0} at {:.0},{:.0}, icons {:.0}, visible {} | in front: {}",
+            c.position, c.auto_hide, self.open, self.hovering || self.over_popup || self.keys,
+            self.screen.left, self.screen.top, self.screen.right, self.screen.bottom, self.work.right, self.work.bottom, self.scale * 100.0,
+            r.w, r.h, self.at.x as f32 + r.x, self.at.y as f32 + r.y, self.icon(), unsafe { IsWindowVisible(self.hwnd).as_bool() },
+            desktop::describe(HWND(self.front as *mut _)),
+        );
+        if now == self.log.0 || self.log.1 > 400 {
+            return;
+        }
+        use std::io::Write;
+        let file = desktop::config_dir().join("log.txt");
+        if self.log.1 == 0 {
+            let _ = std::fs::write(&file, format!("lowdock {}\r\n", env!("CARGO_PKG_VERSION")));
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&file) {
+            let _ = write!(f, "{now}\r\n");
+        }
+        self.log = (now, self.log.1 + 1);
     }
 
     fn follow_pointer(&mut self) {
@@ -2195,6 +2265,9 @@ pub fn run() -> Result<()> {
             hovered: now,
             open: false,
             slide: 0.0,
+            file: (String::new(), Instant::now()),
+            pictured_at: 0.0,
+            log: (String::new(), 0),
             mag: 0.0,
             cursor: 0.0,
             pointer: (-1.0, -1.0),

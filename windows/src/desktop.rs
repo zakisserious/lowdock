@@ -168,9 +168,26 @@ pub fn bounds(h: HWND) -> RECT {
     r
 }
 
-/// With the taskbar away a maximised window fills the screen too, but it still has its frame
-fn maximised(h: HWND) -> bool {
-    unsafe { IsZoomed(h).as_bool() && GetWindowLongPtrW(h, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME).0 != 0 }
+/// With the taskbar away a maximised window fills the screen too, but it still has its frame, or can at
+/// least be resized. What is really fullscreen has neither.
+fn framed(h: HWND) -> bool {
+    let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
+    style & WS_THICKFRAME.0 != 0 || style & WS_CAPTION.0 == WS_CAPTION.0
+}
+
+/// Lets every click by, as what games and graphics cards draw over the whole screen does
+fn ghost(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 }
+}
+
+/// For the log: a window's kind, program, place and styles, without its title
+pub fn describe(h: HWND) -> String {
+    let mut class = [0u16; 128];
+    unsafe { GetClassNameW(h, &mut class) };
+    let program = program_of(h).unwrap_or_default();
+    let r = bounds(h);
+    let (a, b) = unsafe { (GetWindowLongPtrW(h, GWL_STYLE) as u32, GetWindowLongPtrW(h, GWL_EXSTYLE) as u32) };
+    format!("{} of {} at {},{} to {},{}, styles {a:x} {b:x}", text(&class), program.rsplit('\\').next().unwrap_or_default(), r.left, r.top, r.right, r.bottom)
 }
 
 fn cloaked(h: HWND) -> bool {
@@ -249,13 +266,13 @@ pub fn windows(known: &[Window]) -> Vec<Window> {
 pub fn in_the_way(windows: &[Window], area: &RECT, screen: &RECT) -> (bool, bool) {
     let (mut over, mut full) = (false, false);
     for w in windows {
-        if unsafe { IsIconic(w.hwnd()).as_bool() || !IsWindowVisible(w.hwnd()).as_bool() } {
+        if unsafe { IsIconic(w.hwnd()).as_bool() || !IsWindowVisible(w.hwnd()).as_bool() } || ghost(w.hwnd()) {
             continue;
         }
         let r = bounds(w.hwnd());
         over |= r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
         let front = unsafe { GetForegroundWindow() } == w.hwnd();
-        full |= front && !maximised(w.hwnd()) && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom;
+        full |= front && !framed(w.hwnd()) && r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom;
     }
     (over, full)
 }
@@ -571,6 +588,11 @@ pub fn screens() -> Vec<(RECT, RECT, f32)> {
     let mut all = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    // To try the dock as on a screen set to 150%
+    static SCALE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    if let Some(s) = SCALE.get_or_init(|| std::env::var("LOWDOCK_SCALE").ok()?.parse().ok()) {
+        all.iter_mut().for_each(|a: &mut (RECT, RECT, f32)| a.2 = *s);
     }
     all
 }
