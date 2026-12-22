@@ -2,6 +2,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(windows)]
+mod apps;
 mod canvas;
 #[cfg(windows)]
 mod config;
@@ -13,14 +15,17 @@ mod dock;
 mod drop;
 #[cfg(windows)]
 mod icons;
+mod links;
 #[cfg(windows)]
 mod media;
+mod mirror;
 #[cfg(windows)]
 mod sound;
 #[cfg(windows)]
 mod status;
 #[cfg(windows)]
 mod taskbar;
+mod tasks;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]

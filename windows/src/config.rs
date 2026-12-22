@@ -19,6 +19,12 @@ pub struct Config {
     pub folders: Vec<String>,
     #[serde(alias = "recycle_bin")]
     pub trash: bool,
+    /// The Start button, while the taskbar is replaced
+    pub start: bool,
+    /// The dock's own Start menu, not that of Windows
+    pub start_menu: bool,
+    /// The Windows key opens it
+    pub start_key: bool,
     pub search: bool,
     /// Searching finds files in Documents, Downloads and the like too
     pub search_files: bool,
@@ -33,6 +39,10 @@ pub struct Config {
     /// With hiding off, keep windows off the dock instead of floating over them
     pub make_room: bool,
     pub position: String,
+    /// On every screen, not only where the pointer was last
+    pub every_screen: bool,
+    /// Apps that aren't kept in the dock are only on the screen their windows are on
+    pub own_windows: bool,
     pub show_on_empty: bool,
     #[serde(alias = "icon_size")]
     pub icon_size: f32,
@@ -53,6 +63,9 @@ pub struct Config {
     /// Typing with the pointer on the dock starts a search
     pub type_over: bool,
     /// From 0.1: "dodge", "always" or "hide"
+    /// From colors.json, which other programs can write
+    #[serde(skip)]
+    pub found_colors: HashMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stay: Option<String>,
 }
@@ -65,6 +78,9 @@ impl Default for Config {
             open_at_login: Vec::new(),
             folders: desktop::downloads().into_iter().collect(),
             trash: true,
+            start: true,
+            start_menu: true,
+            start_key: true,
             search: true,
             search_files: true,
             media: true,
@@ -75,6 +91,8 @@ impl Default for Config {
             auto_hide: true,
             make_room: false,
             position: "bottom".into(),
+            every_screen: true,
+            own_windows: true,
             show_on_empty: true,
             icon_size: 52.0,
             magnify: true,
@@ -87,27 +105,26 @@ impl Default for Config {
             replace_taskbar: true,
             clock: true,
             type_over: true,
+            found_colors: found_colors(),
             stay: None,
         }
     }
 }
 
+/// Colours beside the settings, as matugen and the like write them
+pub fn found_colors() -> HashMap<String, String> {
+    let s = std::fs::read_to_string(desktop::config_dir().join("colors.json")).unwrap_or_default();
+    serde_json::from_str(s.trim_start_matches('\u{feff}')).unwrap_or_default()
+}
+
 impl Config {
     pub fn load() -> Self {
         let file = desktop::config_dir().join("dock.json");
-        let mut c = match std::fs::read_to_string(&file) {
-            Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}')).unwrap_or_else(|e| {
-                // Keep a file that was edited by hand and has a mistake in it
-                let _ = std::fs::copy(&file, file.with_extension("json.broken"));
-                eprintln!("lowdock: {}: {e}", file.display());
-                Self::default()
-            }),
-            Err(_) => {
-                let c = Self { pinned: desktop::taskbar().into_iter().map(|a| Pin { name: a.name, path: a.path }).collect(), ..Self::default() };
-                c.save();
-                c
-            }
-        };
+        let mut c = Self::open(&file).unwrap_or_else(|| {
+            let c = Self { pinned: desktop::taskbar().into_iter().map(|a| Pin { name: a.name, path: a.path }).collect(), ..Self::default() };
+            c.save();
+            c
+        });
         if let Some(stay) = c.stay.take() {
             (c.auto_hide, c.show_on_empty) = (stay != "always", stay != "hide");
         }
@@ -115,6 +132,31 @@ impl Config {
         c.icon_size = c.icon_size.clamp(28.0, 96.0);
         c.magnification = c.magnification.clamp(1.0, 2.2);
         c
+    }
+
+    /// None if there is no such file yet
+    fn open(file: &std::path::Path) -> Option<Self> {
+        use std::io::ErrorKind::*;
+        let mut read = std::fs::read_to_string(file);
+        for _ in 0..5 {
+            // Something else may just have it open
+            if read.as_ref().map_or_else(|e| matches!(e.kind(), NotFound | InvalidData), |_| true) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            read = std::fs::read_to_string(file);
+        }
+        let read = match read {
+            Err(e) if e.kind() == NotFound => return None,
+            Err(e) => Err(e.to_string()),
+            Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}')).map_err(|e| e.to_string()),
+        };
+        Some(read.unwrap_or_else(|e| {
+            // Keep a file that was edited by hand and has a mistake in it, or was saved as something else than UTF-8
+            let _ = std::fs::copy(file, file.with_extension("json.broken"));
+            eprintln!("lowdock: {}: {e}", file.display());
+            Self::default()
+        }))
     }
 
     /// The settings if the file has been edited since `last`, which is what it held
@@ -227,7 +269,28 @@ pub fn cover_hue(px: &[[u8; 4]]) -> Option<f32> {
 
 #[cfg(test)]
 mod cover_tests {
-    use super::cover_hue;
+    use super::{Config, cover_hue};
+
+    #[test]
+    fn keeps_a_file_it_cannot_read() {
+        let dir = std::env::temp_dir().join(format!("lowdock-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, broken) = (dir.join("dock.json"), dir.join("dock.json.broken"));
+        assert!(Config::open(&file).is_none()); // the first time
+        assert!(!file.exists() && !broken.exists());
+        let text = r#"{ "iconSize": 40 }"#;
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(Config::open(&file).unwrap().icon_size, 40.0);
+        assert!(!broken.exists());
+        // As Windows PowerShell saves it, in an old code page, and with a mistake in it
+        let wide = [0xfeffu16].into_iter().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        for bad in [wide, b"{ \"position\": \"\xe9\" }".to_vec(), b"{ \"iconSize\": ".to_vec()] {
+            std::fs::write(&file, &bad).unwrap();
+            assert_eq!(Config::open(&file).unwrap().icon_size, Config::default().icon_size);
+            assert_eq!((std::fs::read(&file).unwrap(), std::fs::read(&broken).unwrap()), (bad.clone(), bad));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn finds_the_colour_of_a_cover() {
@@ -247,6 +310,7 @@ mod cover_tests {
 /// Windows' own light or dark and accent, with the user's colours over them
 pub fn theme(config: &Config, (light, accent): (bool, u32)) -> Theme {
     let base: [u32; 6] = if light { [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x6e6e73, 0xc7c7cc, accent] } else { [0x17171b, 0x26262c, 0xf0f0f3, 0x9a9aa4, 0x44444e, accent] };
-    let get = |i: usize| config.colors.get(NAMES[i]).and_then(|c| Colour::parse(c)).unwrap_or(Colour::hex(base[i]));
-    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent: get(5), badge: config.colors.get("badge").and_then(|c| Colour::parse(c)).unwrap_or(Colour::hex(0xff6b5e)) }
+    let named = |n: &str| [&config.colors, &config.found_colors].into_iter().find_map(|c| c.get(n).and_then(|c| Colour::parse(c)));
+    let get = |i: usize| named(NAMES[i]).unwrap_or(Colour::hex(base[i]));
+    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent: get(5), badge: named("badge").unwrap_or(Colour::hex(0xff6b5e)) }
 }
