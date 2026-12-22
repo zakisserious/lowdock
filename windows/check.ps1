@@ -175,7 +175,7 @@ $missed = 0
 }
 Expect "the arrow answers every press (missed $missed)" ($missed -eq 0)
 Picture "8-tray"
-for ($k = 0; $k -lt 6 -and -not $script:clicked; $k++) { At ($q.Rt - 48 - 36 * $k) ($q.B - 104); [W]::Click($false); Wait-A 0.4 }
+for ($k = 0; $k -lt 12 -and -not $script:clicked; $k++) { [W]::Key(0x1B); At ($q.Rt - 48 - 36 * [math]::Floor($k / 2)) ($q.B - 104); [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
 [W]::Key(0x1B); At 20 200; Wait-A 1
 
@@ -274,7 +274,7 @@ foreach ($s in 1.0, 1.5) {
             $k = Box; At ([int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))) ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.8; Picture "u-hand-menu-$s"
             $r = New-Object W+R; $d = [W]::FindWindow("lowdock", "lowdock"); [void][W]::GetWindowRect($d, [ref]$r)
             $x = [int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))
-            for ($up = 150; $up -lt 260; $up += 10) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
+            foreach ($up in 170, 175, 165, 180) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; [W]::Key(0x1B); Wait-A 0.4; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
         }
         $r = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindow("lowdock-settings", "Dock Settings"), [ref]$r)
         At ([int]($r.L + $q[1] * $s)) ([int]($r.T + 278 * $s)); [W]::Click($false); Wait-A 1
