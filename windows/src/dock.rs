@@ -21,7 +21,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::Ordering,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
@@ -46,6 +46,8 @@ pub enum Kind {
     Bin,
     Answer(String),
     Web(String),
+    /// One that was searched for; its path is the app's
+    File,
     /// A timer that could be started, in seconds
     Timer(u32),
     /// The one that is running
@@ -136,6 +138,7 @@ enum Act {
     Media(u8),
     Player,
     Activate(usize),
+    Copy(String),
     Minute,
 }
 
@@ -207,6 +210,7 @@ pub struct Dock {
     pub front: isize,
     bin_full: bool,
     used: HashMap<String, u32>,
+    files: Arc<Mutex<Vec<String>>>,
     pub at_login: bool,
     start_apps: bool,
 
@@ -280,6 +284,8 @@ pub struct Dock {
     room: (i32, String),
 }
 
+/// The files to search have been looked up anew
+static FOUND: AtomicBool = AtomicBool::new(false);
 thread_local!(static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) });
 
 const HOTKEY: i32 = 1;
@@ -658,7 +664,15 @@ impl Dock {
         };
         let (first, after) = if self.adding { (Vec::new(), Vec::new()) } else { (acts.clone()(true), acts(false)) };
         items.extend(first);
+        let apps = found.len().min(7);
         items.extend(found.into_iter().take(7).map(|(_, i)| i));
+        if !self.adding && self.config.search_files {
+            for path in search::files(&self.files.lock().unwrap(), q, (7 - apps).max(2)) {
+                let mut i = Item::plain(Kind::File, path.rsplit('\\').next().unwrap_or(path));
+                i.app.path = path.into();
+                items.push(i);
+            }
+        }
         items.extend(after);
         let last = if self.adding { format!("Add \u{201c}{q}\u{201d}") } else { format!("Search the web for \u{201c}{q}\u{201d}") };
         items.push(Item::plain(Kind::Web(q.into()), &last));
@@ -667,7 +681,7 @@ impl Dock {
 
     pub fn picture_of(&mut self, item: &Item) -> Option<Rc<Picture>> {
         let key = match &item.kind {
-            Kind::App | Kind::Folder => item.app.path.clone(),
+            Kind::App | Kind::Folder | Kind::File => item.app.path.clone(),
             Kind::Bin => format!("|bin{}", self.bin_full),
             _ => return None,
         };
@@ -1073,6 +1087,10 @@ impl Dock {
         let step = self.last_frame.elapsed().as_secs_f32().min(0.1);
         self.last_frame = Instant::now();
         self.follow_pointer();
+        if FOUND.swap(false, Ordering::Relaxed) && !self.query.is_empty() {
+            self.refresh_items();
+            self.dirty = true;
+        }
         if self.looked.elapsed() > Duration::from_millis(if self.open { 250 } else { 180 }) {
             self.look();
         }
@@ -1236,6 +1254,8 @@ impl Dock {
             }
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
+            // With Ctrl or the middle button, the folder it is in
+            Kind::File => desktop::open(if new { item.app.path.rsplit_once('\\').map_or("", |p| p.0) } else { &item.app.path }),
             Kind::Web(q) => {
                 let q: String = q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
                 desktop::open(&format!("https://duckduckgo.com/?q={q}"));
@@ -1412,6 +1432,11 @@ impl Dock {
             }
             Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
             Kind::Timer(_) | Kind::Do(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
+            Kind::File => vec![
+                row("Open", Act::Activate(i.unwrap_or(0))),
+                row("Show in Folder", Act::OpenFolder(item.app.path.rsplit_once('\\').map_or("", |p| p.0).into())),
+                row("Copy Path", Act::Copy(item.app.path.clone())),
+            ],
             Kind::Answer(_) => vec![row("Copy", Act::Activate(i.unwrap_or(0)))],
             Kind::Web(_) => vec![row("Search", Act::Activate(i.unwrap_or(0)))],
             _ => {
@@ -1498,6 +1523,7 @@ impl Dock {
                 let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION);
             },
             Act::OpenFolder(p) => desktop::open(&p),
+            Act::Copy(p) => desktop::copy(self.hwnd, &p),
             Act::RemoveFolder(p) => {
                 self.config.folders.retain(|f| *f != p);
                 self.changed();
@@ -1817,6 +1843,14 @@ impl Dock {
         self.close_popup();
         self.show();
         self.keys = true;
+        if self.config.search_files {
+            let files = self.files.clone();
+            std::thread::spawn(move || {
+                let now = desktop::all_files();
+                *files.lock().unwrap() = now;
+                FOUND.store(true, Ordering::Relaxed);
+            });
+        }
         (self.asked, self.focused, self.adding) = (Instant::now(), false, false);
         self.take_focus(true);
         let front = self.items.iter().position(|i| i.windows.iter().any(|w| w.handle == self.front));
@@ -2120,7 +2154,18 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(Dock::released);
         }
         WM_MBUTTONUP => {
-            with(|d| d.hot().filter(|_| !d.over_popup).map(|i| d.activate(i, true)));
+            with(|d| {
+                if d.over_popup {
+                    // On a window's picture, it closes the window
+                    let (x, y) = d.pointer;
+                    let over = d.hits.iter().find_map(|h| if let Do::Go(w) = &h.1 && h.0.holds(x, y) { Some(w.hwnd()) } else { None });
+                    if let Some(w) = over {
+                        let _ = unsafe { PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                    }
+                } else if let Some(i) = d.hot() {
+                    d.activate(i, true);
+                }
+            });
         }
         WM_RBUTTONUP => {
             with(|d| {
@@ -2253,6 +2298,7 @@ pub fn run() -> Result<()> {
             front: 0,
             bin_full: false,
             used,
+            files: Default::default(),
             at_login: desktop::starts_at_login(),
             start_apps: args.iter().any(|a| a == "--login"),
             media: Media::start(),

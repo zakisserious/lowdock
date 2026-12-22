@@ -520,6 +520,36 @@ pub fn files(dir: &str) -> Vec<File> {
     all.into_iter().map(|f| f.1).collect()
 }
 
+/// The files in Documents, Downloads and the like, newest first. Slow, so not for the dock's own thread
+pub fn all_files() -> Vec<String> {
+    use std::os::windows::fs::MetadataExt;
+    let places = [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos];
+    let mut left: Vec<(std::path::PathBuf, u8)> = places.into_iter().filter_map(folder).map(|p| (p.into(), 5)).collect();
+    let mut all = Vec::new();
+    while let Some((dir, deep)) = left.pop() {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            let name = e.file_name();
+            if m.file_attributes() & 6 != 0 || name.to_string_lossy().starts_with('.') || name == "node_modules" || name == "__pycache__" {
+                continue;
+            }
+            // Links aren't followed, as they can go round in circles
+            if m.is_dir() && deep > 1 {
+                left.push((e.path(), deep - 1));
+            } else if m.is_file() {
+                all.push((m.last_write_time(), e.path().to_string_lossy().into_owned()));
+            }
+        }
+        if all.len() > 200_000 {
+            break;
+        }
+    }
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    all.dedup();
+    all.truncate(30_000);
+    all.into_iter().map(|f| f.1).collect()
+}
+
 pub fn downloads() -> Option<String> {
     folder(&FOLDERID_Downloads)
 }

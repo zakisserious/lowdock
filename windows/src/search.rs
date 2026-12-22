@@ -94,6 +94,43 @@ impl Sum<'_> {
 }
 
 /// The answer to a sum, or nothing if it isn't one
+/// The files with every word in their names, given newest first. Names that start with the first word come
+/// first, and the rest stay newest first
+pub fn files<'a>(all: &'a [String], wanted: &str, most: usize) -> Vec<&'a str> {
+    let wanted = wanted.trim().to_lowercase();
+    if wanted.chars().count() < 3 {
+        return Vec::new();
+    }
+    let words: Vec<&str> = wanted.split_whitespace().collect();
+    let (mut first, mut rest) = (Vec::new(), Vec::new());
+    for path in all {
+        let name = path.rsplit('\\').next().unwrap_or(path).to_lowercase();
+        if words.iter().all(|w| name.contains(w)) {
+            if name.starts_with(words[0]) { &mut first } else { &mut rest }.push(path.as_str());
+        }
+        if first.len() >= most {
+            break;
+        }
+    }
+    first.extend(rest);
+    first.truncate(most);
+    first
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::files;
+
+    #[test]
+    fn finds_files() {
+        let all: Vec<String> = [r"C:\d\my Holiday.txt", r"C:\holiday\other.txt", r"C:\d\holiday plan.pdf", r"C:\d\Holiday.png"].map(String::from).into();
+        assert_eq!(files(&all, "holiday", 9), [r"C:\d\holiday plan.pdf", r"C:\d\Holiday.png", r"C:\d\my Holiday.txt"]);
+        assert_eq!(files(&all, "Holiday pl", 9), [r"C:\d\holiday plan.pdf"]);
+        assert_eq!(files(&all, "holiday", 1), [r"C:\d\holiday plan.pdf"]);
+        assert!(files(&all, "ho", 9).is_empty());
+    }
+}
+
 pub fn answer(text: &str) -> Option<String> {
     let s: String = text.trim().trim_start_matches('=').chars().filter(|c| !c.is_whitespace()).collect();
     if s.len() > 200 || !s.bytes().all(|c| c.is_ascii_digit() || b".+-*/^%()".contains(&c)) {

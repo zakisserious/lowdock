@@ -557,6 +557,7 @@ impl Dock {
         y += 38.0 * s;
         toggle!("Preview windows when resting on an app", cf.previews, true, Do::Flip(|c| &mut c.previews));
         toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
+        toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
         toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));

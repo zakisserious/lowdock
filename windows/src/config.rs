@@ -20,6 +20,8 @@ pub struct Config {
     #[serde(alias = "recycle_bin")]
     pub trash: bool,
     pub search: bool,
+    /// Searching finds files in Documents, Downloads and the like too
+    pub search_files: bool,
     pub media: bool,
     pub sounds: bool,
     pub attention: bool,
@@ -60,6 +62,7 @@ impl Default for Config {
             folders: desktop::downloads().into_iter().collect(),
             trash: true,
             search: true,
+            search_files: true,
             media: true,
             sounds: true,
             attention: true,

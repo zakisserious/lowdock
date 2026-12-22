@@ -31,6 +31,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint k, out byte a, out uint f);
     public static bool Seen(IntPtr h) { uint k, f; byte a; if (!IsWindowVisible(h)) return false; return !(GetLayeredWindowAttributes(h, out k, out a, out f) && (f & 2) != 0 && a == 0); }
     public static void Click(bool right) { mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero); }
+    public static void Middle() { mouse_event(32u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(64u, 0, 0, 0, UIntPtr.Zero); }
     public static void Key(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); keybd_event(k, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(50); }
 }
 "@
@@ -294,6 +295,25 @@ foreach ($s in 1.0, 1.5) {
 }
 Copy-Item "$env:APPDATA/lowdock/log.txt" "$pwd/use-log.png" # so that it is kept with the pictures
 Remove-Item Env:LOWDOCK_SCALE
+
+# Files are found by typing, and a window is closed from its picture
+$docs = [Environment]::GetFolderPath("MyDocuments"); New-Item -ItemType Directory -Force "$docs/deep" | Out-Null
+"hello" | Set-Content "$docs/deep/zebra notes & more.txt"
+$j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j | Add-Member -Force searchFiles $true
+$j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
+function Titles { (Get-Process notepad -ErrorAction SilentlyContinue).MainWindowTitle -join "|" }
+$p = Spot 0; At $p[0] $p[1]; Wait-A 0.6; Send-Text "ZEBRA"; Wait-A 1.5; Picture "f-files"
+[W]::Key(0x0D); Wait-A 3; "files: $(Titles)"
+Expect "typing finds a file and Enter opens it" ((Titles) -match "zebra notes & more")
+Away
+$p = Spot 1; At $p[0] $p[1]; Wait-A 1.5; Picture "f-preview"
+At $p[0] ([int]((Box).Y - 100)); Wait-A 0.6; Picture "f-preview-over"; [W]::Middle(); Wait-A 1.5
+Expect "the middle button on a picture closes the window" (-not (Get-Process notepad -ErrorAction SilentlyContinue))
+Away
+$j = Get-Content $settings | ConvertFrom-Json; $j.searchFiles = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings; Wait-A 2.2
+$p = Spot 0; At $p[0] $p[1]; Wait-A 0.6; Send-Text "ZEBRA"; Wait-A 1.2; Picture "f-files-off"; [W]::Key(0x1B); [W]::Key(0x1B); Wait-A 0.5
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process; Stop-Process $dock; Wait-A 1.5; Remove-Item -Recurse "$docs/deep"
 
 # The icons on the desktop stay where they are: arranged by Windows or by hand, coming, going and crashing
 function Icons { (cargo test --locked say_icons -- --ignored --nocapture 2>$null | Select-String "icons: .*").Matches.Value }
