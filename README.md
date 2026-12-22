@@ -101,12 +101,9 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 
 ### Windows
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.4.0/lowdock.exe)** and run
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.5.0/lowdock.exe)** and run
 it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
 runs: see [its own page](windows).
-
-That download is 0.4.0. The Start menu, the dock on every screen, the new look and Task Manager in the menus came after it,
-so until the next version is out you need to [build it](windows#build) to have them.
 
 ![The Start menu, the dock and the clock on Windows, in place of the taskbar](assets/windows-start.png)
 
