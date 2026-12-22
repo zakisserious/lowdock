@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -380,6 +381,20 @@ static uint32_t least(uint32_t a, uint32_t b)
     return a < b ? a : b;
 }
 
+// Without a graphics card in use, KWin crashes when it's asked for a picture, and takes every window with it.
+// It has one if it names formats for buffers on it, which is known before the first picture. Only that much of the
+// linux-dmabuf protocol is described here, as nothing else in it is used.
+static atomic_bool has_graphics;
+
+static const struct wl_interface *no_types[3];
+static const struct wl_message buffer_requests[] = { { "destroy", "", no_types }, { "create_params", "n", no_types } };
+static const struct wl_message buffer_events[] = { { "format", "u", no_types }, { "modifier", "3uuu", no_types } };
+static const struct wl_interface buffers_interface = { "zwp_linux_dmabuf_v1", 3, 2, buffer_requests, 2, buffer_events };
+
+static void on_format(void *data, struct wl_proxy *buffers, uint32_t format) { has_graphics = true; }
+static void on_modifier(void *data, struct wl_proxy *buffers, uint32_t format, uint32_t high, uint32_t low) { has_graphics = true; }
+static void (*const buffer_listener[])(void) = { (void (*)(void))on_format, (void (*)(void))on_modifier };
+
 static void on_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
     if (!strcmp(interface, org_kde_plasma_window_management_interface.name) && version >= 13) {
@@ -388,6 +403,9 @@ static void on_global(void *data, struct wl_registry *registry, uint32_t name, c
     } else if (!strcmp(interface, org_kde_plasma_virtual_desktop_management_interface.name)) {
         desktop_manager = wl_registry_bind(registry, name, &org_kde_plasma_virtual_desktop_management_interface, least(version, 2));
         org_kde_plasma_virtual_desktop_management_add_listener(desktop_manager, &desktops_events, NULL);
+    } else if (!strcmp(interface, buffers_interface.name)) {
+        struct wl_proxy *buffers = wl_registry_bind(registry, name, &buffers_interface, least(version, 3));
+        wl_proxy_add_listener(buffers, (void (**)(void))buffer_listener, NULL);
     }
 }
 
@@ -509,6 +527,18 @@ static bool take(sd_bus *bus, const struct shot *shot, const char *path, uint32_
     return ok;
 }
 
+// Each can be several megabytes, and they are kept in memory
+#define PICTURES 16
+
+static void tidy(void)
+{
+    char path[320];
+    for (unsigned i = 0; i < PICTURES; i++) {
+        snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, i);
+        unlink(path);
+    }
+}
+
 static void *picture_thread(void *unused)
 {
     sd_bus *bus = NULL;
@@ -526,9 +556,9 @@ static void *picture_thread(void *unused)
 
         // The dock may still be loading the last few, so names go round
         char path[320];
-        snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, count++ % 64);
+        snprintf(path, sizeof path, "%s/%u.ppm", picture_dir, count++ % PICTURES);
         uint32_t w = 0, h = 0;
-        bool ok = take(bus, shot, path, &w, &h);
+        bool ok = has_graphics && take(bus, shot, path, &w, &h);
 
         pthread_mutex_lock(&printing);
         printf("{\"shot\":");
@@ -626,6 +656,10 @@ static void command(char *line)
     char *save, *what = strtok_r(line, " \n", &save), *id = strtok_r(NULL, " \n", &save), *most = strtok_r(NULL, " \n", &save);
     if (!what || !id)
         return;
+    if (!strcmp(what, "tidy")) {
+        tidy();
+        return;
+    }
     if (!strcmp(what, "shot") || !strcmp(what, "screen")) {
         want_shot(id, most ? (uint32_t)strtoul(most, NULL, 10) : 0, what[1] == 'c');
         return;

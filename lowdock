@@ -75,8 +75,8 @@ enable() {
     elif grep -q 'qs -c lowdock' "$hypr" && ! grep -q '>>> lowdock >>>' "$hypr"; then
         echo "Already set to start from $hypr"
     else
-        cp "$hypr" "$hypr.bak-lowdock"
-        sed -i '/>>> lowdock >>>/,/<<< lowdock <<</d' "$hypr" # an older version's lines
+        cp --backup=numbered "$hypr" "$hypr.bak-lowdock"
+        sed -i --follow-symlinks '/>>> lowdock >>>/,/<<< lowdock <<</d' "$hypr" # an older version's lines
         if [[ $hypr == *.lua ]]; then
             cat >>"$hypr" <<LUA
 
@@ -114,7 +114,7 @@ disable() {
     for f in "${hypr_files[@]}"; do
         [[ -e $f ]] || continue
         if grep -q '>>> lowdock >>>' "$f"; then
-            sed -i '/>>> lowdock >>>/,/<<< lowdock <<</d' "$f"
+            sed -i --follow-symlinks '/>>> lowdock >>>/,/<<< lowdock <<</d' "$f"
             echo "Removed the dock from $f"
         fi
         if grep -q 'qs -c lowdock' "$f"; then
@@ -139,6 +139,14 @@ keys() {
     $use_keys >/dev/null
 }
 
+menu() {
+    qs -c lowdock ipc call dock menu >/dev/null
+}
+
+refresh() {
+    qs -c lowdock ipc call dock refresh >/dev/null
+}
+
 app() {
     [[ ${1:-} == [1-9]* ]] || { echo "Which one? For the first app in the dock:  lowdock app 1" >&2; return 1; }
     qs -c lowdock ipc call dock app "$1" >/dev/null
@@ -146,7 +154,7 @@ app() {
 
 case ${1:-help} in
     app) app "${2:-}" ;;
-    enable | disable | start | stop | settings | keys) "$1" ;;
+    enable | disable | start | stop | settings | keys | menu | refresh) "$1" ;;
     restart)
         stop
         start
@@ -159,6 +167,8 @@ Usage: lowdock <command>
   disable    Stop it, and don't start it at login
   settings   Open the settings popup
   keys       Open the dock to use from the keyboard (Super+Alt+D once enabled)
+  menu       Open the Start menu, or close it
+  refresh    Look at the wallpaper again, after a script has changed it
   app N      Open or go to the Nth app in the dock, to put on a shortcut
   start, stop, restart
 HELP

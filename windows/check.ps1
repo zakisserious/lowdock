@@ -135,9 +135,16 @@ Picture "5-restart"
 Picture "5-timer"
 
 # The divider's menu, then the settings
-$divider = [int]($left + 5 * 62 + 8)
+# The timer started above has made the dock an icon wider, half of that to the left
+$divider = [int]($left - 31 + 5 * 62 + 8)
 At $divider $y; [W]::Click($true); Wait-A 0.8
 Picture "6-dock-menu"
+At 489 327; [W]::Click($false); Wait-A 3
+Picture "6-task-manager"
+$up = Get-Process Taskmgr -ErrorAction SilentlyContinue
+Expect "the menu opens Task Manager" ($null -ne $up)
+$up | Stop-Process -Force -ErrorAction SilentlyContinue; Wait-A 1
+At $divider $y; [W]::Click($true); Wait-A 0.8
 At 489 495; [W]::Click($false); Wait-A 1.5
 Picture "6-settings"
 At 500 400; [W]::mouse_event(0x800, 0, 0, [uint32]::MaxValue - 1199, [UIntPtr]::Zero); Wait-A 0.6

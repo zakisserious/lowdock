@@ -44,7 +44,7 @@ PanelWindow {
 
     color: "transparent"
     implicitWidth: 440
-    implicitHeight: Math.min(content.implicitHeight + 40, (screen?.height ?? 1080) - 80)
+    implicitHeight: Math.min(content.implicitHeight + 40, (screen?.height ?? 1080) - (config.position === "bottom" ? 2 * (dock.margin + dock.pillHeight + 10) : 80))
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "quickshell-dock-settings"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -168,6 +168,12 @@ PanelWindow {
                     label: "Preview windows when resting on an app"
                     on: panel.config.previews
                     onToggled: panel.shell.set("previews", !on)
+                }
+
+                Toggle {
+                    label: "Show a Start button"
+                    on: panel.config.start
+                    onToggled: panel.shell.set("start", !on)
                 }
 
                 Toggle {
