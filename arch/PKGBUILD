@@ -1,6 +1,6 @@
 # Maintainer: zakisserious <147680120+zakisserious@users.noreply.github.com>
 pkgname=lowdock
-pkgver=1.4.1
+pkgver=1.4.2
 pkgrel=1
 pkgdesc="Dock for Hyprland, KDE Plasma and other Wayland desktops, with live glass, search and window previews"
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ makedepends=('plasma-wayland-protocols')
 optdepends=('gtk3: drop files on an app to open them'
             'xdg-user-dirs: find a renamed Downloads folder')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('a5c07275f255f426c6891a71f6ee5a6c0534a416e30f36d489ae0da189a95f47')
+sha256sums=('b1646f096d320f68dac547f81c3044bed7ed21fc4151f76e7677b2d4b91728a7')
 
 build() {
   make -C "$pkgname-$pkgver/kwin"
