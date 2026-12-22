@@ -320,6 +320,26 @@ $j = Get-Content $settings | ConvertFrom-Json; $j.searchFiles = $false; $j | Con
 $p = Spot 0; At $p[0] $p[1]; Wait-A 0.6; Send-Text "ZEBRA"; Wait-A 1.2; Picture "f-files-off"; [W]::Key(0x1B); [W]::Key(0x1B); Wait-A 0.5
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process; Stop-Process $dock; Wait-A 1.5; Remove-Item -Recurse "$docs/deep"
 
+# Fullscreen: the dock goes, a touch of the edge isn't enough, and holding the pointer there is
+foreach ($hide in $true, $false) {
+    $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $hide; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+    $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
+    $film = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; StartPosition = "Manual"; Bounds = $b; BackColor = "DarkGreen"; TopMost = $true; Text = "film" }
+    $film.Show(); $film.Activate(); Away; Wait-A 1.5
+    $mx = [int]($b.Width / 2); $what = "hiding $(if ($hide) { 'on' } else { 'off' })"
+    function Out { [W]::IsWindowVisible([W]::FindWindow("lowdock", "lowdock")) -and (Dock-At $mx ($b.Height - 30)) }
+    Expect "the dock goes when something is fullscreen ($what)" (-not (Out))
+    [void][W]::SetCursorPos($mx, $b.Height - 1); Wait-A 0.2; Away
+    Expect "a touch of the edge doesn't bring it ($what)" (-not (Out))
+    [void][W]::SetCursorPos($mx, $b.Height - 1); Wait-A 1.3; Picture "e-held-$hide"; Expect "holding the pointer there does ($what)" (Out)
+    [void][W]::SetCursorPos($mx, $b.Height - 30); Wait-A 1; Expect "it stays while it's used ($what)" (Out)
+    Away; Wait-A 0.8; Expect "and goes again ($what)" (-not (Out)); Picture "e-gone-$hide"
+    "fullscreen: $((Box).Line)"
+    $film.Close(); $film.Dispose(); Wait-A 1.5
+    if (-not $hide) { Expect "it's back when that ends ($what)" (Out) }
+    Stop-Process $dock; Wait-A 1.5
+}
+
 # Windows are put on a half, over the screen and on the next screen from the menu. Two pretend screens, as there is only one
 $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 function Note-At { $r = New-Object W+R; $h = (Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [void][W]::GetWindowRect($h, [ref]$r); $r }

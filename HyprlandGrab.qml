@@ -1,3 +1,0 @@
-import Quickshell.Hyprland
-
-HyprlandFocusGrab {}

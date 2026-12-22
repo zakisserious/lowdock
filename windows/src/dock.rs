@@ -894,9 +894,6 @@ impl Dock {
                 }
             }
         }
-        if covered {
-            self.at_edge = None;
-        }
         self.sounds.active.store((self.config.sounds || self.config.clock) && self.open, Ordering::Relaxed);
         self.note(covered, resting);
     }
@@ -1029,7 +1026,9 @@ impl Dock {
             self.at_edge = None;
             return;
         };
-        if self.at_edge.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(100) && (!self.open || found.0 != self.screen) && !self.blocked(&found).1 {
+        // Longer in a game or a film, where the pointer can end up there by accident
+        let rest = Duration::from_millis(if self.blocked(&found).1 { 500 } else { 100 });
+        if self.at_edge.get_or_insert_with(Instant::now).elapsed() > rest && (!self.open || found.0 != self.screen) {
             if found.0 != self.screen {
                 self.hide();
                 self.open = false;

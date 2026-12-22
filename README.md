@@ -26,6 +26,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **USB drives.** A stick or memory card shows up while it's in. Click to open it, right click to eject it.
 - **Colors from the music.** If you like, the dock takes on the colors of the cover of what's playing.
 - **Put windows where you want them.** Right click an app, then Move Window: left half, right half, the whole screen, two side by side, or the next screen.
+- **Out of the way of games and films.** It goes when something is fullscreen. Hold the pointer at the edge for half a second to bring it out anyway.
 - **Any number of screens.** The dock comes to whichever screen's edge you touch.
 - **Bottom, left or right.** Icons, names, menus and previews stay upright on the side.
 - **Magnification, labels, running dots, unread badges, download progress, and a bounce when an app wants you.**

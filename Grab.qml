@@ -2,31 +2,18 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 
-// Keeps the keyboard on `windows` until something else is clicked
+// Notices when something other than the dock is clicked
 Scope {
     id: grab
 
-    required property var desk
     property bool active: false
-    property var windows: []
 
     signal cleared
 
-    LazyLoader {
-        active: grab.desk.name === "hyprland"
-        source: "HyprlandGrab.qml"
-        onItemChanged: {
-            if (!item)
-                return;
-            item.active = Qt.binding(() => grab.active);
-            item.windows = Qt.binding(() => grab.windows);
-            item.cleared.connect(grab.cleared);
-        }
-    }
-
-    // Elsewhere, an invisible window under the dock takes the click, as a menu would
+    // An invisible window under the dock takes the click, as a menu would. Hyprland has a grab of its own,
+    // but it ends itself when the dock insists on the keyboard
     Variants {
-        model: grab.desk.name !== "hyprland" && grab.active ? Quickshell.screens : []
+        model: grab.active ? Quickshell.screens : []
 
         PanelWindow {
             required property ShellScreen modelData

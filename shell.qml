@@ -352,6 +352,7 @@ ShellRoot {
 
     function show(screen: ShellScreen): void {
         win.screen = screen;
+        shownOn = screen;
         win.hovering = false;
         win.closePopup();
         closeTimer.stop();
@@ -366,6 +367,7 @@ ShellRoot {
     function hide(): void {
         settingsOpen = false;
         keys = false;
+        summoned = false;
         if (!config.autoHide || resting) {
             win.closePopup();
             launching = "";
@@ -408,7 +410,16 @@ ShellRoot {
 
     // Out with nobody using it: at rest, or with hiding off. Not in front of a fullscreen window, or where
     // there is no telling.
-    readonly property bool settled: config.autoHide ? resting : open && !(desk.placedOn(win.screen)?.some(p => p.fullscreen) ?? true)
+    readonly property bool settled: config.autoHide ? resting : open && !(fullscreenOn(win.screen) ?? true)
+
+    // Brought out in front of a fullscreen window by holding the pointer at the edge, with hiding off
+    property bool summoned: false
+    property ShellScreen shownOn: null // the dock's own can't be used to say whether it is visible
+
+    // Null if there is no telling
+    function fullscreenOn(screen: var): var {
+        return desk.placedOn(screen)?.some(p => p.fullscreen) ?? null;
+    }
 
     Timer {
         interval: 300 // not for a workspace that is only passed through
@@ -1002,7 +1013,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !root.keys && !peek.running && !(statusLoader.item?.hovered ?? false) && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || (config.autoHide ? !root.resting : root.summoned)) && !root.settingsOpen && !root.keys && !peek.running && !(statusLoader.item?.hovered ?? false) && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -1070,8 +1081,11 @@ ShellRoot {
 
             readonly property real length: win.rowWidth + win.pad * 2
 
-            // An always-shown dock moves to whichever screen's edge the pointer rests on
-            visible: (config.autoHide || win.screen !== modelData) && !win.remaking
+            readonly property bool fullscreen: root.fullscreenOn(modelData) ?? false
+
+            // An always-shown dock moves to whichever screen's edge the pointer rests on, and comes out in
+            // front of a fullscreen window
+            visible: (config.autoHide || win.screen !== modelData || fullscreen) && !win.remaking
             screen: modelData
             color: "transparent"
             implicitWidth: win.sideways ? 3 : length
@@ -1090,6 +1104,7 @@ ShellRoot {
             function enter(): void {
                 root.edgeScreen = modelData;
                 root.desk.refreshScreens();
+                root.desk.refresh();
                 if (!cooldown.running)
                     revealTimer.restart();
             }
@@ -1115,12 +1130,16 @@ ShellRoot {
                 onExited: strip.leave()
             }
 
-            // Short rest, so brushing past the edge doesn't trigger it
+            // Short rest, so brushing past the edge doesn't trigger it. Longer in a game or a film
             Timer {
                 id: revealTimer
 
-                interval: 100
-                onTriggered: if (!root.open || win.screen !== strip.modelData) root.show(strip.modelData)
+                interval: strip.fullscreen ? 500 : 100
+                onTriggered: {
+                    root.summoned = !config.autoHide && strip.fullscreen;
+                    if (!root.open || win.screen !== strip.modelData || root.summoned)
+                        root.show(strip.modelData);
+                }
             }
         }
     }
@@ -1746,7 +1765,7 @@ ShellRoot {
 
         readonly property bool engaged: root.open && (hovering || root.keys || popupOpen || previewId !== "" || dragId !== "")
         property real mag: engaged && !dragId && !resizeFrom ? 1 : 0
-        property real slide: root.open && !(shooting && config.autoHide) ? 1 : 0
+        property real slide: root.open && !away && !(shooting && config.autoHide) ? 1 : 0
 
         function slotWidth(i: int): real {
             return root.isDivider(root.slots[i]) ? 17 : cell;
@@ -1932,15 +1951,17 @@ ShellRoot {
             }
         }
 
-        WlrLayershell.keyboardFocus: listening ? WlrKeyboardFocus.Exclusive : !root.keys ? WlrKeyboardFocus.None : root.desk.name === "hyprland" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+        // Asking less firmly, Hyprland leaves the keyboard with the window under the pointer
+        WlrLayershell.keyboardFocus: listening || root.keys ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
         // Clicking anywhere else ends it
         Grab {
-            desk: root.desk
             active: root.keys && win.visible
-            windows: [win]
             onCleared: root.keys = false
         }
+
+        // The grab is behind a fullscreen window, so there the dock catches the clicks beside it as well
+        readonly property bool catching: root.keys && root.fullscreenOn(root.shownOn) === true
 
         Item {
             focus: true
@@ -2040,6 +2061,10 @@ ShellRoot {
         // window is made afresh whenever hiding is turned on or off, or the dock moves to another edge
         property bool remaking: false
 
+        // With hiding off, gone while something is fullscreen. Only being behind it isn't enough: a window
+        // that can't be seen isn't drawn, and then can't change its layer to come out again either.
+        readonly property bool away: !config.autoHide && !root.summoned && !root.keys && !root.settingsOpen && root.fullscreenOn(root.shownOn) === true
+
         Timer {
             id: remake
 
@@ -2072,7 +2097,7 @@ ShellRoot {
             }
         }
 
-        visible: !remaking && (root.open || slide > 0)
+        visible: !remaking && (root.open && !away || slide > 0)
         color: "transparent"
         // Room for a tall menu, or wide previews on the side
         implicitHeight: Math.min(760, (screen?.height ?? 1080) - 40)
@@ -2089,7 +2114,7 @@ ShellRoot {
         // Left alone it drops a layer, still above any window, so that launchers and
         // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
         // them in front.
-        WlrLayershell.layer: (low || !config.autoHide && !root.settled) && !root.keys && !root.settingsOpen ? WlrLayer.Top : WlrLayer.Overlay
+        WlrLayershell.layer: (low || !config.autoHide && !root.settled && !root.summoned) && !root.keys && !root.settingsOpen ? WlrLayer.Top : WlrLayer.Overlay
 
         property bool low: false
         readonly property bool lowWanted: root.settled && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
@@ -2109,7 +2134,7 @@ ShellRoot {
 
         mask: Region {
             readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-            readonly property rect area: win.toWindow(win.holding ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
+            readonly property rect area: win.toWindow(win.holding || win.catching ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
 
             x: area.x
             y: area.y
@@ -2184,6 +2209,11 @@ ShellRoot {
                 onPressed: mouse => {
                     handled = false;
                     win.pressedId = "";
+                    if (win.catching && (mouse.y < win.depth - win.margin - win.pillHeight - win.overflow || mouse.x < win.rowLeft - win.pad || mouse.x > win.rowLeft + win.rowWidth + win.pad)) {
+                        handled = true;
+                        root.hide();
+                        return;
+                    }
                     if (mouse.button !== Qt.LeftButton || win.popupOpen)
                         return;
                     const id = root.slots[win.slotAt(win.cursor)] ?? "";

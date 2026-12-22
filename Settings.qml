@@ -48,13 +48,11 @@ PanelWindow {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.namespace: "quickshell-dock-settings"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: panel.shell.desk.name === "hyprland" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
     // Clicking anywhere else closes it
     Grab {
-        desk: panel.shell.desk
         active: panel.visible
-        windows: [panel, panel.dock]
         onCleared: panel.dismissed()
     }
 
