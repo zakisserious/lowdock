@@ -73,6 +73,7 @@ $settings = "$env:APPDATA/lowdock/dock.json"
         @{ name = "File Explorer"; path = "C:\Windows\explorer.exe" }, @{ name = "Notepad"; path = "C:\Windows\System32\notepad.exe" },
         @{ name = "Command Prompt"; path = "C:\Windows\System32\cmd.exe" }, @{ name = "Registry Editor"; path = "C:\Windows\regedit.exe" })
     folders = @($files)
+    updates = $false # a newer version would add a row to the menus
     # The terminal this runs in, so that icons are where they are expected
     ignored = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path } | ForEach-Object { $_.Path.ToLower() } | Select-Object -Unique)
 } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
@@ -94,12 +95,12 @@ Expect "the taskbar doesn't show when Start opens ($n)" ($n -eq 0)
 $n = 0; 1..5 | ForEach-Object { [void][W]::ShowWindow((Real-Taskbar), 5); $n += Taskbar-Flashes 0.4 }
 Expect "the taskbar can't be brought back by force ($n)" ($n -eq 0)
 
-# Icons are 62 apart: four apps, a divider, search, the folder and the bin
+# Icons are 62 apart: Start, four apps, a divider, search, the folder and the bin. Counted from the first app
 $y = $b.Height - 42
 $mid = [int]($b.Width / 2)
-$row = 7 * 62 + 17
+$row = 8 * 62 + 17
 $left = $mid - $row / 2
-function Icon($n) { [int]($left + $n * 62 + 31 + $(if ($n -ge 4) { 17 } else { 0 })) }
+function Icon($n) { [int]($left + ($n + 1) * 62 + 31 + $(if ($n -ge 4) { 17 } else { 0 })) }
 function At($x, $y) { [void][W]::SetCursorPos($x, $y); Wait-A 0.4 }
 
 Start-Process notepad; Wait-A 2
@@ -134,7 +135,7 @@ Picture "5-restart"
 Picture "5-timer"
 
 # The divider's menu, then the settings
-$divider = [int]($left + 4 * 62 + 8)
+$divider = [int]($left + 5 * 62 + 8)
 At $divider $y; [W]::Click($true); Wait-A 0.8
 Picture "6-dock-menu"
 At 489 495; [W]::Click($false); Wait-A 1.5
@@ -177,7 +178,7 @@ $missed = 0
 }
 Expect "the arrow answers every press (missed $missed)" ($missed -eq 0)
 Picture "8-tray"
-for ($k = 0; $k -lt 12 -and -not $script:clicked; $k++) { [W]::Key(0x1B); At ($q.Rt - 48 - 36 * [math]::Floor($k / 2)) ($q.B - 104); [W]::Click($false); Wait-A 0.4 }
+for ($k = 0; $k -lt 12 -and -not $script:clicked; $k++) { [W]::Key(0x1B); At ($q.Rt - 48 - 36 * [math]::Floor($k / 2)) ($q.B - 124); [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
 [W]::Key(0x1B); At 20 200; Wait-A 1
 
@@ -230,8 +231,8 @@ function Box {
     if ($l -notmatch 'dock (\d+)x(\d+) at (-?\d+),(-?\d+), icons (\d+)') { throw "no log: $l" }
     [pscustomobject]@{ W = [int]$Matches[1]; H = [int]$Matches[2]; X = [int]$Matches[3]; Y = [int]$Matches[4]; Icon = [int]$Matches[5]; Line = $l }
 }
-function Spot($n) { # the middle of an icon at rest
-    $k = Box; $along = [int](8 * $s + ($k.Icon + 10 * $s) * ($n + 0.5))
+function Spot($n) { # the middle of an app's icon at rest, after Start
+    $k = Box; $along = [int](8 * $s + ($k.Icon + 10 * $s) * ($n + 1.5))
     if ($k.W -gt $k.H) { ($k.X + $along), ($k.Y + [int]($k.H / 2)) } else { ($k.X + [int]($k.W / 2)), ($k.Y + $along) }
 }
 function Press-App($n) { $p = Spot $n; At $p[0] $p[1]; [W]::Click($false); Wait-A 1 }
@@ -245,8 +246,9 @@ foreach ($s in 1.0, 1.5) {
     $j | Add-Member -Force pinned @($apps | ForEach-Object { @{ name = (Split-Path $_ -LeafBase); path = "C:\Windows\$_" } })
     $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
     $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
-    Start-Process notepad; Start-Process regedit; Wait-A 2.5
-    foreach ($p in "notepad", "regedit") { Get-Process $p | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) } }; Wait-A 1
+    Start-Process regedit; Wait-A 1.5; Start-Process notepad; Wait-A 2
+    # Notepad last, so that it's in front: a click on the app in front puts it away
+    foreach ($p in "regedit", "notepad") { Get-Process $p | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) } }; Wait-A 1
     foreach ($edge in "bottom", "left", "right") {
         foreach ($hide in $true, $false) {
             # Edited in the file for the edge, and switched in the settings for hiding where the panel can be reached
@@ -255,7 +257,7 @@ foreach ($s in 1.0, 1.5) {
             $what = "$edge, hiding $(if ($hide) { 'on' } else { 'off' }), $($s * 100)%"
             $k = Box
             Expect "it fits the screen ($what)" ($k.X -ge 0 -and $k.Y -ge 0 -and $k.X + $k.W -le $b.Width -and $k.Y + $k.H -le $b.Height)
-            foreach ($go in @(1, "notepad"), @(3, "regedit"), @(1, "notepad")) {
+            foreach ($go in @(3, "regedit"), @(1, "notepad"), @(3, "regedit"), @(1, "notepad")) {
                 if ($hide) { if ($edge -eq "bottom") { At ([int]($b.Width / 2)) ($b.Height - 1) } elseif ($edge -eq "left") { At 0 ([int]($b.Height / 2)) } else { At ($b.Width - 1) ([int]($b.Height / 2)) }; Wait-A 0.7 }
                 $p = Spot $go[0]
                 $there = Dock-At $p[0] $p[1]
@@ -263,6 +265,10 @@ foreach ($s in 1.0, 1.5) {
                 Expect "clicking $($go[1]) goes to it ($what)" ($there -and $f -eq $go[1])
                 if (-not $there -or $f -ne $go[1]) { "use: there $there, front $f, at $($p -join ','), over $([W]::Name([W]::Under($p[0], $p[1])))"; "use: $((Box).Line)" }
                 Away
+            }
+            if ($edge -eq "bottom" -and -not $hide) {
+                Press-App 1; Expect "another click puts notepad away ($what)" ((Front) -ne "notepad"); Away
+                Press-App 1; Expect "and one more brings it back ($what)" ((Front) -eq "notepad"); Away
             }
             if ($hide) { if ($edge -eq "bottom") { At ([int]($b.Width / 2)) ($b.Height - 1) } elseif ($edge -eq "left") { At 0 ([int]($b.Height / 2)) } else { At ($b.Width - 1) ([int]($b.Height / 2)) }; Wait-A 0.7 }
             $p = Spot 3; At $p[0] $p[1]; Wait-A 1.4; Picture "u-$edge-$hide-$s"
@@ -273,9 +279,9 @@ foreach ($s in 1.0, 1.5) {
     foreach ($q in @("left", 84), @("bottom", 220), @("right", 356)) {
         if (-not [W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) {
             $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings; Wait-A 2.2
-            $k = Box; At ([int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))) ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.8; Picture "u-hand-menu-$s"
+            $k = Box; At ([int]($k.X + 16 * $s + 13 * ($k.Icon + 10 * $s))) ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.8; Picture "u-hand-menu-$s"
             $r = New-Object W+R; $d = [W]::FindWindow("lowdock", "lowdock"); [void][W]::GetWindowRect($d, [ref]$r)
-            $x = [int]($k.X + 16 * $s + 12 * ($k.Icon + 10 * $s))
+            $x = [int]($k.X + 16 * $s + 13 * ($k.Icon + 10 * $s))
             foreach ($up in $(if ($s -eq 1) { 188 } else { 170 }), 180, 175, 192) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; [W]::Key(0x1B); Wait-A 0.4; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
         }
         $r = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindow("lowdock-settings", "Dock Settings"), [ref]$r)
@@ -345,6 +351,7 @@ foreach ($hide in $true, $false) {
 Get-Process SystemProperties*, systempropertiesperformance -ErrorAction SilentlyContinue | Stop-Process
 # Windows are put on a half, over the screen and on the next screen from the menu. Two pretend screens, as there is only one
 $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$s = 1 # Spot goes by it, and it's still what the screen was set to above
 function Note-At { $r = New-Object W+R; $h = (Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [void][W]::GetWindowRect($h, [ref]$r); $r }
 function Move-To($up) { # so far above the menu's foot
     $k = Box; $foot = $k.Y + 4 - 0.6 * $k.Icon; $p = Spot 1; Away

@@ -82,9 +82,11 @@ impl Sounds {
             let Ok(devices) = devices else { return };
             let mut all: Vec<Stream> = Vec::new();
             let mut listed: Option<Instant> = None;
+            let mut whole: Option<IAudioEndpointVolume> = None;
+            let mut heard = false;
             loop {
                 let busy = on.load(Ordering::Relaxed);
-                let wait = Duration::from_millis(if busy { 60 } else { 400 });
+                let wait = Duration::from_millis(if busy && heard { 60 } else if busy { 200 } else { 400 });
                 let asked = match asked.recv_timeout(wait) {
                     Ok(a) => Some(a),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
@@ -98,10 +100,10 @@ impl Sounds {
                 }
                 if listed.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
                     all = streams(&devices).unwrap_or_default();
+                    whole = unsafe { devices.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| d.Activate(CLSCTX_ALL, None)) }.ok();
                     listed = Some(Instant::now());
                 }
-                let whole: Result<IAudioEndpointVolume> = unsafe { devices.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| d.Activate(CLSCTX_ALL, None)) };
-                if let Ok(v) = whole {
+                if let Some(v) = &whole {
                     unsafe {
                         let (loud, muted) = (v.GetMasterVolumeLevelScalar().unwrap_or(1.0), v.GetMute().is_ok_and(|m| m.as_bool()));
                         let mut new = (loud, muted);
@@ -139,6 +141,7 @@ impl Sounds {
                     let (peak, muted) = unsafe { (s.meter.GetPeakValue().unwrap_or(0.0), s.volume.GetMute().is_ok_and(|m| m.as_bool())) };
                     new.entry(s.program.clone()).and_modify(|e| *e = (e.0.max(peak), e.1 && muted)).or_insert((peak, muted));
                 }
+                heard = new.values().any(|v| v.0 > 0.001);
                 *out.lock().unwrap() = new;
             }
         });
