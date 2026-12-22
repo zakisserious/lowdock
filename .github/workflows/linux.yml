@@ -36,6 +36,8 @@ jobs:
             sway) pacman -S --noconfirm --needed sway grim ;;
             kwin) pacman -S --noconfirm --needed kwin plasma-wayland-protocols base-devel ;;
           esac
+          # They ask for a say in scheduling, which a container doesn't give
+          setcap -r "$(command -v sway || command -v kwin_wayland)" || true
           useradd -m tester && chown -R tester . && mkdir -pm 700 /run/user/1000 && chown tester /run/user/1000
           if [ ${{ matrix.desktop }} = kwin ]; then
             su tester -c 'make -C kwin'
