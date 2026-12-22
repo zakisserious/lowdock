@@ -460,7 +460,7 @@ impl Dock {
         c.round(all, 20.0 * s, t.raised.alpha(0.98));
         c.outline(all, 20.0 * s, 1.0, t.line.alpha(0.8));
         let (x, w) = (20.0 * s, 400.0 * s);
-        let mut y = 20.0 * s;
+        let mut y = 20.0 * s - self.scrolled;
 
         self.say(c, "Dock Settings", x, y + 14.0 * s, 17.0, 600, t.text, w, Side::Left);
         let shut = Rect::new(x + w - 28.0 * s, y, 28.0 * s, 28.0 * s);
@@ -500,7 +500,9 @@ impl Dock {
                     c.round(r, 2.0 * s, t.text.alpha(0.2 * k));
                     c.round(Rect::new(r.x, r.y, r.w * at, r.h), 2.0 * s, t.accent.alpha(k * 0.8));
                 }
-                c.round(Rect::new(r.x + r.w * at - 8.0 * s, r.y - 6.0 * s, 16.0 * s, 16.0 * s), 8.0 * s, Colour::hex(0xffffff).alpha(k));
+                let knob = Rect::new(r.x + r.w * at - 8.0 * s, r.y - 6.0 * s, 16.0 * s, 16.0 * s);
+                c.round(knob, 8.0 * s, Colour::hex(0xffffff).alpha(k));
+                c.outline(knob, 8.0 * s, 1.0, t.muted.alpha(k * 0.7));
                 let shown: String = $shown;
                 let ink = self.words.get(&shown, 12.0 * s, 400);
                 c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.muted.alpha(k));
@@ -587,7 +589,7 @@ impl Dock {
         y += 34.0 * s;
         self.panel_hits = hits;
         self.pointer = pointer;
-        y + 16.0 * s
+        y + 16.0 * s + self.scrolled
     }
 
     pub fn thumb(&mut self, path: &str) -> Option<Rc<Picture>> {

@@ -233,6 +233,8 @@ pub struct Dock {
     pub panel_pointer: (f32, f32),
     pub panel_hits: Hits,
     sliding: Option<Slide>,
+    /// How far down the settings are scrolled
+    pub scrolled: f32,
     pub hue: f32,
     pub light: f32,
 
@@ -1430,12 +1432,13 @@ impl Dock {
             return;
         }
         let s = self.scale;
-        let Ok(sheet) = Sheet::new((440.0 * s) as usize, (1000.0 * s) as usize) else { return };
+        let Ok(sheet) = Sheet::new((440.0 * s) as usize, 10) else { return };
         unsafe {
             let Ok(instance) = GetModuleHandleW(None) else { return };
             let style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
             let Ok(hwnd) = CreateWindowExW(style, w!("lowdock-settings"), w!("Dock Settings"), WS_POPUP, 0, 0, 10, 10, None, None, Some(instance.into()), None) else { return };
             self.panel = Some(Panel { hwnd, sheet, at: (0, 0) });
+            self.scrolled = 0.0;
         }
         self.dirty = true;
         self.show();
@@ -1460,17 +1463,23 @@ impl Dock {
 
     fn draw_panel(&mut self) {
         let Some(mut p) = self.panel.take() else { return };
-        let (w, h) = (p.sheet.w, p.sheet.h);
-        let mut tall = 0.0;
-        // Once to see how tall it is, once to draw it that tall
-        for _ in 0..2 {
-            let mut c = crate::canvas::Canvas { w, h, px: p.sheet.pixels() };
-            c.clear();
-            tall = self.draw_settings(&mut c, tall);
+        // Once to see how tall it is, once to draw it that tall, or as tall as fits, to be scrolled
+        let screen = self.screen;
+        let room = (screen.bottom - screen.top - 24) as f32;
+        let w = p.sheet.w;
+        let all = self.draw_settings(&mut crate::canvas::Canvas { w, h: 1, px: &mut vec![[0; 4]; w] }, 1.0);
+        let tall = all.min(room).floor();
+        self.scrolled = self.scrolled.clamp(0.0, all - tall);
+        if p.sheet.h != tall as usize
+            && let Ok(new) = Sheet::new(w, tall as usize)
+        {
+            p.sheet = new;
         }
-        let s = &self.screen;
-        p.at = ((s.left + s.right - w as i32) / 2, ((s.top + s.bottom - tall as i32) / 2).max(s.top + 8));
-        present(p.hwnd, &p.sheet, POINT { x: p.at.0, y: p.at.1 }, SIZE { cx: w as i32, cy: h as i32 });
+        let mut c = crate::canvas::Canvas { w, h: p.sheet.h, px: p.sheet.pixels() };
+        c.clear();
+        self.draw_settings(&mut c, tall);
+        p.at = ((screen.left + screen.right - w as i32) / 2, (screen.top + screen.bottom - tall as i32) / 2);
+        present(p.hwnd, &p.sheet, POINT { x: p.at.0, y: p.at.1 }, SIZE { cx: w as i32, cy: p.sheet.h as i32 });
         self.panel = Some(p);
     }
 
@@ -1902,6 +1911,12 @@ unsafe extern "system" fn on_panel(hwnd: HWND, message: u32, w: WPARAM, l: LPARA
                 }
             });
         }
+        WM_MOUSEWHEEL => {
+            with(|d| {
+                d.scrolled -= (w.0 >> 16) as i16 as f32 * 0.6 * d.scale;
+                d.draw_panel();
+            });
+        }
         WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => {
             with(Dock::close_settings);
         }
@@ -2111,6 +2126,7 @@ pub fn run() -> Result<()> {
             panel_pointer: (-1.0, -1.0),
             panel_hits: Vec::new(),
             sliding: None,
+            scrolled: 0.0,
             hue: 0.6,
             light: 0.1,
             last_frame: now,

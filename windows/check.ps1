@@ -106,6 +106,8 @@ At $divider $y; [W]::Click($true); Wait-A 0.8
 Picture "6-dock-menu"
 At 489 495; [W]::Click($false); Wait-A 1.5
 Picture "6-settings"
+At 500 400; [W]::mouse_event(0x800, 0, 0, [uint32]::MaxValue - 1199, [UIntPtr]::Zero); Wait-A 0.6
+Picture "6-settings-end"
 [W]::Key(0x1B); Wait-A 0.5
 At 20 200; Wait-A 1
 

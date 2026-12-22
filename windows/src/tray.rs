@@ -104,6 +104,13 @@ fn hear(data: &[u8]) -> bool {
     }
 }
 
+/// Has every program send its icon, as when the taskbar has restarted
+fn ask() {
+    unsafe {
+        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+    }
+}
+
 unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match message {
@@ -120,6 +127,11 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                 LRESULT(if heard { 1 } else { answer as isize })
             }
             WM_TIMER => {
+                // Some were busy, or found the real taskbar in front; ask once more
+                if w.0 == 2 {
+                    let _ = KillTimer(Some(hwnd), 2);
+                    ask();
+                }
                 // Only the first window of this name is found
                 let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 LRESULT(0)
@@ -155,9 +167,9 @@ impl Tray {
             let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             SetTimer(Some(hwnd), 1, 1000, None);
+            SetTimer(Some(hwnd), 2, 2500, None);
             let _ = send.send(hwnd.0 as isize);
-            // What Windows says when the taskbar has restarted: programs send their icons again
-            let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+            ask();
             let mut m = MSG::default();
             while GetMessageW(&mut m, None, 0, 0).as_bool() {
                 DispatchMessageW(&m);
