@@ -16,6 +16,8 @@ pub struct Config {
     pub pinned: Vec<Pin>,
     pub ignored: Vec<String>,
     pub open_at_login: Vec<String>,
+    /// Whether to start with Windows has been answered
+    pub asked_login: bool,
     pub folders: Vec<String>,
     #[serde(alias = "recycle_bin")]
     pub trash: bool,
@@ -78,6 +80,7 @@ impl Default for Config {
             pinned: Vec::new(),
             ignored: Vec::new(),
             open_at_login: Vec::new(),
+            asked_login: false,
             folders: desktop::downloads().into_iter().collect(),
             trash: true,
             start: true,
