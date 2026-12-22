@@ -73,6 +73,7 @@ $settings = "$env:APPDATA/lowdock/dock.json"
         @{ name = "File Explorer"; path = "C:\Windows\explorer.exe" }, @{ name = "Notepad"; path = "C:\Windows\System32\notepad.exe" },
         @{ name = "Command Prompt"; path = "C:\Windows\System32\cmd.exe" }, @{ name = "Registry Editor"; path = "C:\Windows\regedit.exe" })
     folders = @($files)
+    askedLogin = $true # the question has a part of its own below
     updates = $false # a newer version would add a row to the menus
     # The terminal this runs in, so that icons are where they are expected
     ignored = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path } | ForEach-Object { $_.Path.ToLower() } | Select-Object -Unique)
@@ -353,6 +354,26 @@ foreach ($hide in $true, $false) {
     if (-not $hide) { Expect "it's back when that ends ($what)" (Out) }
     Stop-Process $dock; Wait-A 1.5
 }
+
+# Whether to start with Windows is asked until it's answered, and that follows the program when it moves
+$run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"
+function At-Login { (Get-ItemProperty $run -ErrorAction SilentlyContinue).lowdock }
+function Ask-Again { $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $true; $j.askedLogin = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings }
+function Answered { (Get-Content $settings | ConvertFrom-Json).askedLogin }
+function Answer($up) { $k = Box; At ([int]($k.X + $k.W / 2)) ([int]($k.Y + 4 - 0.6 * $k.Icon - $up)); Picture "l-$up"; [W]::Click($false); Wait-A 1.2 }
+Ask-Again; Away; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5; Picture "l-asks"
+[W]::Key(0x1B); Wait-A 0.8; Expect "closing the question is no answer" (-not (Answered) -and -not (At-Login))
+Stop-Process $dock; Wait-A 1.5; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
+Answer 21; Expect "Not Now is kept, and it doesn't start with Windows" ((Answered) -and -not (At-Login))
+Away; Stop-Process $dock; Wait-A 1.5; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5; Picture "l-quiet"
+Answer 51; Expect "it isn't asked again" (-not (At-Login))
+Stop-Process $dock; Wait-A 1.5; Ask-Again; Away; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
+Answer 51; "login: $(At-Login)"; Expect "Yes has it start with Windows" ((Answered) -and (At-Login) -like '"*release\lowdock.exe" --login')
+Stop-Process $dock; Wait-A 1.5
+New-Item -ItemType Directory -Force "$env:TEMP/moved" | Out-Null; Copy-Item target/release/lowdock.exe "$env:TEMP/moved/lowdock.exe"
+$dock = Start-Process "$env:TEMP/moved/lowdock.exe" -PassThru; Wait-A 4; "login: $(At-Login)"
+Expect "that follows the program to another folder" ((At-Login) -like '"*moved\lowdock.exe" --login')
+Stop-Process $dock; Wait-A 1.5; Remove-ItemProperty $run lowdock -ErrorAction SilentlyContinue
 
 # Windows itself may have something to say on a new computer
 Get-Process SystemProperties*, systempropertiesperformance -ErrorAction SilentlyContinue | Stop-Process
