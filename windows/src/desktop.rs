@@ -6,7 +6,6 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
         Storage::FileSystem::WIN32_FIND_DATAW,
         System::{Com::*, DataExchange::*, Memory::*, Registry::*, Threading::*},
         UI::{Shell::PropertiesSystem::*, Shell::*, WindowsAndMessaging::*},
@@ -707,41 +706,6 @@ pub fn thumbnail(path: &str, size: i32) -> Option<Picture> {
         let p = from_bitmap(bitmap);
         let _ = DeleteObject(bitmap.into());
         p
-    }
-}
-
-/// A window as it looks now, even with others over it
-pub fn picture_window(h: isize, most: usize) -> Option<Picture> {
-    let h = HWND(h as *mut c_void);
-    unsafe {
-        if IsIconic(h).as_bool() {
-            return None;
-        }
-        let (mut all, seen) = (RECT::default(), bounds(h));
-        GetWindowRect(h, &mut all).ok()?;
-        let (w, hh) = ((all.right - all.left).clamp(1, 8000), (all.bottom - all.top).clamp(1, 8000));
-        let mut sheet = Sheet::new(w as usize, hh as usize).ok()?;
-        const EVERYTHING: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2); // what is drawn by the graphics card too
-        if !PrintWindow(h, sheet.dc, EVERYTHING).as_bool() {
-            return None;
-        }
-        // Without the invisible border
-        let (x, y) = ((seen.left - all.left).max(0) as usize, (seen.top - all.top).max(0) as usize);
-        let (cw, ch) = (((seen.right - seen.left) as usize).min(sheet.w - x), ((seen.bottom - seen.top) as usize).min(sheet.h - y));
-        if cw < 2 || ch < 2 {
-            return None;
-        }
-        let mut p = Picture::new(cw, ch);
-        let sw = sheet.w;
-        let from = sheet.pixels();
-        for j in 0..ch {
-            p.px[j * cw..(j + 1) * cw].copy_from_slice(&from[(y + j) * sw + x..(y + j) * sw + x + cw]);
-        }
-        p.px.iter_mut().for_each(|c| c[3] = 255);
-        while p.w > most * 2 {
-            p = p.halved();
-        }
-        Some(p)
     }
 }
 

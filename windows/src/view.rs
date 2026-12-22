@@ -202,6 +202,7 @@ impl Dock {
     pub fn draw(&mut self) {
         self.dirty = false;
         self.bars_at = None;
+        self.views.places.clear();
         let Some(mut sheet) = self.sheet.take() else { return };
         let (w, h) = (sheet.w, sheet.h);
         let was = sheet.used;
@@ -523,75 +524,87 @@ impl Dock {
                 let windows: Vec<Window> = self.items.iter().find(|i| i.key() == *key).map(|i| i.windows.clone()).unwrap_or_default();
                 let room = if self.sideways() { c.w as f32 - self.margin() - self.pill_height() - self.icon() * (self.config.scale() - 1.0) - 20.0 * s } else { c.w as f32 } - 12.0 * s;
                 let windows: Vec<Window> = windows.into_iter().take(((room / (176.0 * s)) as usize).max(1)).collect();
-                let most = (340.0 * s).min(room / windows.len().max(1) as f32 - 16.0 * s);
-                let high = most * 0.6;
-                let pictures = self.pictures.now.lock().unwrap().clone();
+                let most = (340.0 * s).min(room / windows.len().max(1) as f32 - 20.0 * s);
+                let high = (most * 0.5625).round();
                 let cards: Vec<_> = windows
                     .into_iter()
                     .map(|w| {
-                        let p = pictures.get(&w.handle).cloned();
-                        let ratio = p.as_ref().map_or(1.7, |p| p.w as f32 / p.h as f32);
+                        let size = self.views.size(self.hwnd, w.handle);
+                        let ratio = size.map_or(16.0 / 9.0, |z| z.0 / z.1);
                         let wide = most.min(high * ratio);
-                        (w, p, wide, wide / ratio, wide.max(150.0 * s) + 16.0 * s)
+                        (w, size.is_some(), wide, wide / ratio, wide.max(150.0 * s) + 20.0 * s)
                     })
                     .collect();
-                let across = cards.iter().map(|k| k.4).sum::<f32>() + 12.0 * s;
-                // Its controls, if it plays something
+                // What it plays, and the buttons for it
                 let player = self.media_of(key);
-                let r = self.popup_at(across, high + if player.is_some() { 92.0 } else { 56.0 } * s, foot, *along);
+                let cards_wide = cards.iter().map(|k| k.4).sum::<f32>();
+                let across = if player.is_some() { cards_wide.max(300.0 * s) } else { cards_wide } + 8.0 * s;
+                let r = self.popup_at(across, high + if player.is_some() { 104.0 } else { 52.0 } * s, foot, *along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
-                let mut x = r.x + 6.0 * s;
-                for (w, p, wide, tall, all) in cards {
-                    let at = Rect::new(x, r.y + 6.0 * s, all, high + 44.0 * s);
+                let icon = self.items.iter().find(|i| i.key() == *key).cloned().and_then(|i| self.picture_of(&i));
+                let mut x = r.x + (r.w - cards_wide) / 2.0;
+                for (w, seen, wide, tall, all) in cards {
+                    let at = Rect::new(x, r.y + 4.0 * s, all, high + 44.0 * s);
                     let over = self.over(&at);
                     if over {
-                        c.round(at, 10.0 * s, t.text.alpha(0.12));
+                        c.round(at, 11.0 * s, t.text.alpha(0.1));
                     }
-                    let thumb = Rect::new(at.x + (all - wide) / 2.0, at.y + 8.0 * s + (high - tall) / 2.0, wide, tall);
-                    match &p {
-                        Some(p) => c.framed(p, thumb, 8.0 * s, 1.0),
-                        None => {
-                            c.round(thumb, 8.0 * s, t.surface);
-                            let item = self.items.iter().find(|i| i.windows.iter().any(|o| o.handle == w.handle)).cloned();
-                            if let Some(p) = item.and_then(|i| self.picture_of(&i)) {
-                                c.picture(&p, Rect::new(thumb.x + wide / 2.0 - 24.0 * s, thumb.y + tall / 2.0 - 24.0 * s, 48.0 * s, 48.0 * s), 1.0);
-                            }
+                    // Its name above, with the button that closes it
+                    let line = at.y + 17.0 * s;
+                    let mut from = at.x + 11.0 * s;
+                    if let Some(p) = &icon {
+                        c.picture(p, Rect::new(from, line - 9.0 * s, 18.0 * s, 18.0 * s), 1.0);
+                        from += 25.0 * s;
+                    }
+                    self.say(c, &w.title, from, line, 12.5, 500, t.text, at.x + all - from - if over { 36.0 } else { 12.0 } * s, Side::Left);
+                    hits.push((at, Do::Go(w.clone())));
+                    let thumb = Rect::new(at.x + (all - wide) / 2.0, at.y + 34.0 * s + (high - tall) / 2.0, wide, tall);
+                    if seen {
+                        self.views.places.push((w.handle, thumb));
+                    } else {
+                        c.round(thumb, 8.0 * s, t.surface);
+                        if let Some(p) = &icon {
+                            c.picture(p, Rect::new(thumb.x + wide / 2.0 - 24.0 * s, thumb.y + tall / 2.0 - 24.0 * s, 48.0 * s, 48.0 * s), 1.0);
                         }
                     }
-                    c.outline(thumb, 8.0 * s, 1.0, t.line);
-                    self.say(c, &w.title, at.x + all / 2.0, at.y + high + 25.0 * s, 13.0, 400, t.text, all - 20.0 * s, Side::Middle);
-                    hits.push((at, Do::Go(w.clone())));
                     if over {
-                        let x = Rect::new(thumb.x + wide - 28.0 * s, thumb.y + 6.0 * s, 22.0 * s, 22.0 * s);
-                        let on = self.over(&x);
-                        c.round(x, 11.0 * s, if on { t.badge } else { t.raised });
-                        c.outline(x, 11.0 * s, 1.0, t.line);
-                        cross(c, x, 4.0 * s, 1.6 * s, if on { Colour::hex(0xffffff) } else { t.text });
-                        hits.push((x, Do::Close(w)));
+                        let b = Rect::new(at.x + all - 32.0 * s, line - 11.0 * s, 24.0 * s, 22.0 * s);
+                        let on = self.over(&b);
+                        if on {
+                            c.round(b, 7.0 * s, t.badge);
+                        }
+                        cross(c, b, 4.0 * s, 1.5 * s, if on { Colour::hex(0xffffff) } else { t.text });
+                        hits.push((b, Do::Close(w)));
                     }
                     x += all;
                 }
                 if let Some(p) = player {
-                    let shown: Vec<usize> = (0..3).filter(|k| *k == 1 || p.can[*k]).collect();
-                    let wide = shown.len() as f32 * 36.0 * s;
-                    let free = r.w - 32.0 * s - wide;
-                    let bars = if self.config.visualizer { (free - 10.0 * s).min(130.0 * s) } else { 0.0 };
-                    let y = r.y + high + 53.0 * s;
-                    // The bars and the buttons together, in the middle. They stay where they are when it is paused,
-                    // so that the same place starts it again.
-                    let mut x = r.x + (r.w - wide - if bars > 0.0 { bars + 10.0 * s } else { 0.0 }) / 2.0;
-                    if bars > 0.0 {
-                        let at = Rect::new(x, y - 1.0 * s, bars, 21.0 * s);
-                        if p.playing { self.wave(c, at, t) } else { self.paint_bars(c, &at, &Default::default(), t.muted) }
-                        x += bars + 10.0 * s;
+                    let middle = r.y + high + 76.0 * s;
+                    c.round(Rect::new(r.x + 14.0 * s, r.y + high + 50.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
+                    let mut from = r.x + 14.0 * s;
+                    if let Some(a) = &p.art {
+                        c.framed(a, Rect::new(from, middle - 18.0 * s, 36.0 * s, 36.0 * s), 6.0 * s, 1.0);
+                        from += 46.0 * s;
                     }
-                    for k in shown {
-                        let b = Rect::new(x, y, 34.0 * s, 28.0 * s);
+                    // At the right, where they stay when it is paused, so that the same place starts it again
+                    let mut to = r.x + r.w - 10.0 * s;
+                    for k in (0..3).rev().filter(|k| *k == 1 || p.can[*k]) {
+                        to -= 36.0 * s;
+                        let b = Rect::new(to, middle - 15.0 * s, 34.0 * s, 30.0 * s);
                         self.control(c, b, k, p.playing, p.can[k], t);
                         if p.can[k] {
                             hits.push((b, Do::Play(p.app.clone(), k)));
                         }
-                        x += 36.0 * s;
+                    }
+                    if p.playing && self.config.visualizer {
+                        to -= 60.0 * s;
+                        self.wave(c, Rect::new(to, middle - 10.0 * s, 52.0 * s, 20.0 * s), t);
+                    }
+                    let most = to - from - 8.0 * s;
+                    let two = !p.artist.is_empty();
+                    self.say(c, &p.title, from, middle - if two { 8.0 * s } else { 0.0 }, 12.5, 600, t.text, most, Side::Left);
+                    if two {
+                        self.say(c, &p.artist, from, middle + 9.0 * s, 11.5, 400, t.muted, most, Side::Left);
                     }
                 }
                 r

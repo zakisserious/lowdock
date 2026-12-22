@@ -36,6 +36,7 @@ mod wave;
 mod search;
 mod settings;
 mod sites;
+mod thumbs;
 
 fn main() {
     #[cfg(windows)]

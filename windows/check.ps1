@@ -385,8 +385,8 @@ $play = Start-Process $shell -ArgumentList "-NoProfile", "-STA", "-ExecutionPoli
 Wait-A 5; "player: $(Get-Content $said)"
 $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
 function Said { "$(Get-Content $said -ErrorAction SilentlyContinue)" }
-function Open-Preview { $p = Spot 0; At $p[0] $p[1]; Wait-A 1.5; $script:px = $p[0]; $script:py = [int]((Box).Y + 4 - 0.6 * (Box).Icon - 16); At $px ($py - 50) }
-function Press-It($along, $name) { At ($px + 69 + $along) $py; Picture "m-$name"; [W]::Click($false); Wait-A 1.5; $now = Said; Write-Host "media: $name, $now"; $now }
+function Open-Preview { $p = Spot 0; At $p[0] $p[1]; Wait-A 1.5; $script:px = [Math]::Max(188, $p[0]) + 116; $script:py = [int]((Box).Y + 4 - 0.6 * (Box).Icon - 28 - 6); At $px ($py - 70) }
+function Press-It($along, $name) { At ($px + $along) $py; Picture "m-$name"; [W]::Click($false); Wait-A 1.5; $now = Said; Write-Host "media: $name, $now"; $now }
 Open-Preview; Picture "m-preview"
 Expect "the preview's button pauses" ((Press-It 0 "pause")[-1] -eq "Paused 0")
 Expect "and in the same place plays it again" ((Press-It 0 "play")[-1] -eq "Playing 0")

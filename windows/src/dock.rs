@@ -29,7 +29,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, channel},
     },
     time::{Duration, Instant},
 };
@@ -280,55 +280,6 @@ impl Room {
     }
 }
 
-/// Pictures windows for the previews, on a thread of its own, as a stuck window would hold it up
-pub struct Pictures {
-    pub now: Arc<Mutex<HashMap<isize, Arc<Picture>>>>,
-    /// Whether one looks different from before
-    fresh: Arc<AtomicBool>,
-    want: Sender<(Vec<isize>, usize)>,
-}
-
-impl Pictures {
-    fn start() -> Self {
-        let now: Arc<Mutex<HashMap<isize, Arc<Picture>>>> = Arc::default();
-        let (want, wanted) = channel::<(Vec<isize>, usize)>();
-        let fresh = Arc::new(AtomicBool::new(false));
-        let (out, new) = (now.clone(), fresh.clone());
-        std::thread::spawn(move || {
-            let mut list = (Vec::new(), 0);
-            // Taking them is most of the work, so less often while they stay the same
-            let mut still = 0;
-            loop {
-                let wait = if list.0.is_empty() { Duration::from_secs(3600) } else { Duration::from_millis(160 << still.min(2)) };
-                match wanted.recv_timeout(wait) {
-                    Ok(l) => (list, still) = (l, 0),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(_) => return,
-                }
-                while let Ok(l) = wanted.try_recv() {
-                    list = l;
-                }
-                still += 1;
-                for h in &list.0 {
-                    if let Some(p) = desktop::picture_window(*h, list.1) {
-                        let mut all = out.lock().unwrap();
-                        if all.get(h).is_none_or(|o| (o.w, o.h) != (p.w, p.h) || o.px != p.px) {
-                            all.insert(*h, Arc::new(p));
-                            drop(all);
-                            new.store(true, Ordering::Relaxed);
-                            still = 0;
-                        }
-                    }
-                }
-                if list.0.is_empty() {
-                    out.lock().unwrap().clear();
-                }
-            }
-        });
-        Self { now, fresh, want }
-    }
-}
-
 pub struct Panel {
     hwnd: HWND,
     sheet: Sheet,
@@ -385,7 +336,7 @@ pub struct Dock {
 
     media: Media,
     sounds: Sounds,
-    pub pictures: Pictures,
+    pub views: crate::thumbs::Thumbs,
     taskbar: Taskbar,
     tray: Option<Tray>,
     pub status: Status,
@@ -709,8 +660,8 @@ impl Dock {
 
     fn hide_from_pictures(&self, yes: bool) {
         unsafe {
-            for h in &self.all {
-                let _ = SetWindowDisplayAffinity(*h, if yes { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+            for h in self.all.iter().copied().chain(self.views.windows()) {
+                let _ = SetWindowDisplayAffinity(h, if yes { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
             }
         }
     }
@@ -1013,7 +964,7 @@ impl Dock {
             self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
-            let _ = self.pictures.want.send((Vec::new(), 0));
+            self.views.clear();
             self.dirty = true;
         }
     }
@@ -1447,8 +1398,6 @@ impl Dock {
         }
         self.close_popup();
         if let Some(i) = self.items.iter().position(|i| !wanted.is_empty() && i.key() == wanted) {
-            let handles = self.items[i].windows.iter().map(|w| w.handle).collect();
-            let _ = self.pictures.want.send((handles, (340.0 * self.scale) as usize));
             self.popup = Popup::Preview { key: wanted, along: self.middle(i) };
             self.dirty = true;
         }
@@ -1528,7 +1477,7 @@ impl Dock {
                 self.moved = Instant::now();
                 // Only when a mark would look different: something plays most of the time
                 let marks = self.marks();
-                if self.pictures.fresh.swap(false, Ordering::Relaxed) || marks != self.marks {
+                if marks != self.marks {
                     self.marks = marks;
                     self.dirty = true;
                 }
@@ -1546,6 +1495,9 @@ impl Dock {
             }
             if self.dirty {
                 self.draw();
+                if self.views.place(self.at) && self.live() {
+                    self.hide_from_pictures(true);
+                }
                 // It keeps out of the dock's way, so it moves when the dock grows, not once the pointer gets there
                 let r = self.resting();
                 let grown = self.status.beside != (r.x, r.w, r.h);
@@ -3161,7 +3113,7 @@ pub fn run() -> Result<()> {
             start_apps: args.iter().any(|a| a == "--login"),
             media: Media::start(),
             sounds: Sounds::start(),
-            pictures: Pictures::start(),
+            views: Default::default(),
             taskbar: Taskbar::new(),
             tray: None,
             status: Status::new(status),
