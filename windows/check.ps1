@@ -246,7 +246,7 @@ foreach ($s in 1.0, 1.5) {
     $j | Add-Member -Force pinned @($apps | ForEach-Object { @{ name = (Split-Path $_ -LeafBase); path = "C:\Windows\$_" } })
     $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
     $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
-    Start-Process notepad; Start-Process regedit; Wait-A 2.5
+    Start-Process regedit; Wait-A 1.5; Start-Process notepad; Wait-A 2
     # Notepad last, so that it's in front: a click on the app in front puts it away
     foreach ($p in "regedit", "notepad") { Get-Process $p | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) } }; Wait-A 1
     foreach ($edge in "bottom", "left", "right") {
