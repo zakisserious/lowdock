@@ -1736,7 +1736,12 @@ ShellRoot {
         // An app was just chosen. No window can be given the keyboard while the dock holds it, and a dock that
         // stays out would go on holding it, so it lets go until the pointer has been away.
         property bool chosen: false
-        onHoveringChanged: if (!hovering && !focusTimer.running) chosen = false
+
+        Timer {
+            interval: 400 // longer than it takes to get to the window
+            running: win.chosen && !win.hovering
+            onTriggered: win.chosen = false
+        }
 
         Timer {
             interval: win.listening ? 1 : 150
