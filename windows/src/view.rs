@@ -96,6 +96,7 @@ impl Dock {
         match kind {
             Kind::Timer(_) => dial(c, at, 1.0, t),
             Kind::Do(_) => power(c, at, t),
+            Kind::Setting(_) => self.gear(c, at, t),
             Kind::Answer(_) => {
                 c.round(at.grown(-2.0 * self.scale), at.w * 0.24, t.accent);
                 let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
@@ -103,6 +104,11 @@ impl Dock {
             }
             _ => magnifier(c, at, t.muted),
         }
+    }
+
+    fn gear(&mut self, c: &mut Canvas, at: Rect, t: &Theme) {
+        c.round(at.grown(-2.0 * self.scale), at.w * 0.24, t.text.alpha(0.12));
+        self.glyph(c, '\u{e713}', at.x + at.w / 2.0, at.y + at.h / 2.0, at.w * 0.52 / self.scale, t.text);
     }
 
     pub fn say(&mut self, c: &mut Canvas, s: &str, x: f32, y: f32, size: f32, weight: i32, colour: Colour, most: f32, side: Side) -> f32 {
@@ -312,6 +318,7 @@ impl Dock {
                 }
             }
             Kind::Do(_) => power(c, at, t),
+            Kind::Setting(_) => self.gear(c, at, t),
             Kind::Answer(_) => {
                 c.round(at.grown(-3.0 * s), size * 0.24, t.accent);
                 let ink = self.words.get("=", icon * 0.9, 600);

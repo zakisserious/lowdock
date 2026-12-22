@@ -796,7 +796,13 @@ pub fn decode(bytes: &[u8]) -> Option<Picture> {
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let stream = SHCreateMemStream(Some(bytes))?;
         let decoder = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
-        let frame = decoder.GetFrame(0).ok()?;
+        // An icon file has the same one in many sizes
+        let size = |f: &IWICBitmapFrameDecode| {
+            let (mut w, mut h) = (0, 0);
+            f.GetSize(&mut w, &mut h).map_or(0, |_| w as u64 * h as u64)
+        };
+        let frames = (0..decoder.GetFrameCount().ok()?.min(64)).filter_map(|i| decoder.GetFrame(i).ok());
+        let frame = frames.reduce(|a, b| if size(&b) > size(&a) { b } else { a })?;
         let as_bgra = wic.CreateFormatConverter().ok()?;
         as_bgra.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
         let (mut w, mut h) = (0, 0);

@@ -369,7 +369,7 @@ $list = New-Object Windows.Media.Playback.MediaPlaybackList
 $add = [Collections.Generic.ICollection[Windows.Media.Playback.MediaPlaybackItem]].GetMethod("Add")
 foreach ($n in "One", "Two", "Three") {
     $i = New-Object Windows.Media.Playback.MediaPlaybackItem ([Windows.Media.Core.MediaSource]::CreateFromUri([Uri]("file:///" + "$env:TEMP/tune.wav".Replace("\", "/"))))
-    $p = $i.GetDisplayProperties(); $p.Type = "Music"; $p.MusicProperties.Title = "Song $n"; $i.ApplyDisplayProperties($p); [void]$add.Invoke($list.Items, @($i))
+    $p = $i.GetDisplayProperties(); $p.Type = "Music"; $p.MusicProperties.Title = "Song $n"; $i.ApplyDisplayProperties($p); [void]$add.Invoke($list.Items, @($i.PSObject.BaseObject))
 }
 $player = New-Object Windows.Media.Playback.MediaPlayer; $player.Source = $list; $player.Play()
 $f = New-Object Windows.Forms.Form; $f.Text = "Test player"; $f.StartPosition = "Manual"; $f.Left = 200; $f.Top = 60; $f.Width = 640; $f.Height = 360; $f.BackColor = "MidnightBlue"
@@ -378,7 +378,7 @@ $t = New-Object Windows.Forms.Timer; $t.Interval = 200; $t.add_Tick({ "$($player
 '@ | Set-Content "$env:TEMP/player.ps1"
 $shell = "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 $before = Get-Content $settings -Raw
-$j = $before | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j.pinned = @([pscustomobject]@{ name = "Test player"; path = $shell }) + @($j.pinned); $j.ignored = @($j.ignored | Where-Object { $_ -ne $shell.ToLower() })
+$j = $before | ConvertFrom-Json; $j | Add-Member -Force position "bottom"; $j | Add-Member -Force autoHide $false; $j.pinned = @([pscustomobject]@{ name = "Test player"; path = $shell }) + @($j.pinned); $j.ignored = @($j.ignored | Where-Object { $_ -ne $shell.ToLower() })
 $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 $s = 1
 $play = Start-Process $shell -ArgumentList "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "$env:TEMP\player.ps1" -PassThru
@@ -393,6 +393,18 @@ Expect "and in the same place plays it again" ((Press-It 0 "play")[-1] -eq "Play
 Expect "the next" ((Press-It 36 "next")[-1] -eq "Playing 1")
 Expect "and the one before" ((Press-It -36 "back")[-1] -eq "Playing 0")
 Away; Stop-Process $dock, $play; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
+
+# A page of Windows' settings is found by typing, and a website on the dock gets its own icon
+$before = Get-Content $settings -Raw; $sites = "$env:APPDATA/lowdock/sites"; Remove-Item $sites -Recurse -ErrorAction SilentlyContinue
+$j = $before | ConvertFrom-Json; $j | Add-Member -Force position "bottom"; $j | Add-Member -Force autoHide $false; $j.pinned = @([pscustomobject]@{ name = "en.wikipedia.org"; path = "https://en.wikipedia.org" }) + @($j.pinned)
+$j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$s = 1; $dock = Start-Process target/release/lowdock.exe -PassThru
+for ($i = 0; $i -lt 25 -and -not (Test-Path "$sites/en.wikipedia.org"); $i++) { Wait-A 1 }; Wait-A 1; Picture "o-site"
+Expect "a website's icon is fetched" ((Get-Item "$sites/en.wikipedia.org" -ErrorAction SilentlyContinue).Length -gt 1000)
+[W]::Key(0x5B); Wait-A 1; Send-Text "bluetooth"; Wait-A 1; Picture "o-bluetooth"
+[W]::Key(0x1B); Wait-A 0.6; [W]::Key(0x1B); Wait-A 0.6; [W]::Key(0x5B); Wait-A 1; Send-Text "event viewer"; Wait-A 1; Picture "o-events"; [W]::Key(0x0D); Wait-A 5; Picture "o-opened"
+Expect "a page of the settings opens from Start" ([bool](Get-Process mmc -ErrorAction SilentlyContinue))
+Get-Process mmc, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force; Away; Stop-Process $dock; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
 
 # Whether to start with Windows is asked until it's answered, and that follows the program when it moves
 $run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"

@@ -64,6 +64,8 @@ pub enum Kind {
     Countdown,
     /// One of search::ACTIONS
     Do(usize),
+    /// One of settings::PAGES
+    Setting(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -365,6 +367,8 @@ pub struct Dock {
     pub at_login: bool,
     /// Until when to wait with asking about that, if it's still to be asked
     ask_login: Option<Instant>,
+    /// Websites whose icon has been asked for
+    sites_asked: std::collections::HashSet<String>,
     start_apps: bool,
 
     media: Media,
@@ -868,6 +872,9 @@ impl Dock {
         self.pins.iter().for_each(|a| consider(a, true));
         self.installed.iter().for_each(|a| consider(a, false));
         self.items.iter().filter(|i| !i.pinned && !i.windows.is_empty()).for_each(|i| consider(&i.app, false));
+        if !self.adding {
+            found.extend(crate::settings::find(&wanted).into_iter().map(|(score, n)| (score, Item::plain(Kind::Setting(n), crate::settings::PAGES[n].0))));
+        }
         found.sort_by_key(|(s, i)| (u32::MAX - s, i.app.name.to_lowercase()));
         let mut items: Vec<Item> = Vec::new();
         let q = self.query.trim();
@@ -930,6 +937,19 @@ impl Dock {
             return p.clone();
         }
         let full = self.bin_full;
+        let site = if item.kind == Kind::App { crate::sites::address(&key) } else { None };
+        if let Some(address) = site {
+            match crate::sites::known(&address) {
+                crate::sites::Known::Icon(p) => {
+                    let p = Some(Rc::new(p.fitted(size)));
+                    self.icons.insert(sized, p.clone());
+                    return p;
+                }
+                // Once, while the dock runs. Until it's there, and if there is none, it's the browser's.
+                crate::sites::Known::No if self.sites_asked.insert(address.clone()) => crate::sites::ask(&address),
+                _ => {}
+            }
+        }
         let raw = if item.kind == Kind::Bin { desktop::bin(full) } else { desktop::icon(&key, 256).or_else(|| desktop::icon(&item.app.program, 256)) };
         let p = raw.map(|p| Rc::new(p.trimmed().fitted(size)));
         self.icons.insert(sized, p.clone());
@@ -1700,6 +1720,7 @@ impl Dock {
                 }
                 desktop::power(*n);
             }
+            Kind::Setting(n) => desktop::open(&crate::settings::path(*n)),
             Kind::Drive => desktop::open(&item.app.path),
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
@@ -1891,8 +1912,8 @@ impl Dock {
             if c.replace_taskbar {
                 m.extend([row("Start", Act::Start), row("Quick Settings", Act::QuickSettings), row("Notifications and Calendar", Act::Notifications), gap()]);
             }
-            if let Some(v) = self.updates.version() {
-                m.extend([row(format!("Get lowdock {v}\u{2026}"), Act::Update), gap()]);
+            if let Some(label) = self.updates.label() {
+                m.extend([row(label, Act::Update), gap()]);
             }
             m.push(row("Quit lowdock", Act::Leave));
             return m;
@@ -1931,7 +1952,7 @@ impl Dock {
                 ]
             }
             Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
-            Kind::Timer(_) | Kind::Do(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
+            Kind::Timer(_) | Kind::Do(_) | Kind::Setting(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
             Kind::Drive => vec![
                 row("Open", Act::Activate(i.unwrap_or(0))),
                 row("Eject", Act::Eject(item.app.path.clone())),
@@ -2071,7 +2092,7 @@ impl Dock {
             Act::QuickSettings => taskbar::windows_key(Some(VK_A)),
             Act::Notifications => taskbar::windows_key(Some(VK_N)),
             Act::OpenBin => desktop::open("shell:RecycleBinFolder"),
-            Act::Update => self.updates.open(),
+            Act::Update => self.updates.go(),
             Act::Empty => unsafe {
                 let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION);
             },
@@ -2390,7 +2411,7 @@ impl Dock {
             Do::Letter(n) => self.jump_in_start(n),
             Do::Update => {
                 self.hide();
-                self.updates.open();
+                self.updates.go();
             }
             Do::Place(i) => self.open_place(i),
             Do::PcSettings => {
@@ -2873,6 +2894,13 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(|d| match w.0 {
                 0 => d.open_settings(),
                 3 => d.toggle_start(true),
+                // An update has come to nothing. With one that works the dock is restarted.
+                5 => d.updates.state = crate::updates::State::Failed,
+                // A website's icon has come
+                4 => {
+                    d.icons.clear();
+                    d.dirty = true;
+                }
                 1 => {
                     if d.keys { d.leave() } else { d.start_keys() }
                 }
@@ -2967,6 +2995,27 @@ pub fn run() -> Result<()> {
                 crate::apps::save_icons(args.get(2).and_then(|n| n.parse().ok()).unwrap_or(42).clamp(16, 256));
             }
             "newest" => crate::updates::ask(),
+            "site" => {
+                let _ = unsafe { OleInitialize(None) };
+                if args.get(2).is_some_and(|a| crate::sites::fetch(a)) {
+                    tell(TOLD, 4, 0);
+                }
+            }
+            "update" => {
+                // The dock that is open may be another copy
+                let mine = || {
+                    let mut pid = 0;
+                    unsafe { GetWindowThreadProcessId(there()?, Some(&mut pid)) };
+                    let exe = std::env::current_exe().ok()?.to_string_lossy().to_lowercase();
+                    Some(sound::program(pid)? == exe)
+                };
+                let (mine, exe) = (mine() == Some(true), std::env::current_exe());
+                if !crate::updates::update() {
+                    tell(TOLD, 5, 0);
+                } else if let Ok(exe) = exe.as_ref().map_err(|_| ()).and_then(|e| if mine { Ok(e) } else { Err(()) }) {
+                    let _ = std::process::Command::new(exe).arg("restart").spawn();
+                }
+            }
             "settings" => tell(TOLD, 0, 0),
             "keys" => tell(TOLD, 1, 0),
             "menu" => tell(TOLD, 3, 0),
@@ -3056,6 +3105,7 @@ pub fn run() -> Result<()> {
         }
         let mut dock = Dock {
             hwnd,
+            sites_asked: Default::default(),
             ask_login: (!at_login && !config.asked_login).then_some(now + Duration::from_secs(2)),
             config,
             wave: None,

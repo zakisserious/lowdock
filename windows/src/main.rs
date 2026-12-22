@@ -34,6 +34,8 @@ mod updates;
 mod view;
 mod wave;
 mod search;
+mod settings;
+mod sites;
 
 fn main() {
     #[cfg(windows)]
