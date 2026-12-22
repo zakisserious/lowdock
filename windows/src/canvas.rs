@@ -116,6 +116,31 @@ impl Picture {
         out
     }
 
+    /// Without the empty space around a small icon in the middle of a big picture. Windows draws a thin
+    /// frame around those, which goes too.
+    pub fn trimmed(self) -> Self {
+        let (w, h) = (self.w as i32, self.h as i32);
+        let frame = (w / 40).max(2);
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        for y in frame..h - frame {
+            for x in frame..w - frame {
+                if self.px[(y * w + x) as usize][3] > 16 {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                }
+            }
+        }
+        let (tw, th) = (x1 - x0, y1 - y0);
+        if tw <= 0 || th <= 0 || tw.max(th) * 2 > w.max(h) {
+            return self;
+        }
+        let mut out = Self::new(tw as usize, th as usize);
+        for y in 0..th {
+            let from = ((y0 + y) * w + x0) as usize;
+            out.px[(y * tw) as usize..((y + 1) * tw) as usize].copy_from_slice(&self.px[from..from + tw as usize]);
+        }
+        out
+    }
+
     /// Half the size
     pub fn halved(&self) -> Self {
         let (w, h) = ((self.w / 2).max(1), (self.h / 2).max(1));
@@ -366,6 +391,19 @@ mod tests {
         let f = p.fitted(50);
         assert_eq!(f.px[0], [0; 4]);
         assert!(f.px[25 * 50 + 25][3] > 250);
+    }
+
+    #[test]
+    fn trimming_only_small_icons() {
+        let mut p = Picture::new(256, 256);
+        (0..256).for_each(|i| p.px[i] = [255; 4]); // the frame
+        for y in 112..144 {
+            (112..144).for_each(|x| p.px[y * 256 + x] = [255; 4]);
+        }
+        let t = p.trimmed();
+        assert_eq!((t.w, t.h), (32, 32));
+        let full = Picture { w: 64, h: 64, px: vec![[255; 4]; 4096] };
+        assert_eq!(full.trimmed().w, 64);
     }
 
     #[test]

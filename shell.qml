@@ -27,7 +27,7 @@ ShellRoot {
     property var badges: ({}) // app id -> unread count
     // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
     // active, so keep to the last one meanwhile.
-    readonly property var activeWindow: desk.activeWindow ?? (keys || settingsOpen || win.listening ? lastActive : null)
+    readonly property var activeWindow: desk.activeWindow ?? (win.typing || giveBack.running ? lastActive : null)
     property var lastActive: null
     readonly property string home: Quickshell.env("HOME")
     readonly property string configDir: `${Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"}/lowdock`
@@ -40,7 +40,7 @@ ShellRoot {
         target: root.desk
 
         function onActiveWindowChanged(): void {
-            if (root.desk.activeWindow || !root.keys && !root.settingsOpen && !win.listening)
+            if (root.desk.activeWindow || !win.typing && !giveBack.running)
                 root.lastActive = root.desk.activeWindow;
         }
     }
@@ -1643,6 +1643,20 @@ ShellRoot {
             interval: win.listening ? 1 : 150
             running: win.listening !== (config.typeOver && win.hovering && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.settingsOpen)
             onTriggered: win.listening = !win.listening
+        }
+
+        // Not every desktop gives the keyboard back to the window that had it
+        readonly property bool typing: listening || root.keys || root.settingsOpen
+        onTypingChanged: typing ? giveBack.stop() : giveBack.restart()
+
+        Timer {
+            id: giveBack
+
+            interval: 120
+            onTriggered: {
+                if (!root.desk.activeWindow && root.launching === "" && !focusTimer.running && root.desk.windows.includes(root.lastActive) && !root.isHidden(root.lastActive))
+                    root.lastActive.activate();
+            }
         }
 
         function heard(event: var): void {

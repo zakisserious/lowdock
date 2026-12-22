@@ -623,7 +623,7 @@ impl Dock {
         let size = (self.icon() * self.config.scale()).ceil() as usize;
         let full = self.bin_full;
         let raw = if item.kind == Kind::Bin { desktop::bin(full) } else { desktop::icon(&key, 256).or_else(|| desktop::icon(&item.app.program, 256)) };
-        let p = raw.map(|p| Rc::new(p.fitted(size)));
+        let p = raw.map(|p| Rc::new(p.trimmed().fitted(size)));
         self.icons.insert(key, p.clone());
         p
     }
