@@ -14,6 +14,9 @@ public static class W {
     [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
     public struct R { public int L, T, Rt, B; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+    public struct P { public int X, Y; }
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+    public static IntPtr Under(int x, int y) { P p; p.X = x; p.Y = y; return WindowFromPoint(p); }
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint k, out byte a, out uint f);
@@ -152,6 +155,26 @@ Expect "a tray icon can be clicked" $script:clicked
 # On the left, always out
 Stop-Process $dock; Wait-A 2
 Expect "the taskbar is back after a crash" (Taskbar-Shown)
+
+# A maximised window fills the screen now that the taskbar is away, and isn't a fullscreen one
+function Dock-At($x, $y) { $d = [W]::FindWindow("lowdock", "lowdock"); [W]::IsWindowVisible($d) -and [W]::Under($x, $y) -eq $d }
+function Maximised { Start-Process notepad; Wait-A 2; Get-Process notepad | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) }; Wait-A 1.5 }
+$dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3; Maximised
+Expect "the dock hides from a maximised window" (-not (Dock-At (Icon 1) $y))
+At (Icon 1) ($b.Height - 1); Wait-A 0.6
+Expect "the edge brings it over a maximised window" (Dock-At (Icon 1) $y)
+At 20 200; Wait-A 1; Get-Process notepad | Stop-Process; Stop-Process $dock; Wait-A 1.5
+$j = Get-Content $settings | ConvertFrom-Json
+$j | Add-Member -Force autoHide $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3; Maximised
+$n = New-Object W+R; [void][W]::GetWindowRect((Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle, [ref]$n)
+Expect "a maximised window has the whole screen with hiding off ($($n.B) of $($b.Height))" ($n.B -ge $b.Height)
+Expect "the dock stays over it" (Dock-At (Icon 1) $y)
+$dead = @(($b.Height - 80), ($b.Height - 60), ($b.Height - 20), ($b.Height - 10), ($b.Height - 4), ($b.Height - 1)) | Where-Object { -not (Dock-At (Icon 1) $_) }
+Expect "all of it can be touched, down to the edge (dead: $dead)" (-not $dead)
+Picture "9-maximised"
+Get-Process notepad | Stop-Process; Stop-Process $dock; Wait-A 1.5
+
 $j = Get-Content $settings | ConvertFrom-Json
 $j | Add-Member -Force position "left"; $j | Add-Member -Force autoHide $false
 $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
