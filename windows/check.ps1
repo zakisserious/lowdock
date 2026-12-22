@@ -31,6 +31,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint k, out byte a, out uint f);
     public static bool Seen(IntPtr h) { uint k, f; byte a; if (!IsWindowVisible(h)) return false; return !(GetLayeredWindowAttributes(h, out k, out a, out f) && (f & 2) != 0 && a == 0); }
     public static void Click(bool right) { mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero); }
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool draw);
     public static void Middle() { mouse_event(32u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(64u, 0, 0, 0, UIntPtr.Zero); }
     public static void Key(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); keybd_event(k, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(50); }
 }
@@ -356,6 +357,8 @@ foreach ($full in $false, $true) { foreach ($split in $false, $true) {
     if ($split) { $env:LOWDOCK_SPLIT = "1" }
     $wide = if ($split) { $b.Width / 2 } else { $b.Width }; $more = if ($split) { 39 } else { 0 }
     $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3; Start-Process notepad; Wait-A 2.5
+    # Windows opens it anywhere, and it goes to a half of the screen that most of it is on
+    [void][W]::MoveWindow((Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle, 40, 40, 420, 400, $true); Wait-A 0.5
     if ($split) {
         At ([int]($wide * 1.5)) ($b.Height - 1); Wait-A 1; Expect "the dock goes to the other screen" ((Box).X -ge $wide); Picture "m-second"; Away
         At ([int]($wide / 2)) ($b.Height - 1); Wait-A 1; Expect "and comes back" ((Box).X -lt $wide); Away
