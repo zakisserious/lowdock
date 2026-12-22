@@ -823,11 +823,27 @@ ShellRoot {
     // Menu rows: { text, run, checked?, swatch? }, or {} for a divider. `run` returns true to keep the menu
     // open. Built once per opening, so a window changing its title can't shuffle the menu under the
     // pointer.
+    // The system monitors that are installed, the desktop's own first, and otherwise what says it is one
+    function monitors(): var {
+        const known = ["org.kde.plasma-systemmonitor", "org.gnome.SystemMonitor", "gnome-system-monitor", "io.missioncenter.MissionCenter", "net.nokyan.Resources", "org.kde.ksysguard", "xfce4-taskmanager", "mate-system-monitor", "qps", "btop", "htop", "bottom"];
+        const all = DesktopEntries.applications.values.filter(e => !e.noDisplay && (known.includes(e.id) || (e.categories ?? []).includes("Monitor")));
+        const place = e => known.includes(e.id) ? known.indexOf(e.id) : known.length;
+        return all.sort((a, b) => place(a) - place(b)).slice(0, 3).map(e => ({
+                    text: e.name,
+                    signs: ["utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-statistics-symbolic"],
+                    run: () => {
+                        launch(e.id);
+                        hide();
+                    }
+                }));
+    }
+
     function menuFor(id: string): var {
         const add = { text: "Add an App\u2026", run: () => addApp() };
         if (!id || isDivider(id))
             return [
                 add,
+                ...monitors(),
                 {},
                 { text: config.autoHide ? "Turn Hiding Off" : "Turn Hiding On", run: () => set("autoHide", !config.autoHide) },
                 { text: config.magnify ? "Turn Magnification Off" : "Turn Magnification On", run: () => set("magnify", !config.magnify) },
@@ -863,6 +879,7 @@ ShellRoot {
         if (id === "&start")
             return [
                 { text: startOpen ? "Close" : "Open", run: () => toggleStart() },
+                ...monitors(),
                 { text: "Dock Settings\u2026", run: () => openSettings() },
                 { text: "Remove from Dock", run: () => set("start", false) }
             ];
@@ -3343,12 +3360,14 @@ ShellRoot {
         color: Qt.alpha(theme.text, !divider && (rowMouse.containsMouse || win.menuOpen && index >= 0 && win.menuIndex === index) ? 0.11 : 0)
 
         Loader {
-            active: !row.divider && !row.modelData.checked && root.signsOf(row.modelData.text).length > 0
+            readonly property var signs: row.modelData.signs ?? root.signsOf(row.modelData.text)
+
+            active: !row.divider && !row.modelData.checked && signs.length > 0
             anchors.verticalCenter: parent.verticalCenter
             x: 10
 
             sourceComponent: Sign {
-                names: root.signsOf(row.modelData.text)
+                names: row.modelData.signs ?? root.signsOf(row.modelData.text)
                 ink: Qt.alpha(theme.text, rowMouse.containsMouse ? 0.95 : 0.7)
             }
         }

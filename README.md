@@ -116,6 +116,7 @@ runs: see [its own page](windows).
 | Right click, or press and hold | Menu |
 | Drag an icon off the dock | Remove it |
 | Drag a divider towards or away from the edge | Resize the icons |
+| Right click a divider, or Start | Task Manager, or the system monitors you have on Linux |
 | Right click a divider | Hiding, magnification, previews, colours and **Dock Settings** |
 | Drop files on an icon | Open them with that app, move them to that folder, or trash them |
 
