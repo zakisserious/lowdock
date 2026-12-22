@@ -3,12 +3,9 @@
 The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
 nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.4.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.5.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that. To have it start when you sign in, switch
 on **Start with Windows** in the settings.
-
-**That download is 0.4.0**, and this page is about what has come since as well: the Start menu, the dock on every screen,
-the new look and Task Manager in the menus. Until the next version is out, [build it](#build) to have those.
 
 ![The Start menu, the dock and the clock, in place of the taskbar](../assets/windows-start.png)
 ![Finding an app by typing over the dock](../assets/windows-search.png)
