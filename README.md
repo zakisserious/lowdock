@@ -64,6 +64,9 @@ makepkg -si
 lowdock enable
 ```
 
+This installs 1.5.0. The Start menu, network and Bluetooth in the corner, system monitors in the menus and the menus of tray
+icons came after it, and for now need a clone, as under "Anywhere else" below.
+
 [`PKGBUILD`](arch/PKGBUILD) is a short file you can read first. It installs what the dock needs along with it.
 The first line updates your system, as downloads fail when the package list is out of date.
 
