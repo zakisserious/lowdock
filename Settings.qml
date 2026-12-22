@@ -184,6 +184,18 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Search when typing over the dock"
+                    on: panel.config.typeOver
+                    onToggled: panel.shell.set("typeOver", !on)
+                }
+
+                Toggle {
+                    label: "Show the clock and system tray"
+                    on: panel.config.clock
+                    onToggled: panel.shell.set("clock", !on)
+                }
+
+                Toggle {
                     label: "Come up when an app wants attention"
                     on: panel.config.attention
                     onToggled: panel.shell.set("attention", !on)

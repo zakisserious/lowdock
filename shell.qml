@@ -27,7 +27,7 @@ ShellRoot {
     property var badges: ({}) // app id -> unread count
     // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
     // active, so keep to the last one meanwhile.
-    readonly property var activeWindow: desk.activeWindow ?? (keys || settingsOpen ? lastActive : null)
+    readonly property var activeWindow: desk.activeWindow ?? (keys || settingsOpen || win.listening ? lastActive : null)
     property var lastActive: null
     readonly property string home: Quickshell.env("HOME")
     readonly property string configDir: `${Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"}/lowdock`
@@ -40,7 +40,7 @@ ShellRoot {
         target: root.desk
 
         function onActiveWindowChanged(): void {
-            if (root.desk.activeWindow || !root.keys && !root.settingsOpen)
+            if (root.desk.activeWindow || !root.keys && !root.settingsOpen && !win.listening)
                 root.lastActive = root.desk.activeWindow;
         }
     }
@@ -828,7 +828,7 @@ ShellRoot {
 
     Timer {
         interval: 300
-        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !root.keys && !peek.running && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || config.autoHide && !root.resting) && !root.settingsOpen && !root.keys && !peek.running && !(statusLoader.item?.hovered ?? false) && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -1042,6 +1042,8 @@ ShellRoot {
             property bool search: true // a button for it, beside the folders
             property bool media: true // what's playing, beside the folders
             property bool sounds: true // mark apps playing sound
+            property bool typeOver: true // typing with the pointer on the dock starts a search
+            property bool clock: false // the time and the system tray, for a desktop without a bar
             property bool attention: true // come up when an app wants to be looked at
             property bool autoHide: true
             property string position: "bottom" // or "left" or "right"
@@ -1634,7 +1636,29 @@ ShellRoot {
                 event.accepted = false;
         }
 
-        WlrLayershell.keyboardFocus: !root.keys ? WlrKeyboardFocus.None : root.desk.name === "hyprland" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
+        // Resting the pointer on the dock gives it the keyboard, so that typing starts a search
+        property bool listening: false
+
+        Timer {
+            interval: win.listening ? 1 : 150
+            running: win.listening !== (config.typeOver && win.hovering && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.settingsOpen)
+            onTriggered: win.listening = !win.listening
+        }
+
+        function heard(event: var): void {
+            if (root.keys) {
+                key(event);
+                return;
+            }
+            const letter = event.text && event.text > " " && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
+            event.accepted = letter;
+            if (letter) {
+                root.toggleKeys();
+                finder.query = event.text;
+            }
+        }
+
+        WlrLayershell.keyboardFocus: listening ? WlrKeyboardFocus.Exclusive : !root.keys ? WlrKeyboardFocus.None : root.desk.name === "hyprland" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive
 
         // Clicking anywhere else ends it
         Grab {
@@ -1646,7 +1670,7 @@ ShellRoot {
 
         Item {
             focus: true
-            Keys.onPressed: event => win.key(event)
+            Keys.onPressed: event => win.heard(event)
         }
 
         // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
@@ -2551,6 +2575,20 @@ ShellRoot {
                     }
                 }
             }
+        }
+    }
+
+    LazyLoader {
+        id: statusLoader
+
+        active: config.clock && root.open
+
+        Status {
+            shell: root
+            config: config
+            theme: theme
+            dock: win
+            visible: true
         }
     }
 
