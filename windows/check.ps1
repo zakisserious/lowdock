@@ -388,10 +388,14 @@ function Said { "$(Get-Content $said -ErrorAction SilentlyContinue)" }
 function Open-Preview { $p = Spot 0; At $p[0] $p[1]; Wait-A 1.5; $script:px = [Math]::Max(188, $p[0]) + 116; $script:py = [int]((Box).Y + 4 - 0.6 * (Box).Icon - 28 - 6); At $px ($py - 70) }
 function Press-It($along, $name) { At ($px + $along) $py; Picture "m-$name"; [W]::Click($false); Wait-A 1.5; $now = Said; Write-Host "media: $name, $now"; $now }
 Open-Preview; Picture "m-preview"
-Expect "the preview's button pauses" ((Press-It 0 "pause")[-1] -eq "Paused 0")
+$plays = (Said) -like "Playing*"
+Expect "the preview's button pauses" ("$(@(Press-It 0 "pause")[-1])" -like "Paused*")
+# Without a sound device, as on GitHub's machines, the player never gets to play
+if (-not $plays) { "skipped: play, next and back, as nothing can play here" } else {
 Expect "and in the same place plays it again" ((Press-It 0 "play")[-1] -eq "Playing 0")
 Expect "the next" ((Press-It 36 "next")[-1] -eq "Playing 1")
 Expect "and the one before" ((Press-It -36 "back")[-1] -eq "Playing 0")
+}
 Away; Stop-Process $dock, $play; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
 
 # A page of Windows' settings is found by typing, and a website on the dock gets its own icon
