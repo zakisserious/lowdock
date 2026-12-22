@@ -283,6 +283,8 @@ impl Room {
 /// Pictures windows for the previews, on a thread of its own, as a stuck window would hold it up
 pub struct Pictures {
     pub now: Arc<Mutex<HashMap<isize, Arc<Picture>>>>,
+    /// Whether one looks different from before
+    fresh: Arc<AtomicBool>,
     want: Sender<(Vec<isize>, usize)>,
 }
 
@@ -290,22 +292,32 @@ impl Pictures {
     fn start() -> Self {
         let now: Arc<Mutex<HashMap<isize, Arc<Picture>>>> = Arc::default();
         let (want, wanted) = channel::<(Vec<isize>, usize)>();
-        let out = now.clone();
+        let fresh = Arc::new(AtomicBool::new(false));
+        let (out, new) = (now.clone(), fresh.clone());
         std::thread::spawn(move || {
             let mut list = (Vec::new(), 0);
+            // Taking them is most of the work, so less often while they stay the same
+            let mut still = 0;
             loop {
-                let wait = if list.0.is_empty() { Duration::from_secs(3600) } else { Duration::from_millis(160) };
+                let wait = if list.0.is_empty() { Duration::from_secs(3600) } else { Duration::from_millis(160 << still.min(2)) };
                 match wanted.recv_timeout(wait) {
-                    Ok(l) => list = l,
+                    Ok(l) => (list, still) = (l, 0),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                     Err(_) => return,
                 }
                 while let Ok(l) = wanted.try_recv() {
                     list = l;
                 }
+                still += 1;
                 for h in &list.0 {
                     if let Some(p) = desktop::picture_window(*h, list.1) {
-                        out.lock().unwrap().insert(*h, Arc::new(p));
+                        let mut all = out.lock().unwrap();
+                        if all.get(h).is_none_or(|o| (o.w, o.h) != (p.w, p.h) || o.px != p.px) {
+                            all.insert(*h, Arc::new(p));
+                            drop(all);
+                            new.store(true, Ordering::Relaxed);
+                            still = 0;
+                        }
                     }
                 }
                 if list.0.is_empty() {
@@ -313,7 +325,7 @@ impl Pictures {
                 }
             }
         });
-        Self { now, want }
+        Self { now, fresh, want }
     }
 }
 
@@ -660,6 +672,13 @@ impl Dock {
     fn marks(&self) -> Vec<(usize, u8, bool)> {
         let one = |(i, item)| self.loudness(item).filter(|l| l.1 || l.0 > 0.01).map(|(loud, muted)| (i, if muted { 0 } else { (loud * 9.0).round() as u8 }, muted));
         let mut all: Vec<_> = self.items.iter().enumerate().filter_map(one).collect();
+        // The buttons of what the preview is of
+        if let Popup::Preview { key, .. } = &self.popup {
+            if key == "&media" {
+                all.extend(self.playing().map(|p| (p.now() as usize, 0, p.playing)));
+            }
+            all.extend(self.media_of(key).map(|p| (usize::MAX, p.can.iter().fold(0, |n, c| n * 2 + *c as u8), p.playing)));
+        }
         // And how far what's playing is
         all.extend(self.playing().filter(|_| self.config.media).map(|p| (p.title.len(), (p.now() / p.length.max(1.0) * 40.0) as u8, p.playing)));
         all
@@ -1509,7 +1528,7 @@ impl Dock {
                 self.moved = Instant::now();
                 // Only when a mark would look different: something plays most of the time
                 let marks = self.marks();
-                if marks != self.marks || matches!(self.popup, Popup::Preview { .. }) {
+                if self.pictures.fresh.swap(false, Ordering::Relaxed) || marks != self.marks {
                     self.marks = marks;
                     self.dirty = true;
                 }

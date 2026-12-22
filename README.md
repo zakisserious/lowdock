@@ -37,7 +37,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit. Right click Start
   or a divider for Task Manager, or the system monitors you have on Linux.
 - **Folders and Trash.** Click a folder to see its newest files. Drop files on a folder, the Trash or an app.
-- **Add anything.** Installed apps, websites, folders, scripts or commands.
+- **Add anything.** Installed apps, websites with their own icon, folders, scripts or commands.
 
 ![Typing a sum into the dock](assets/search.png)
 ![What's playing, and which app is making sound](assets/playing.png)
@@ -106,7 +106,7 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 
 ### Windows
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.5.1/lowdock.exe)** and run
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.6.0/lowdock.exe)** and run
 it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
 runs: see [its own page](windows).
 
