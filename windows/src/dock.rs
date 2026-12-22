@@ -1043,7 +1043,11 @@ impl Dock {
             }
             if self.dirty {
                 self.draw();
-                if slide_moved || self.behind_new {
+                // It keeps out of the dock's way, so it moves when the dock grows, not once the pointer gets there
+                let r = self.resting();
+                let grown = self.status.beside != (r.x, r.w, r.h);
+                self.status.beside = (r.x, r.w, r.h);
+                if slide_moved || self.behind_new || grown {
                     self.behind_new = false;
                     self.draw_status();
                 }

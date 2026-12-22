@@ -144,6 +144,8 @@ $corner = [W]::FindWindow("lowdock-status", "lowdock clock")
 Expect "the clock is showing" ([W]::IsWindowVisible($corner))
 $r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
 At ($r.Rt - 60) ($r.B - 46)
+$q = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$q)
+Expect "the clock stays put when the pointer gets there ($($r.B) then $($q.B))" ($r.B -eq $q.B)
 Picture "7-clock"
 # The arrow opens a drawer with the tray icons, which makes the window taller
 $tall = $r.B - $r.T

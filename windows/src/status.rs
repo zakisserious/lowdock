@@ -43,6 +43,8 @@ pub struct Status {
     date: String,
     icons: Vec<tray::Icon>,
     pub shown: bool,
+    /// Where the dock was when this was last placed
+    pub beside: (f32, f32, f32),
     turned: i32,
     /// Whether the drawer with the tray icons is open, and since when the pointer has been away
     expanded: bool,
@@ -77,6 +79,7 @@ impl Status {
             icons: Vec::new(),
             shown: false,
             turned: 0,
+            beside: (0.0, 0.0, 0.0),
             expanded: false,
             left: std::time::Instant::now(),
         }
