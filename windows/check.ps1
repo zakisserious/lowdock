@@ -247,7 +247,8 @@ foreach ($s in 1.0, 1.5) {
     $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
     $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 3
     Start-Process notepad; Start-Process regedit; Wait-A 2.5
-    foreach ($p in "notepad", "regedit") { Get-Process $p | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) } }; Wait-A 1
+    # Notepad last, so that it's in front: a click on the app in front puts it away
+    foreach ($p in "regedit", "notepad") { Get-Process $p | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void][W]::ShowWindow($_.MainWindowHandle, 3) } }; Wait-A 1
     foreach ($edge in "bottom", "left", "right") {
         foreach ($hide in $true, $false) {
             # Edited in the file for the edge, and switched in the settings for hiding where the panel can be reached
@@ -256,7 +257,7 @@ foreach ($s in 1.0, 1.5) {
             $what = "$edge, hiding $(if ($hide) { 'on' } else { 'off' }), $($s * 100)%"
             $k = Box
             Expect "it fits the screen ($what)" ($k.X -ge 0 -and $k.Y -ge 0 -and $k.X + $k.W -le $b.Width -and $k.Y + $k.H -le $b.Height)
-            foreach ($go in @(1, "notepad"), @(3, "regedit"), @(1, "notepad")) {
+            foreach ($go in @(3, "regedit"), @(1, "notepad"), @(3, "regedit"), @(1, "notepad")) {
                 if ($hide) { if ($edge -eq "bottom") { At ([int]($b.Width / 2)) ($b.Height - 1) } elseif ($edge -eq "left") { At 0 ([int]($b.Height / 2)) } else { At ($b.Width - 1) ([int]($b.Height / 2)) }; Wait-A 0.7 }
                 $p = Spot $go[0]
                 $there = Dock-At $p[0] $p[1]
@@ -264,6 +265,10 @@ foreach ($s in 1.0, 1.5) {
                 Expect "clicking $($go[1]) goes to it ($what)" ($there -and $f -eq $go[1])
                 if (-not $there -or $f -ne $go[1]) { "use: there $there, front $f, at $($p -join ','), over $([W]::Name([W]::Under($p[0], $p[1])))"; "use: $((Box).Line)" }
                 Away
+            }
+            if ($edge -eq "bottom" -and -not $hide) {
+                Press-App 1; Expect "another click puts notepad away ($what)" ((Front) -ne "notepad"); Away
+                Press-App 1; Expect "and one more brings it back ($what)" ((Front) -eq "notepad"); Away
             }
             if ($hide) { if ($edge -eq "bottom") { At ([int]($b.Width / 2)) ($b.Height - 1) } elseif ($edge -eq "left") { At 0 ([int]($b.Height / 2)) } else { At ($b.Width - 1) ([int]($b.Height / 2)) }; Wait-A 0.7 }
             $p = Spot 3; At $p[0] $p[1]; Wait-A 1.4; Picture "u-$edge-$hide-$s"
@@ -346,6 +351,7 @@ foreach ($hide in $true, $false) {
 Get-Process SystemProperties*, systempropertiesperformance -ErrorAction SilentlyContinue | Stop-Process
 # Windows are put on a half, over the screen and on the next screen from the menu. Two pretend screens, as there is only one
 $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$s = 1 # Spot goes by it, and it's still what the screen was set to above
 function Note-At { $r = New-Object W+R; $h = (Get-Process notepad | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle; [void][W]::GetWindowRect($h, [ref]$r); $r }
 function Move-To($up) { # so far above the menu's foot
     $k = Box; $foot = $k.Y + 4 - 0.6 * $k.Icon; $p = Spot 1; Away
