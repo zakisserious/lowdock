@@ -15,6 +15,8 @@ public static class W {
     public struct R { public int L, T, Rt, B; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, out R r, uint f);
+    public static string Room() { R r; SystemParametersInfo(0x30, 0, out r, 0); return "room for windows down to " + r.B; }
     public struct P { public int X, Y; }
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
@@ -223,17 +225,20 @@ Expect "the taskbar is back at the end" (Taskbar-Shown)
 function Icons { (cargo test --locked say_icons -- --ignored --nocapture 2>$null | Select-String "icons: .*").Matches.Value }
 $desk = [Environment]::GetFolderPath("Desktop")
 1..45 | ForEach-Object { "x" | Set-Content "$desk/Icon $_.txt" }; Wait-A 3
-foreach ($a in "0", "1") {
-    $env:ICONS_ARRANGED = $a; if ($a -eq "0") { $env:ICONS_LOOSE = "1" }
+# Loose, on the grid (4), arranged (1) and both
+foreach ($a in "0", "4", "5") {
+    $env:ICONS_ARRANGED = $a; if ($a -ne "5") { $env:ICONS_LOOSE = "1" }
     $was = Icons
     Remove-Item Env:ICONS_ARRANGED, Env:ICONS_LOOSE -ErrorAction SilentlyContinue
     "icons before: $was"
     foreach ($end in "quit", "crash") {
         $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
+        "icons: dock running $(-not $dock.HasExited), taskbar shown $(Taskbar-Shown), $([W]::Room())"
         $in = Icons
         Expect "icons stay when the dock starts (arranged $a, $end)" ($was -and ($in -replace "arranged=\w+") -eq ($was -replace "arranged=\w+"))
         if ($end -eq "quit") { [void][W]::PostMessage([W]::FindWindow("lowdock", "lowdock"), 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } else { Stop-Process $dock }
         Wait-A 4
+        "icons: dock gone, taskbar shown $(Taskbar-Shown), $([W]::Room())"
         $after = Icons
         Expect "icons stay when it ends (arranged $a, $end)" ($was -and $after -eq $was)
         if ($in -ne $was -or $after -ne $was) { "icons during: $in"; "icons after:  $after" }

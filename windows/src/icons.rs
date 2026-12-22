@@ -16,12 +16,14 @@ use windows::{
     core::*,
 };
 
-const AUTO: u32 = FWF_AUTOARRANGE.0 as u32;
+/// "Auto arrange icons" and "Align icons to grid". The grid is stretched to the height of the desktop, so
+/// with either of them icons can't stay where they were.
+const AUTO: u32 = (FWF_AUTOARRANGE.0 | FWF_SNAPTOGRID.0) as u32;
 
 /// Where each icon is, by the name Windows knows it by
 #[derive(Default)]
 pub struct Icons {
-    pub arranged: bool,
+    pub arranged: u32,
     at: Vec<(Vec<u8>, POINT)>,
 }
 
@@ -45,7 +47,7 @@ fn look(v: &IFolderView2) -> Result<Icons> {
             CoTaskMemFree(Some(id as *const c_void));
             at.push((name, p?));
         }
-        Ok(Icons { arranged: v.GetCurrentFolderFlags()? & AUTO != 0, at })
+        Ok(Icons { arranged: v.GetCurrentFolderFlags()? & AUTO, at })
     }
 }
 
@@ -74,12 +76,12 @@ pub fn now() -> Icons {
 }
 
 /// Puts icons back as Windows moves them, which it does a moment after the desktop has changed size.
-/// Windows' own "Auto arrange icons" can't be on meanwhile; `arranged` is how to leave it.
-pub fn hold(icons: Icons, arranged: bool) -> JoinHandle<()> {
+/// `arranged` is how to leave Windows' own arranging, which is off meanwhile, and `after` runs last.
+pub fn hold(icons: Icons, arranged: u32, after: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
     spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let Ok(v) = desktop() else { return };
-        if icons.arranged {
+        if icons.arranged != 0 {
             let _ = v.SetCurrentFolderFlags(AUTO, 0);
         }
         for _ in 0..10 {
@@ -91,13 +93,13 @@ pub fn hold(icons: Icons, arranged: bool) -> JoinHandle<()> {
             let moved: Vec<_> = icons.at.iter().filter(|i| fits(i.1, size) && now.at.iter().any(|n| n.0 == i.0 && n.1 != i.1)).cloned().collect();
             let _ = put(&v, &moved);
         }
-        if arranged {
-            let _ = v.SetCurrentFolderFlags(AUTO, AUTO);
+        if arranged == 0 || v.SetCurrentFolderFlags(AUTO, arranged).is_ok() {
+            after();
         }
     })
 }
 
-/// For check.ps1: says where the icons are, after setting "Auto arrange icons" if asked to
+/// For check.ps1: says where the icons are, after setting how they are arranged if asked to
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,7 +110,7 @@ mod tests {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let v = desktop().unwrap();
         if let Ok(a) = std::env::var("ICONS_ARRANGED") {
-            unsafe { v.SetCurrentFolderFlags(AUTO, if a == "1" { AUTO } else { 0 }) }.unwrap();
+            unsafe { v.SetCurrentFolderFlags(AUTO, a.parse().unwrap()) }.unwrap();
             sleep(Duration::from_millis(800));
         }
         let mut icons = look(&v).unwrap();

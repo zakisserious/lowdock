@@ -2119,11 +2119,11 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
 
 pub fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if let [_, watch, pid, before, arranged] = &args[..]
+    if let [_, watch, pid, before] = &args[..]
         && watch == "--watch"
     {
         if let (Ok(pid), Ok(before)) = (pid.parse(), before.parse()) {
-            taskbar::watcher(pid, before, arranged == "true");
+            taskbar::watcher(pid, before);
         }
         return Ok(());
     }

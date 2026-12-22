@@ -30,31 +30,34 @@ fn state(set: Option<u32>) -> u32 {
 pub struct Taskbar {
     /// How it was, while it is away
     before: Option<u32>,
-    /// Whether the desktop's icons were arranged by Windows then
-    arranged: bool,
     icons: Option<std::thread::JoinHandle<()>>,
     watch: Option<HWINEVENTHOOK>,
 }
 
 impl Taskbar {
     pub fn new() -> Self {
-        Self { before: None, arranged: false, icons: None, watch: None }
+        Self { before: None, icons: None, watch: None }
     }
 
     /// Says whether anything changed. Called often, as Windows brings the taskbar back by itself at times.
     pub fn keep(&mut self, away: bool) -> bool {
         match (away, self.before) {
             (true, None) => {
-                let before = state(None);
-                self.before = Some(before);
                 self.finish();
                 let icons = icons::now();
-                self.arranged = icons.arranged;
-                watch(before, icons.arranged);
+                // Left from last time if the computer lost power, and then it is what counts
+                let (before, _) = saved().unwrap_or_else(|| {
+                    let now = (state(None), icons.arranged);
+                    let _ = std::fs::create_dir_all(crate::desktop::config_dir());
+                    let _ = std::fs::write(file(), format!("{} {}", now.0, now.1));
+                    now
+                });
+                self.before = Some(before);
+                watch(before);
                 // Hiding itself, it gives its room to windows
                 state(Some(ABS_AUTOHIDE));
                 hide(true);
-                self.icons = Some(icons::hold(icons, false));
+                self.icons = Some(icons::hold(icons, 0, || {}));
                 let shell = tray::real(w!("Shell_TrayWnd")).first().map_or(0, |h| {
                     let mut pid = 0;
                     unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
@@ -73,7 +76,7 @@ impl Taskbar {
                     let _ = unsafe { UnhookWinEvent(w) };
                 }
                 self.finish();
-                self.icons = Some(restore(before, self.arranged));
+                self.icons = Some(restore(before));
                 self.before = None;
                 true
             }
@@ -126,23 +129,36 @@ unsafe extern "system" fn on_shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i3
     }
 }
 
-fn restore(before: u32, arranged: bool) -> std::thread::JoinHandle<()> {
+/// How the taskbar and the icons on the desktop were, kept until they are given back
+fn file() -> std::path::PathBuf {
+    crate::desktop::config_dir().join("before")
+}
+
+fn saved() -> Option<(u32, u32)> {
+    let s = std::fs::read_to_string(file()).ok()?;
+    let (a, b) = s.trim().split_once(' ')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
+}
+
+fn restore(before: u32) -> std::thread::JoinHandle<()> {
     let icons = icons::now();
-    let arranged = arranged || icons.arranged;
+    let arranged = saved().map_or(0, |s| s.1) | icons.arranged;
     hide(false);
     state(Some(before));
-    icons::hold(icons, arranged)
+    icons::hold(icons, arranged, || {
+        let _ = std::fs::remove_file(file());
+    })
 }
 
 /// Another copy of this program that waits for this one to end, however that happens
-fn watch(before: u32, arranged: bool) {
+fn watch(before: u32) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).args(["--watch", &std::process::id().to_string(), &before.to_string(), &arranged.to_string()]).spawn();
+        let _ = std::process::Command::new(exe).args(["--watch", &std::process::id().to_string(), &before.to_string()]).spawn();
     }
 }
 
 /// What that copy does
-pub fn watcher(pid: u32, before: u32, arranged: bool) {
+pub fn watcher(pid: u32, before: u32) {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
@@ -153,7 +169,7 @@ pub fn watcher(pid: u32, before: u32, arranged: bool) {
         std::thread::sleep(std::time::Duration::from_millis(400));
         let again = FindWindowW(PCWSTR(wide("lowdock").as_ptr()), None).is_ok_and(|h| !h.is_invalid());
         if !again {
-            let _ = restore(before, arranged).join();
+            let _ = restore(before).join();
         }
     }
 }
