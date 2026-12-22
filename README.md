@@ -6,14 +6,15 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 ![The dock with a magnified icon, its glass bending the wallpaper](assets/dock.png)
 
-![The dock appearing, magnifying icons, previewing windows and changing colour](assets/demo.gif)
+![Magnifying icons, previewing a window, the music card, working out a sum and finding an app by typing](assets/demo.gif)
 
 - **Follows your theme.** Works with [Caelestia](https://github.com/caelestia-dots/shell), matugen, pywal or your
   own colours, and recolours as they change.
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
-- **Type to search.** Click the magnifier, or press Super+Alt+D, and type: the dock turns into the apps, open windows and sums you mean.
+- **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D: the dock turns into the apps, open windows and sums you mean.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
+- **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
@@ -87,7 +88,8 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 ### Windows
 
 **[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.1.1/lowdock.exe)** and run
-it; there is nothing to install. It is an early version with less in it: see [its own page](windows).
+it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
+runs: see [its own page](windows).
 
 ![The dock on Windows](assets/windows-pointer.png)
 
@@ -152,6 +154,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `search` | Show the search button |
 | `media` | Show what's playing |
 | `sounds` | Mark apps that are playing sound |
+| `typeOver` | Typing with the pointer on the dock starts a search |
+| `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |
 | `autoHide` | `false` keeps the dock on screen and makes room for it |
@@ -205,8 +209,8 @@ under other running apps, and `line` the borders and dividers.
 
 ## Good to know
 
-- Tested on Hyprland 0.57 (Lua config), KWin 6.8 and Sway 1.12, with Quickshell 0.3.2. KWin and Sway were run on
-  their own without a screen, not as a whole desktop someone uses every day. Please report what's wrong.
+- Tested on Hyprland 0.57 (Lua config), KWin 6.8 and Sway 1.12, with Quickshell 0.3.2. It has also been used on a
+  full Plasma desktop. Sway was run on its own without a screen. Please report what's wrong.
 - On KDE a small helper, `lowdock-kwin`, lists and pictures windows. KWin only answers programs with a desktop file
   that asks for it, so it needs the package rather than a clone.
 - With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer

@@ -104,10 +104,13 @@ At 20 200; Wait-A 1
 $divider = [int]($left + 4 * 62 + 8)
 At $divider $y; [W]::Click($true); Wait-A 0.8
 Picture "6-dock-menu"
+At 489 495; [W]::Click($false); Wait-A 1.5
+Picture "6-settings"
+[W]::Key(0x1B); Wait-A 0.5
 At 20 200; Wait-A 1
 
 # The tray: the first icon of the bar in the corner
-$corner = [W]::FindWindow("lowdock-status", $null)
+$corner = [W]::FindWindow("lowdock-status", "lowdock clock")
 Expect "the clock is showing" ([W]::IsWindowVisible($corner))
 $r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
 At ($r.Rt - 60) ($r.B - 24)
@@ -121,7 +124,7 @@ Expect "a tray icon can be clicked" $script:clicked
 Stop-Process $dock; Wait-A 2
 Expect "the taskbar is back after a crash" (Taskbar-Shown)
 $j = Get-Content $settings | ConvertFrom-Json
-$j.position = "left"; $j.autoHide = $false
+$j | Add-Member -Force position "left"; $j | Add-Member -Force autoHide $false
 $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 $dock = Start-Process target/release/lowdock.exe -PassThru
 Wait-A 4

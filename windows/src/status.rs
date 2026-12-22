@@ -144,15 +144,16 @@ impl Dock {
         let work = self.work;
         let edge = self.margin();
         let mut bottom = work.bottom as f32 - edge;
-        // Above the dock if they would meet
+        // Above the dock if they would meet, also while its icons are enlarged
+        let grows = self.icon() * (self.config.scale() - 1.0) * 1.4 + 12.0 * s;
         let dock = self.to_window(self.resting());
         let left = work.right as f32 - edge - wide;
-        if self.config.position == "bottom" && self.at.x as f32 + dock.x + dock.w + 12.0 * s > left {
+        if self.config.position == "bottom" && self.at.x as f32 + dock.x + dock.w + grows > left {
             bottom -= dock.h + edge;
         }
         // Or beside it, on the right
         let mut right = work.right as f32 - edge;
-        if self.config.position == "right" && self.at.y as f32 + dock.y + dock.h + 12.0 * s > bottom - tall {
+        if self.config.position == "right" && self.at.y as f32 + dock.y + dock.h + grows > bottom - tall {
             right = self.at.x as f32 + dock.x - 12.0 * s;
         }
         let st = &mut self.status;

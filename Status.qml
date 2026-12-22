@@ -19,8 +19,8 @@ PanelWindow {
     readonly property var battery: UPower.displayDevice?.isLaptopBattery ? UPower.displayDevice : null
     readonly property bool hovered: hover.hovered
     // Above the dock where they would meet, or beside it on the right
-    readonly property bool meets: config.position === "bottom" && dock.rowLeft + dock.rowWidth + dock.pad + 24 > dock.width - width
-    readonly property bool beside: config.position === "right" && dock.rowLeft + dock.rowWidth + dock.pad + 24 > dock.height - height
+    readonly property bool meets: config.position === "bottom" && dock.rowLeft + dock.rowWidth + dock.pad + dock.overflow * 1.4 + 24 > dock.width - width
+    readonly property bool beside: config.position === "right" && dock.rowLeft + dock.rowWidth + dock.pad + dock.overflow * 1.4 + 24 > dock.height - height
     readonly property real deep: dock.pillHeight + 16
 
     screen: dock.screen

@@ -1,25 +1,44 @@
 # lowdock for Windows
 
-The same dock, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program, no installer.
+The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
+nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.1.1/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.2.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that.
-
-**An early version.** It is checked on Windows Server 2025 by GitHub, but nobody has lived with it on a PC yet.
 
 ![The dock on Windows, with an icon under the pointer](../assets/windows-pointer.png)
 ![Working out a sum](../assets/windows-search.png)
 
-- Liquid glass that picks up what is behind it as windows change. There is a fully live setting too, but Windows then
-  leaves the dock out of screen sharing, recordings and screenshots
-- Starts with the apps on your taskbar; drag to reorder, drag off to remove
-- Stays out until a window is in the way, always, or only when you reach for the edge
-- Ctrl+Alt+D and type: apps, open windows, sums, the web
-- Recycle Bin, running marks, scrolling through an app's windows
+**An early version.** It is checked on Windows Server 2025 by GitHub with every change, but few people have lived with
+it on a PC yet. Please [report](https://github.com/zakisserious/lowdock/issues) what's wrong.
 
-Right-click a divider for its settings. They are kept in `%APPDATA%\lowdock\dock.json`.
+## The taskbar
 
-Not there yet: window previews, music and sound, the left and right edges, and more than one screen.
+While lowdock runs, the Windows taskbar steps aside. It comes back when lowdock closes, even if it crashes. A small bar
+in the corner has your tray icons, the network, sound, battery, time and date:
+
+| On it | Action |
+|---|---|
+| A tray icon | Click and right-click as usual |
+| Network or battery | Quick Settings |
+| Sound | Scroll to change the volume, middle click to mute |
+| The time | Notifications and the calendar |
+
+The Windows key still opens Start, and right-clicking a divider has Start, Quick Settings and Notifications too. To keep
+the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
+
+## What it does
+
+Everything in [the main README](../README.md#use): previews, folders, music, sound marks, search, menus, colours, any
+edge, more than one screen, and dropping files. The shortcut is **Ctrl+Alt+D**. Right-click a divider for its settings,
+kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
+
+What differs:
+
+- Unread counts and download progress aren't there, as Windows shows those only to its own taskbar, and nor are an app's
+  own extra menu entries.
+- The glass picks up what is behind it as windows change. There is a fully live setting too, but Windows then leaves the
+  dock out of screen sharing, recordings and screenshots.
 
 ## Build
 
