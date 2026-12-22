@@ -362,7 +362,8 @@ function Ask-Again { $j = Get-Content $settings | ConvertFrom-Json; $j.position 
 function Answered { (Get-Content $settings | ConvertFrom-Json).askedLogin }
 function Answer($up) { $k = Box; At ([int]($k.X + $k.W / 2)) ([int]($k.Y + 4 - 0.6 * $k.Icon - $up)); Picture "l-$up"; [W]::Click($false); Wait-A 1.2 }
 Ask-Again; Away; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5; Picture "l-asks"
-[W]::Key(0x1B); Wait-A 0.8; Expect "closing the question is no answer" (-not (Answered) -and -not (At-Login))
+At 20 200; [W]::Click($false); Wait-A 0.8; Picture "l-closed"; Answer 51
+Expect "a click elsewhere closes the question, and is no answer" (-not (Answered) -and -not (At-Login))
 Stop-Process $dock; Wait-A 1.5; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
 Answer 21; Expect "Not Now is kept, and it doesn't start with Windows" ((Answered) -and -not (At-Login))
 Away; Stop-Process $dock; Wait-A 1.5; $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5; Picture "l-quiet"

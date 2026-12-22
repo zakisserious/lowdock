@@ -1148,6 +1148,8 @@ impl Dock {
             self.stay_on_top();
         }
         let using = self.hovering || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering;
+        // The dock opened this one, so the pointer needn't be near
+        let using = using || !covered && self.asking_login();
         let peeking = self.peek.is_some_and(|p| p.elapsed() < Duration::from_millis(2600));
         let resting = if !self.config.auto_hide {
             !covered
@@ -1267,6 +1269,9 @@ impl Dock {
         if over != self.hovering || over_popup != self.over_popup {
             (self.hovering, self.over_popup) = (over, over_popup);
             self.dirty = true;
+        }
+        if !over_popup && self.asking_login() && Self::pressed_anywhere() {
+            self.close_popup();
         }
         if over_popup && moved {
             self.dirty = true;
@@ -1803,6 +1808,15 @@ impl Dock {
 
     // ---- Menus ----
 
+    fn asking_login(&self) -> bool {
+        matches!(&self.popup, Popup::Menu { rows, .. } if rows.iter().any(|r| matches!(r.act, Act::AtLogin(_))))
+    }
+
+    /// Pressed now, or since this was last asked
+    fn pressed_anywhere() -> bool {
+        [VK_LBUTTON, VK_RBUTTON].map(|k| unsafe { GetAsyncKeyState(k.0 as i32) } != 0).contains(&true)
+    }
+
     /// Asks once whether to start with Windows, as otherwise the dock is gone after a restart and nothing says why.
     /// Not over a game or a film, nor while the dock is in use. Closed without an answer, it's asked at the next start.
     fn ask_login(&mut self) {
@@ -1813,6 +1827,7 @@ impl Dock {
             return;
         }
         self.ask_login = None;
+        Self::pressed_anywhere(); // what was pressed before it is there doesn't close it
         self.show();
         let r = self.resting();
         let rows = vec![Row { heading: true, ..row("Start lowdock when you sign in?", Act::Nothing) }, row("Yes", Act::AtLogin(true)), row("Not Now", Act::AtLogin(false))];
