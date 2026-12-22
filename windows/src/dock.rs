@@ -46,6 +46,25 @@ pub enum Kind {
     Bin,
     Answer(String),
     Web(String),
+    /// A timer that could be started, in seconds
+    Timer(u32),
+    /// The one that is running
+    Countdown,
+    /// One of search::ACTIONS
+    Do(usize),
+}
+
+#[derive(Clone, Copy)]
+pub struct Countdown {
+    ends: Instant,
+    pub length: u32,
+    told: bool,
+}
+
+impl Countdown {
+    pub fn left(&self) -> f32 {
+        self.ends.saturating_duration_since(Instant::now()).as_secs_f32()
+    }
 }
 
 #[derive(Clone)]
@@ -117,6 +136,7 @@ enum Act {
     Media(u8),
     Player,
     Activate(usize),
+    Minute,
 }
 
 /// Pictures windows for the previews, on a thread of its own, as a stuck window would hold it up
@@ -211,6 +231,9 @@ pub struct Dock {
     pub files_over: bool,
     pub keys: bool,
     pub adding: bool,
+    pub countdown: Option<Countdown>,
+    /// Asked for once; restarting and the like want Enter twice
+    sure: Option<usize>,
     asked: Instant,
     focused: bool,
     pub query: String,
@@ -394,6 +417,10 @@ impl Dock {
             return wave(at.elapsed().as_secs_f32(), 0.38, 22.0);
         }
         let t = self.wanted_at.elapsed().as_secs_f32();
+        let done = item.kind == Kind::Countdown && self.countdown.is_some_and(|c| c.told);
+        if t < 1.8 && done {
+            return wave(t, 0.45, 26.0);
+        }
         if t < 1.8 && item.windows.iter().any(|w| self.wanting.contains(&w.handle)) {
             return wave(t, 0.45, 26.0);
         }
@@ -422,6 +449,8 @@ impl Dock {
     pub fn name_of(&self, i: usize) -> String {
         match &self.items[i].kind {
             Kind::Media => self.playing().map(|p| p.title).unwrap_or_default(),
+            Kind::Countdown => self.countdown.map_or(String::new(), |c| if c.left() > 0.0 { format!("{} left", search::clock(c.left().ceil() as u32)) } else { "Time's up".into() }),
+            Kind::Do(n) if self.sure == Some(*n) => format!("Press Enter again to {}", search::ACTIONS[*n].0.to_lowercase()),
             _ => self.items[i].app.name.clone(),
         }
     }
@@ -493,7 +522,7 @@ impl Dock {
 
     /// An always shown dock is an "app bar", which windows are kept off, like the taskbar
     fn make_room(&mut self) {
-        let want = if self.config.auto_hide { 0 } else { (self.pill_height() + self.margin() * 2.0) as i32 };
+        let want = if self.config.auto_hide || !self.config.make_room { 0 } else { (self.pill_height() + self.margin() * 2.0) as i32 };
         let wanted = (want, self.config.position.clone());
         if want == self.room.0 && (want == 0 || wanted == self.room) {
             return;
@@ -563,6 +592,9 @@ impl Dock {
         if self.config.search {
             places.push(Item::plain(Kind::Search, "Search"));
         }
+        if self.countdown.is_some() {
+            places.push(Item::plain(Kind::Countdown, ""));
+        }
         if self.config.media && self.playing().is_some() {
             places.push(Item::plain(Kind::Media, ""));
         }
@@ -601,11 +633,24 @@ impl Dock {
         let mut items: Vec<Item> = Vec::new();
         let q = self.query.trim();
         if !self.adding
-            && let Some(a) = search::answer(q)
+            && let Some(a) = search::answer(q).or_else(|| search::converted(q))
         {
             items.push(Item::plain(Kind::Answer(a.clone()), &format!("{a}  \u{2014}  Enter copies it")));
         }
+        if !self.adding
+            && let Some(s) = search::timer(q)
+        {
+            items.push(Item::plain(Kind::Timer(s), &format!("Start a timer for {}", search::say_time(s))));
+        }
+        // Exactly the word comes first; the start of one after any apps
+        let acts = |exact: bool| {
+            let some = search::ACTIONS.iter().enumerate().filter(move |(_, a)| a.1.contains(&wanted.as_str()) == exact && (exact || wanted.len() > 2 && a.1.iter().any(|w| w.starts_with(&wanted))));
+            some.map(|(n, a)| Item::plain(Kind::Do(n), a.0)).collect::<Vec<_>>()
+        };
+        let (first, after) = if self.adding { (Vec::new(), Vec::new()) } else { (acts.clone()(true), acts(false)) };
+        items.extend(first);
         items.extend(found.into_iter().take(7).map(|(_, i)| i));
+        items.extend(after);
         let last = if self.adding { format!("Add \u{201c}{q}\u{201d}") } else { format!("Search the web for \u{201c}{q}\u{201d}") };
         items.push(Item::plain(Kind::Web(q.into()), &last));
         items
@@ -704,6 +749,15 @@ impl Dock {
             self.tray = host.then(Tray::start);
         }
         self.look_at_status();
+        if let Some(c) = self.countdown {
+            self.dirty = true;
+            if c.left() <= 0.0 && !c.told {
+                self.countdown = Some(Countdown { told: true, ..c });
+                self.peek = Some(Instant::now());
+                self.wanted_at = Instant::now();
+                desktop::chime();
+            }
+        }
         if let Some(all) = self.finding.as_ref().and_then(|f| f.try_recv().ok()) {
             self.installed = all;
             self.finding = None;
@@ -1012,6 +1066,11 @@ impl Dock {
         }
     }
 
+    /// The glass needs a new picture soon
+    pub fn look_again(&mut self) {
+        self.stale = true;
+    }
+
     fn look_behind(&mut self) {
         self.pictured = Instant::now();
         self.stale = false;
@@ -1087,6 +1146,20 @@ impl Dock {
                 self.open_stack(i);
                 return;
             }
+            Kind::Timer(s) => self.countdown = Some(Countdown { ends: Instant::now() + Duration::from_secs(*s as u64), length: *s, told: false }),
+            Kind::Countdown => {
+                self.countdown = None;
+                self.refresh_items();
+                return;
+            }
+            Kind::Do(n) => {
+                if search::ACTIONS[*n].2 && self.sure != Some(*n) {
+                    self.sure = Some(*n);
+                    self.dirty = true;
+                    return;
+                }
+                desktop::power(*n);
+            }
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
             Kind::Web(q) => {
@@ -1112,6 +1185,7 @@ impl Dock {
             }
         }
         self.hide();
+        self.refresh_items();
     }
 
     /// Puts what was found on the dock instead of opening it
@@ -1262,6 +1336,8 @@ impl Dock {
                     row("Remove from Dock", Act::Flip(|c| &mut c.media)),
                 ]
             }
+            Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
+            Kind::Timer(_) | Kind::Do(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
             Kind::Answer(_) => vec![row("Copy", Act::Activate(i.unwrap_or(0)))],
             Kind::Web(_) => vec![row("Search", Act::Activate(i.unwrap_or(0)))],
             _ => {
@@ -1395,6 +1471,12 @@ impl Dock {
             Act::Search => self.start_keys(),
             Act::Media(k) => self.media.ask([media::Ask::Previous, media::Ask::Toggle, media::Ask::Next].into_iter().nth(k as usize).unwrap_or(media::Ask::Toggle)),
             Act::Player => self.go_to_player(),
+            Act::Minute => {
+                if let Some(c) = &mut self.countdown {
+                    let left = c.left() as u32 + 60;
+                    *c = Countdown { ends: Instant::now() + Duration::from_secs(left as u64), length: left, told: false };
+                }
+            }
             Act::Activate(i) => self.activate(i, false),
             Act::Leave => unsafe {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -1707,6 +1789,7 @@ impl Dock {
             c if !c.is_control() && self.query.chars().count() < 200 => self.query.push(c),
             _ => return,
         }
+        self.sure = None;
         self.refresh_items();
         self.select(0);
     }
@@ -2105,6 +2188,8 @@ pub fn run() -> Result<()> {
             files_over: false,
             keys: false,
             adding: false,
+            countdown: None,
+            sure: None,
             asked: now,
             focused: false,
             query: String::new(),

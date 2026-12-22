@@ -434,6 +434,26 @@ pub fn open_with(path: &str, files: &[String]) {
     }
 }
 
+/// One of search::ACTIONS
+pub fn power(which: usize) {
+    let run = |program: &str, args: &str| unsafe {
+        ShellExecuteW(None, w!("open"), PCWSTR(wide(program).as_ptr()), PCWSTR(wide(args).as_ptr()), None, SW_HIDE);
+    };
+    match which {
+        0 => run("rundll32.exe", "user32.dll,LockWorkStation"),
+        1 => run("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0"),
+        2 => run("shutdown.exe", "/l"),
+        3 => run("shutdown.exe", "/r /t 0"),
+        _ => run("shutdown.exe", "/s /t 0"),
+    }
+}
+
+pub fn chime() {
+    unsafe {
+        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONINFORMATION);
+    }
+}
+
 /// Into the Recycle Bin
 pub fn bin_files(files: &[String]) {
     let mut from: Vec<u16> = files.iter().flat_map(|f| wide(f)).collect();

@@ -24,6 +24,8 @@ pub struct Config {
     pub sounds: bool,
     pub attention: bool,
     pub auto_hide: bool,
+    /// With hiding off, keep windows off the dock instead of floating over them
+    pub make_room: bool,
     pub position: String,
     pub show_on_empty: bool,
     #[serde(alias = "icon_size")]
@@ -62,6 +64,7 @@ impl Default for Config {
             sounds: true,
             attention: true,
             auto_hide: true,
+            make_room: false,
             position: "bottom".into(),
             show_on_empty: true,
             icon_size: 52.0,

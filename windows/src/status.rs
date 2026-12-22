@@ -22,6 +22,7 @@ use windows::{
 pub enum Spot {
     Tray(tray::Icon),
     Quick,
+    Arrow,
     Sound,
     Clock,
 }
@@ -43,6 +44,9 @@ pub struct Status {
     icons: Vec<tray::Icon>,
     pub shown: bool,
     turned: i32,
+    /// Whether the drawer with the tray icons is open, and since when the pointer has been away
+    expanded: bool,
+    left: std::time::Instant,
 }
 
 fn say_time(date: bool) -> String {
@@ -73,6 +77,8 @@ impl Status {
             icons: Vec::new(),
             shown: false,
             turned: 0,
+            expanded: false,
+            left: std::time::Instant::now(),
         }
     }
 
@@ -114,7 +120,14 @@ impl Dock {
         let over = s.shown && s.hits.first().is_some() && unsafe { WindowFromPoint(p) } == s.hwnd;
         let changed = over != s.hovering || over && new != s.pointer;
         (s.pointer, s.hovering) = (new, over);
-        if changed {
+        if over {
+            s.left = std::time::Instant::now();
+        }
+        let shut = s.expanded && s.left.elapsed().as_millis() > 1500;
+        if shut {
+            s.expanded = false;
+        }
+        if changed || shut {
             self.draw_status();
         }
     }
@@ -135,12 +148,15 @@ impl Dock {
         let date = self.words.get(&self.status.date.clone(), 11.0 * s, 400);
         let clock = (time.w.max(date.w)) as f32 + 24.0 * s;
         let icons = self.status.icons.clone();
-        let tray = if icons.is_empty() { 0.0 } else { icons.len() as f32 * 28.0 * s + 9.0 * s };
+        let tray = if icons.is_empty() { 0.0 } else { 28.0 * s };
+        let expanded = self.status.expanded && !icons.is_empty();
+        let (columns, rows) = (icons.len().clamp(1, 6), icons.len().div_ceil(6));
+        let drawer = if expanded { (columns as f32 * 36.0 * s + 16.0 * s, rows as f32 * 36.0 * s + 16.0 * s) } else { (0.0, 0.0) };
         let quick = (if self.status.battery.is_some() { 3.0 } else { 2.0 }) * 28.0 * s;
         let (wide, tall) = (tray + quick + clock + 14.0 * s, 48.0 * s);
-        let (margin, above) = (22.0 * s, 64.0 * s); // for its shadow, and for names
+        let (margin, above) = (22.0 * s, 64.0 * s + if expanded { drawer.1 + 8.0 * s } else { 0.0 }); // for its shadow, and for names
 
-        let (w, h) = ((wide + margin * 2.0).max(300.0 * s) as usize, (tall + margin + above) as usize);
+        let (w, h) = ((wide.max(drawer.0) + margin * 2.0).max(300.0 * s) as usize, (tall + margin + above) as usize);
         let work = self.work;
         let edge = self.margin();
         let mut bottom = work.bottom as f32 - edge;
@@ -165,11 +181,12 @@ impl Dock {
         c.clear();
         let down = (1.0 - self.slide) * (tall + edge + 32.0 * s);
         let r = Rect::new(w as f32 - margin - wide, above + down, wide, tall);
+        let drawer = expanded.then(|| Rect::new(w as f32 - margin - drawer.0, r.y - drawer.1 - 8.0 * s, drawer.0, drawer.1));
 
         // Its own picture of what is behind
         let own = self.status.behind.take();
         let dock = std::mem::replace(&mut self.behind, own);
-        self.paint_status(&mut c, r, &t, &icons, master, &time, &date, clock);
+        self.paint_status(&mut c, r, &t, &icons, master, &time, &date, clock, drawer);
         self.status.behind = std::mem::replace(&mut self.behind, dock);
         self.status.sheet = sheet;
         if let Some(sheet) = &self.status.sheet {
@@ -193,6 +210,12 @@ impl Dock {
                 let _ = unsafe { GetCursorPos(&mut p) };
                 tray::click(&i, b, p);
             }
+            (Spot::Arrow, _) => {
+                self.status.expanded = !self.status.expanded;
+                self.status.behind = None;
+                self.draw_status();
+                self.look_again();
+            }
             (Spot::Sound, tray::Button::Middle) => self.ask_sound(sound::Ask::MuteAll),
             (Spot::Clock, _) => taskbar::windows_key(Some(VK_N)),
             _ => taskbar::windows_key(Some(VK_A)),
@@ -212,7 +235,7 @@ impl Dock {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_status(&mut self, c: &mut Canvas, r: Rect, t: &crate::config::Theme, icons: &[tray::Icon], master: (f32, bool), time: &Picture, date: &Picture, clock: f32) {
+    fn paint_status(&mut self, c: &mut Canvas, r: Rect, t: &crate::config::Theme, icons: &[tray::Icon], master: (f32, bool), time: &Picture, date: &Picture, clock: f32, drawer: Option<Rect>) {
         let s = self.scale;
         let solid = if self.config.glass { 0.8 } else { self.config.alpha() };
         self.slab(c, r, 18.0, t.surface, self.config.alpha().max(if self.config.glass { 0.35 } else { 0.0 }), solid);
@@ -229,15 +252,11 @@ impl Dock {
             x += w;
             at.x + w / 2.0
         };
-        for i in icons {
-            let m = spot(c, 28.0 * s, Spot::Tray(i.clone()), i.tip.clone());
-            if let Some(p) = &i.picture {
-                c.picture(p, Rect::new(m - 9.0 * s, mid - 9.0 * s, 18.0 * s, 18.0 * s), 1.0);
-            }
-        }
         if !icons.is_empty() {
-            let m = spot(c, 9.0 * s, Spot::Quick, String::new());
-            c.round(Rect::new(m, mid - 11.0 * s, s.max(1.0), 22.0 * s), 0.0, t.text.alpha(0.25));
+            let m = spot(c, 28.0 * s, Spot::Arrow, if drawer.is_some() { "Hide tray icons".into() } else { format!("{} tray icons", icons.len()) });
+            let way = if drawer.is_some() { -1.0 } else { 1.0 };
+            c.line((m - 5.0 * s, mid + 2.5 * s * way), (m, mid - 2.5 * s * way), 2.0 * s, t.text);
+            c.line((m, mid - 2.5 * s * way), (m + 5.0 * s, mid + 2.5 * s * way), 2.0 * s, t.text);
         }
         let online = self.status.online;
         let m = spot(c, 28.0 * s, Spot::Quick, if online { "Connected".into() } else { "No internet".into() });
@@ -253,12 +272,26 @@ impl Dock {
         c.ink(time, m - time.w as f32 / 2.0, mid - time.h as f32 + 2.0 * s, t.text);
         c.ink(date, m - date.w as f32 / 2.0, mid + s, t.text.alpha(0.75));
 
+        if let Some(d) = drawer {
+            self.slab(c, d, 16.0, t.raised, 0.72, 0.96);
+            for (n, i) in icons.iter().enumerate() {
+                let at = Rect::new(d.x + (8.0 + (n % 6) as f32 * 36.0) * s, d.y + (8.0 + (n / 6) as f32 * 36.0) * s, 36.0 * s, 36.0 * s);
+                if self.status.hovering && at.holds(pointer.0, pointer.1) {
+                    c.round(at.grown(-1.0), 9.0 * s, t.text.alpha(0.14));
+                }
+                if let Some(p) = &i.picture {
+                    c.picture(p, Rect::new(at.x + 8.0 * s, at.y + 8.0 * s, 20.0 * s, 20.0 * s), 1.0);
+                }
+                hits.push((at, Spot::Tray(i.clone()), i.tip.clone()));
+            }
+        }
+
         // The name of what the pointer is on
         let name = hits.iter().find(|h| self.status.hovering && h.0.holds(pointer.0, pointer.1)).filter(|h| !h.2.is_empty()).map(|h| (h.0, h.2.clone()));
         if let Some((at, name)) = name {
             let ink = self.words.within(&name, 12.0 * s, 400, c.w as f32 - 60.0 * s);
             let (lw, lh) = (ink.w as f32 + 22.0 * s, 28.0 * s);
-            let l = Rect::new((at.x + at.w / 2.0 - lw / 2.0).clamp(4.0, (c.w as f32 - lw - 22.0 * s).max(4.0)), r.y - lh - 8.0 * s, lw, lh);
+            let l = Rect::new((at.x + at.w / 2.0 - lw / 2.0).clamp(4.0, (c.w as f32 - lw - 22.0 * s).max(4.0)), at.y.min(r.y) - lh - 8.0 * s, lw, lh);
             self.slab(c, l, 14.0, t.raised, 0.72, 0.95);
             c.ink(&ink, l.x + 11.0 * s, l.y + (lh - ink.h as f32) / 2.0, t.text);
         }

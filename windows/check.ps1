@@ -16,6 +16,8 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint k, out byte a, out uint f);
+    public static bool Seen(IntPtr h) { uint k, f; byte a; if (!IsWindowVisible(h)) return false; return !(GetLayeredWindowAttributes(h, out k, out a, out f) && (f & 2) != 0 && a == 0); }
     public static void Click(bool right) { mouse_event(right ? 8u : 2u, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(right ? 16u : 4u, 0, 0, 0, UIntPtr.Zero); }
     public static void Key(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(30); keybd_event(k, 0, 2, UIntPtr.Zero); System.Threading.Thread.Sleep(50); }
 }
@@ -32,14 +34,17 @@ function Picture($name) {
     $i.Save("$pwd/$name.png")
 }
 function Expect($what, $ok) { if ($ok) { "ok    $what" } else { "WRONG $what"; $script:bad += $what } }
-function Taskbar-Shown {
+function Real-Taskbar {
     $h = [IntPtr]::Zero
     while (($h = [W]::FindWindowEx([IntPtr]::Zero, $h, "Shell_TrayWnd", $null)) -ne [IntPtr]::Zero) {
         $id = 0; [void][W]::GetWindowThreadProcessId($h, [ref]$id)
-        if ($id -eq $explorer) { return [W]::IsWindowVisible($h) }
+        if ($id -eq $explorer) { return $h }
     }
-    return $false
+    return [IntPtr]::Zero
 }
+function Taskbar-Shown { [W]::Seen((Real-Taskbar)) }
+# Looks as often as it can, as a flash is what a person would see
+function Taskbar-Flashes($seconds) { $h = Real-Taskbar; $n = 0; $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.Elapsed.TotalSeconds -lt $seconds) { if ([W]::Seen($h)) { $n++ }; [System.Windows.Forms.Application]::DoEvents() }; $n }
 
 $files = "$env:TEMP/lowdock-folder"
 New-Item -ItemType Directory -Force $files | Out-Null
@@ -70,6 +75,10 @@ Wait-A 5
 if ($dock.HasExited) { throw "It stopped by itself: $($dock.ExitCode)" }
 Expect "the taskbar has stepped aside" (-not (Taskbar-Shown))
 Picture "1-rest"
+[W]::Key(0x5B); $n = Taskbar-Flashes 3; Picture "1-start"; [W]::Key(0x1B); $n += Taskbar-Flashes 1.5
+Expect "the taskbar doesn't show when Start opens ($n)" ($n -eq 0)
+$n = 0; 1..5 | ForEach-Object { [void][W]::ShowWindow((Real-Taskbar), 5); $n += Taskbar-Flashes 0.4 }
+Expect "the taskbar can't be brought back by force ($n)" ($n -eq 0)
 
 # Icons are 62 apart: four apps, a divider, search, the folder and the bin
 $y = $b.Height - 42
@@ -100,6 +109,16 @@ Picture "5-typed"
 [W]::Key(0x1B); [W]::Key(0x1B); Wait-A 0.5
 At 20 200; Wait-A 1
 
+# A timer, a conversion, and asking twice
+function Type($t) { foreach ($c in $t.ToUpper().ToCharArray()) { [W]::Key([byte][int]$c) } }
+At (Icon 0) $y; Wait-A 0.5; Type "TIMER 5"; Wait-A 0.6; [W]::Key(0x0D); Wait-A 1
+At (Icon 0) $y; Wait-A 0.5; Type "10 KM IN MILES"; Wait-A 0.6
+Picture "5-convert"
+[W]::Key(0x1B); Wait-A 0.2; Type "RESTART"; Wait-A 0.4; [W]::Key(0x0D); Wait-A 0.6
+Picture "5-restart"
+[W]::Key(0x1B); [W]::Key(0x1B); Wait-A 0.5; At 20 200; Wait-A 1
+Picture "5-timer"
+
 # The divider's menu, then the settings
 $divider = [int]($left + 4 * 62 + 8)
 At $divider $y; [W]::Click($true); Wait-A 0.8
@@ -117,8 +136,16 @@ Expect "the clock is showing" ([W]::IsWindowVisible($corner))
 $r = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$r)
 At ($r.Rt - 60) ($r.B - 46)
 Picture "7-clock"
-# Ours is the last tray icon, before the network and the sound
-for ($x = $r.Rt - 200; $x -gt $r.L -and -not $script:clicked; $x -= 14) { At $x ($r.B - 46); if ($x -gt $r.Rt - 220) { Picture "8-tray" }; [W]::Click($false); Wait-A 0.4 }
+# The arrow opens a drawer with the tray icons, which makes the window taller
+$tall = $r.B - $r.T
+for ($x = $r.Rt - 215; $x -lt $r.Rt - 150; $x += 12) {
+    At $x ($r.B - 46); [W]::Click($false); Wait-A 0.6
+    $q = New-Object W+R; [void][W]::GetWindowRect($corner, [ref]$q)
+    if ($q.B - $q.T -gt $tall) { break }
+}
+Expect "the arrow opens the tray" ($q.B - $q.T -gt $tall)
+Picture "8-tray"
+for ($k = 0; $k -lt 6 -and -not $script:clicked; $k++) { At ($q.Rt - 48 - 36 * $k) ($q.B - 104); [W]::Click($false); Wait-A 0.4 }
 Expect "a tray icon can be clicked" $script:clicked
 [W]::Key(0x1B); At 20 200; Wait-A 1
 
@@ -128,8 +155,10 @@ Expect "the taskbar is back after a crash" (Taskbar-Shown)
 $j = Get-Content $settings | ConvertFrom-Json
 $j | Add-Member -Force position "left"; $j | Add-Member -Force autoHide $false
 $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+$before = [System.Windows.Forms.SystemInformation]::WorkingArea.Width
 $dock = Start-Process target/release/lowdock.exe -PassThru
 Wait-A 4
+Expect "windows keep all their room with hiding off" ([System.Windows.Forms.SystemInformation]::WorkingArea.Width -ge $before)
 At 40 ([int]($b.Height / 2) - 60); [W]::Click($true); Wait-A 0.8
 Picture "9-left"
 At 500 100; Wait-A 1

@@ -5,7 +5,7 @@ use windows::{
     Win32::{
         Foundation::*,
         System::Threading::*,
-        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{Accessibility::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -30,11 +30,12 @@ fn state(set: Option<u32>) -> u32 {
 pub struct Taskbar {
     /// How it was, while it is away
     before: Option<u32>,
+    watch: Option<HWINEVENTHOOK>,
 }
 
 impl Taskbar {
     pub fn new() -> Self {
-        Self { before: None }
+        Self { before: None, watch: None }
     }
 
     /// Says whether anything changed. Called often, as Windows brings the taskbar back by itself at times.
@@ -47,6 +48,13 @@ impl Taskbar {
                 // Hiding itself, it gives its room to windows
                 state(Some(ABS_AUTOHIDE));
                 hide(true);
+                let shell = tray::real(w!("Shell_TrayWnd")).first().map_or(0, |h| {
+                    let mut pid = 0;
+                    unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
+                    pid
+                });
+                let hook = unsafe { SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_shown), shell, 0, WINEVENT_OUTOFCONTEXT) };
+                self.watch = (!hook.is_invalid()).then_some(hook);
                 true
             }
             (true, Some(_)) => {
@@ -54,6 +62,9 @@ impl Taskbar {
                 false
             }
             (false, Some(before)) => {
+                if let Some(w) = self.watch.take() {
+                    let _ = unsafe { UnhookWinEvent(w) };
+                }
                 restore(before);
                 self.before = None;
                 true
@@ -63,13 +74,40 @@ impl Taskbar {
     }
 }
 
+/// Windows brings the taskbar back by itself: for Start, for notifications, for a program that flashes.
+/// So besides being hidden it is made see-through and lets clicks by, and then nothing shows in the
+/// moment before it is hidden again.
 fn hide(yes: bool) {
+    const GHOST: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
     for h in bars() {
         unsafe {
+            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            if yes {
+                if style & GHOST != GHOST {
+                    SetWindowLongPtrW(h, GWL_EXSTYLE, style | GHOST);
+                    let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+                }
+            } else {
+                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, style & !GHOST);
+            }
             if IsWindowVisible(h).as_bool() == yes {
                 let _ = ShowWindow(h, if yes { SW_HIDE } else { SW_SHOWNOACTIVATE });
             }
         }
+    }
+}
+
+/// The moment any window shows, in Windows' own shell
+unsafe extern "system" fn on_shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
+    if object != 0 {
+        return;
+    }
+    let mut name = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut name) } as usize;
+    let name = String::from_utf16_lossy(&name[..n]);
+    if name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" {
+        hide(true);
     }
 }
 

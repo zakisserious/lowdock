@@ -5,6 +5,7 @@ use crate::{
     config::{self, PRESETS, Theme},
     desktop::Window,
     dock::{Dock, Item, Kind, Popup},
+    search,
 };
 use std::rc::Rc;
 
@@ -164,6 +165,16 @@ impl Dock {
         let playing = self.playing();
         match &item.kind {
             Kind::Search | Kind::Web(_) => magnifier(c, at, t.muted),
+            Kind::Timer(_) | Kind::Countdown => {
+                let (left, all) = self.countdown.map_or((1.0, 1.0), |c| (c.left(), c.length as f32));
+                let part = if item.kind == Kind::Countdown { left / all } else { 1.0 };
+                dial(c, at, part, t);
+                if item.kind == Kind::Countdown {
+                    let says = if left > 0.0 { search::clock(left.ceil() as u32) } else { "Done".into() };
+                    self.say(c, &says, at.x + size / 2.0, at.y + size / 2.0, 12.0 * g.scales[i], 600, t.text, size, Side::Middle);
+                }
+            }
+            Kind::Do(_) => power(c, at, t),
             Kind::Answer(_) => {
                 c.round(at.grown(-3.0 * s), size * 0.24, t.accent);
                 let ink = self.words.get("=", icon * 0.9, 600);
@@ -532,6 +543,7 @@ impl Dock {
         toggle!("Magnify icons under the pointer", cf.magnify, true, Do::Flip(|c| &mut c.magnify));
         slide!("Magnification", (cf.magnification - 1.1) / 1.1, format!("{:.1}\u{d7}", cf.magnification), cf.magnify, Slide::Magnify);
         toggle!("Hide the dock when it isn't in use", cf.auto_hide, true, Do::Flip(|c| &mut c.auto_hide));
+        toggle!("Keep windows off it", cf.make_room, !cf.auto_hide, Do::Flip(|c| &mut c.make_room));
         toggle!("Keep it out until a window is in its way", cf.show_on_empty, cf.auto_hide, Do::Flip(|c| &mut c.show_on_empty));
         for (i, (name, key)) in [("Left", "left"), ("Bottom", "bottom"), ("Right", "right")].into_iter().enumerate() {
             button!(Rect { y, ..third(i) }, name, cf.position == key, Do::Position(key));
@@ -601,6 +613,34 @@ impl Dock {
         self.thumbs.insert(path.into(), p.clone());
         p
     }
+}
+
+/// A ring with this much of it left
+fn dial(c: &mut Canvas, r: Rect, part: f32, t: &Theme) {
+    let k = r.w / 50.0;
+    let (x, y, far) = (r.x + r.w / 2.0, r.y + r.h / 2.0, 20.0 * k);
+    c.round(r.grown(-3.0 * k), r.w / 2.0, t.raised.alpha(0.9));
+    let at = |n: i32| {
+        let a = n as f32 / 60.0 * std::f32::consts::TAU;
+        (x + a.sin() * far, y - a.cos() * far)
+    };
+    for n in 0..60 {
+        let on = (n as f32) < part * 60.0;
+        c.line(at(n), at(n + 1), 3.4 * k, if on { t.accent } else { t.text.alpha(0.15) });
+    }
+}
+
+fn power(c: &mut Canvas, r: Rect, t: &Theme) {
+    let k = r.w / 50.0;
+    c.round(r.grown(-3.0 * k), r.w * 0.24, t.accent);
+    let ink = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 + k);
+    let at = |n: i32| {
+        let a = (n as f32 / 24.0 * 0.78 + 0.11) * std::f32::consts::TAU;
+        (x + a.sin() * 11.0 * k, y - a.cos() * 11.0 * k)
+    };
+    (0..24).for_each(|n| c.line(at(n), at(n + 1), 3.6 * k, ink));
+    c.line((x, y - 13.0 * k), (x, y - 3.0 * k), 3.6 * k, ink);
 }
 
 fn magnifier(c: &mut Canvas, r: Rect, ink: Colour) {
