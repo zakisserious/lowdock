@@ -12,9 +12,9 @@ It stays out until a window is in its way, then hides until you rest the pointer
   own colours, and recolours as they change.
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
-- **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D: the dock turns into the apps, open windows, files and sums you mean.
-- **A Start menu.** Pinned apps, what you use most, every app by letter or by kind, search, and the way out. On Linux,
-  switch its button on in the settings or put `lowdock menu` on a key.
+- **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D (Ctrl+Alt+D on Windows): the dock turns into the apps, open windows, files and sums you mean.
+- **A Start menu.** Pinned apps, what you use most, every app by letter or by kind, search, and the way out. Names that
+  are cut short show in full when you rest on them. On Linux, switch its button on in the settings or put `lowdock menu` on a key.
 - **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
   and `shut down` do that. The last two ask twice.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
@@ -29,13 +29,13 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Colors from the music.** If you like, the dock takes on the colors of the cover of what's playing.
 - **Put windows where you want them.** Right click an app, then Move Window: left half, right half, the whole screen, two side by side, or the next screen.
 - **Out of the way of games and films.** It goes when something is fullscreen. Hold the pointer at the edge for half a second to bring it out anyway.
-- **Any number of screens.** The dock comes to whichever screen's edge you touch.
+- **Any number of screens.** On Linux the dock comes to whichever screen's edge you touch; on Windows every screen has one.
 - **Bottom, left or right.** Icons, names, menus and previews stay upright on the side.
-- **Magnification, labels, running dots, unread badges, download progress, and a bounce when an app wants you.**
-- **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit.
+- **Magnification, labels, a dot for each window up to three, unread badges, download progress, and a bounce when an app wants you.**
+- **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit. Right click Start
+  or a divider for Task Manager, or the system monitors you have on Linux.
 - **Folders and Trash.** Click a folder to see its newest files. Drop files on a folder, the Trash or an app.
 - **Add anything.** Installed apps, websites, folders, scripts or commands.
-- **Multiple screens.** The dock opens on whichever screen you reach for.
 
 ![Typing a sum into the dock](assets/search.png)
 ![What's playing, and which app is making sound](assets/playing.png)
@@ -88,6 +88,10 @@ backup; on KDE it adds an autostart entry and a shortcut. The first time, your d
 | `lowdock enable` | Start the dock now and at every login |
 | `lowdock disable` | Stop it, and don't start it at login |
 | `lowdock settings` | Open the settings popup |
+| `lowdock menu` | Open the Start menu, or close it |
+| `lowdock keys` | Open the dock to use from the keyboard |
+| `lowdock app 1` | Open or go to the first app in the dock, and so on |
+| `lowdock refresh` | Look at the wallpaper and colours again |
 | `lowdock restart`, `start`, `stop` | Control the running dock |
 
 **To update**, run the `curl` and `makepkg` lines again, or `git pull` in the folder you cloned.
@@ -101,7 +105,10 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
 runs: see [its own page](windows).
 
-![The dock and the clock on Windows, in place of the taskbar](assets/windows-pointer.png)
+That download is 0.4.0. The Start menu, the dock on every screen, the new look and Task Manager in the menus came after it,
+so until the next version is out you need to [build it](windows#build) to have them.
+
+![The Start menu, the dock and the clock on Windows, in place of the taskbar](assets/windows-start.png)
 
 ## Use
 
@@ -109,14 +116,14 @@ runs: see [its own page](windows).
 |---|---|
 | Rest the pointer on the dock's edge of the screen | Show the dock |
 | Rest on a running app | Preview its windows |
-| Left click | Open the app or switch to it; click again to cycle its windows |
+| Left click | Open the app or switch to it; click again to cycle its windows. On Windows, that puts away an app with only one |
 | Middle click | Open a new window. On a preview, close that window. On a file you searched for, open its folder |
 | Scroll on an icon | Go through its windows, or change the volume of what's playing |
 | Drag an icon | Reorder; drag a running app in among the pinned ones to keep it there |
 | Right click, or press and hold | Menu |
 | Drag an icon off the dock | Remove it |
 | Drag a divider towards or away from the edge | Resize the icons |
-| Right click a divider, or Start | Task Manager, or the system monitors you have on Linux |
+| Right click a divider, or Start | Task Manager, or up to three of the system monitors you have on Linux |
 | Right click a divider | Hiding, magnification, previews, colours and **Dock Settings** |
 | Drop files on an icon | Open them with that app, move them to that folder, or trash them |
 
@@ -239,7 +246,8 @@ under other running apps, and `line` the borders and dividers.
 ## Good to know
 
 - Tested on Hyprland 0.57 (Lua config), KWin 6.8 and Sway 1.12, with Quickshell 0.3.2. It has also been used on a
-  full Plasma desktop. Sway was run on its own without a screen. Please report what's wrong.
+  full Plasma desktop. Sway was run on its own without a screen. The Start menu, the network and Bluetooth in the corner and
+  the menus of tray icons are newer, and have only been run on Sway and KWin by themselves. Please report what's wrong.
 - On KDE a small helper, `lowdock-kwin`, lists and pictures windows. KWin only answers programs with a desktop file
   that asks for it, so it needs the package rather than a clone.
 - With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer
@@ -250,7 +258,7 @@ under other running apps, and `line` the borders and dividers.
 - On Sway, niri and the like, a bar is taken to be at the top, as they don't say where one is.
 - Liquid glass shows windows behind it live, about 20 times a second, and the rest of the screen (wallpaper, bars)
   as it was when the dock opened.
-- It uses about 65 MB of memory, and no CPU while hidden or resting. Moving along the dock takes around 15% of one
+- It uses about 65 MB of memory, some 9 MB more since it has a Start menu, and no CPU while hidden or resting. Moving along the dock takes around 15% of one
   core, and live glass over a changing window about 2% more.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The edge also reveals the dock over fullscreen windows.
