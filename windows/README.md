@@ -3,7 +3,7 @@
 The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
 nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.2.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.3.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that.
 
 ![The dock and the clock, in place of the taskbar](../assets/windows-pointer.png)
@@ -19,7 +19,7 @@ in the corner has your tray icons, the network, sound, battery, time and date:
 
 | On it | Action |
 |---|---|
-| A tray icon | Click and right-click as usual |
+| The arrow | Your tray icons, to click and right-click as usual |
 | Network or battery | Quick Settings |
 | Sound | Scroll to change the volume, middle click to mute |
 | The time | Notifications and the calendar |

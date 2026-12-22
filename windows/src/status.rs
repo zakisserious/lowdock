@@ -253,7 +253,7 @@ impl Dock {
             at.x + w / 2.0
         };
         if !icons.is_empty() {
-            let m = spot(c, 28.0 * s, Spot::Arrow, if drawer.is_some() { "Hide tray icons".into() } else { format!("{} tray icons", icons.len()) });
+            let m = spot(c, 28.0 * s, Spot::Arrow, if drawer.is_some() { String::new() } else { format!("{} tray icons", icons.len()) });
             let way = if drawer.is_some() { -1.0 } else { 1.0 };
             c.line((m - 5.0 * s, mid + 2.5 * s * way), (m, mid - 2.5 * s * way), 2.0 * s, t.text);
             c.line((m, mid - 2.5 * s * way), (m + 5.0 * s, mid + 2.5 * s * way), 2.0 * s, t.text);

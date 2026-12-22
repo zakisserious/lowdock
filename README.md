@@ -13,8 +13,11 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
   show through. Solid and see-through too.
 - **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D: the dock turns into the apps, open windows and sums you mean.
+- **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
+  and `shut down` do that. The last two ask twice.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
-- **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings.
+- **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
+  wait in a drawer behind an arrow.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
@@ -87,7 +90,7 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 
 ### Windows
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.2.0/lowdock.exe)** and run
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.3.0/lowdock.exe)** and run
 it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
 runs: see [its own page](windows).
 
@@ -158,7 +161,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |
-| `autoHide` | `false` keeps the dock on screen and makes room for it |
+| `autoHide` | `false` keeps the dock on screen, floating over windows |
+| `makeRoom` | With `autoHide` off, keep windows off the dock instead |
 | `showOnEmpty` | Stay on screen until a window is in the way, if `autoHide` is on |
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
