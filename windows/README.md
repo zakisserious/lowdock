@@ -113,7 +113,8 @@ There are six (`petKind`): `cat`, `dog`, `bunny`, `penguin`, `duck` and `slime`.
 **Show the file shelf** in the settings (`shelf` in `dock.json`, off to begin with) puts a shelf on the dock. Drop files on
 its icon to keep them at hand: only where they are is kept, up to 100, and the oldest makes room for a new one. Nothing
 moves or deletes them. Click one to open it, or the small cross to take it off. The list is in
-`%APPDATA%\lowdock\shelf.json`. Dragging files out of the shelf to other apps is not there yet.
+`%APPDATA%\lowdock\shelf.json`. Drag a file out of the shelf to another app to copy or link it; it is never moved
+or deleted.
 
 ### Clipboard
 
@@ -134,7 +135,9 @@ when you choose a town in the United States.
 ### System stats
 
 **Show system stats** in the settings (`stats` in `dock.json`, off to begin with) puts the processor and memory on the
-dock. Click it for a minute of the processor and how much memory is in use. Nothing is read while the dock is hidden.
+dock. Click it for a minute of the processor, how much memory is in use, how much the network sends and receives, and
+the processor's temperature when Windows tells it without administrator rights (otherwise that line is left out).
+Nothing is read while the dock is hidden.
 
 ### Colours
 

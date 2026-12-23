@@ -419,6 +419,8 @@ pub struct Dock {
     peek: Option<Instant>,
     pub launching: Option<(String, Instant)>,
     pub press: Option<(Option<usize>, f32, f32, Instant)>,
+    /// A shelf file whose press may become an OLE drag out of the shelf
+    shelf_press: Option<(usize, f32, f32)>,
     handled: bool,
     pub drag: Option<String>,
     /// The app or folder that the dragged one would join
@@ -1289,6 +1291,7 @@ impl Dock {
             }
             self.popup = Popup::None;
             self.popup_rect = None;
+            self.shelf_press = None;
             self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
@@ -1605,6 +1608,17 @@ impl Dock {
             let (dx, dy) = (x - wx, y - wy);
             self.rising = dy < -1.0 && -dy > dx.abs() * 0.3;
         }
+        if let Some((i, px, py)) = self.shelf_press {
+            if (self.pointer.0 - px).hypot(self.pointer.1 - py) > 10.0 * self.scale {
+                self.shelf_press = None;
+                self.handled = true;
+                if let Some(path) = self.tools.shelf.files.get(i).cloned() {
+                    let _ = unsafe { ReleaseCapture() };
+                    crate::shelf::drag(&path);
+                    self.dirty = true;
+                }
+            }
+        }
 
         self.reach_edge(p);
         self.start_moved(moved);
@@ -1616,7 +1630,7 @@ impl Dock {
         area.h += self.margin(); // down to the edge
         let mine = self.hovering || self.at_edge.is_some() || self.files_over || unsafe { WindowFromPoint(p) } == self.hwnd;
         let over_popup = self.open && self.popup_rect.is_some_and(|r| r.grown(2.0).holds(self.pointer.0, self.pointer.1));
-        let holding = self.press.is_some() || self.drag.is_some() || self.resize.is_some();
+        let holding = self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.shelf_press.is_some();
         let over_drop = self.open && !over_popup && !holding && self.told.holds(self.pointer);
         if over_drop != self.told.over || over_drop && self.told.on(was) != self.told.on(self.pointer) {
             self.told.over = over_drop;
@@ -1961,7 +1975,7 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some();
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some();
         // Nothing to follow closely while it only sits there
         let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
             self.effects.between()
@@ -3559,9 +3573,18 @@ impl Dock {
 
     fn pressed(&mut self) {
         self.handled = false;
+        self.shelf_press = None;
         if self.told.over || self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) {
             if matches!(self.popup, Popup::Start(_)) {
                 self.start_pressed();
+            } else if self.over_popup && matches!(self.popup, Popup::Tool { id: Tool::Shelf, .. }) {
+                let (x, y) = self.pointer;
+                let hit = self.hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone());
+                if let Some(Do::Tool(Action::ShelfFile(i))) = hit
+                    && self.tools.shelf.kind(i) != crate::shelf::Kind::Gone
+                {
+                    self.shelf_press = Some((i, self.pointer.0, self.pointer.1));
+                }
             }
             return;
         }
@@ -3576,6 +3599,7 @@ impl Dock {
 
     fn released(&mut self) {
         let press = self.press.take();
+        self.shelf_press = None;
         if self.resize.take().is_some() {
             self.icons.clear();
             self.place(None);
@@ -4193,6 +4217,7 @@ pub fn run() -> Result<()> {
             peek: None,
             launching: None,
             press: None,
+            shelf_press: None,
             handled: false,
             drag: None,
             drag_onto: None,

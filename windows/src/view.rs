@@ -1010,7 +1010,7 @@ impl Dock {
                     hits.push((b, Do::Tool(crate::tools::Action::RemoveShelf(i))));
                 }
                 let foot = r.y + grid_h;
-                self.say(c, "They stay where they are", r.x + 10.0 * s, foot + 19.0 * s, 12.0, 400, t.muted, 220.0 * s, Side::Left);
+                self.say(c, "Drag them out to other apps", r.x + 10.0 * s, foot + 19.0 * s, 12.0, 400, t.muted, 220.0 * s, Side::Left);
                 let label = "Take All Off";
                 let ink = self.words.get(label, 12.0 * s, 400);
                 let bw = ink.w as f32 + 20.0 * s;
@@ -1096,7 +1096,9 @@ impl Dock {
                 let stats = &self.tools.stats;
                 let past = stats.past.clone();
                 let (processor, memory, memory_all, part) = (stats.processor, stats.memory, stats.memory_all, stats.memory_part());
-                let r = self.popup_at(300.0 * s, 142.0 * s, foot, along);
+                let (warmth, down, up) = (stats.warmth, stats.down, stats.up);
+                let tall = (146.0 + if warmth > 0 { 24.0 } else { 0.0 } + 62.0) * s;
+                let r = self.popup_at(300.0 * s, tall, foot, along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
                 let (x, w) = (r.x + 10.0 * s, r.w - 20.0 * s);
                 let mut y = r.y + 8.0 * s;
@@ -1108,10 +1110,13 @@ impl Dock {
                 let chart = Rect::new(x, y, w, 34.0 * s);
                 let cell = (chart.w + 2.0 * s) / 40.0;
                 let bar = (cell - 2.0 * s).max(1.0);
-                for i in 0..40 {
+                let clocks = |i: usize| {
                     let at = i as isize - 40 + past.len() as isize;
-                    let v = if at >= 0 { past.get(at as usize).copied() } else { None };
-                    let tall = v.map_or(2.0 * s, |p| (chart.h * (p as f32 / 100.0).clamp(0.0, 1.0)).max(2.0 * s));
+                    if at >= 0 { past.get(at as usize).copied() } else { None }
+                };
+                for i in 0..40 {
+                    let v = clocks(i);
+                    let tall = v.map_or(2.0 * s, |p| (chart.h * (p.processor as f32 / 100.0).clamp(0.0, 1.0)).max(2.0 * s));
                     let colour = if v.is_some() { t.accent } else { t.text.alpha(0.12) };
                     c.round(Rect::new(chart.x + i as f32 * cell, chart.y + chart.h - tall, bar, tall), (bar / 2.0).min(1.5 * s), colour);
                 }
@@ -1124,6 +1129,31 @@ impl Dock {
                 c.round(Rect::new(x, y, w, 6.0 * s), 3.0 * s, t.text.alpha(0.12));
                 c.round(Rect::new(x, y, w * part.clamp(0.0, 1.0), 6.0 * s), 3.0 * s, t.accent);
                 y += 6.0 * s + 10.0 * s;
+                if warmth > 0 {
+                    self.say(c, "Temperature", x, y + 12.0 * s, 13.0, 400, t.text, w - 120.0 * s, Side::Left);
+                    let said = format!("{warmth} \u{00b0}C");
+                    let ink = self.words.get(&said, 13.0 * s, 600);
+                    c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.text);
+                    y += 24.0 * s;
+                }
+                self.say(c, "Network", x, y + 12.0 * s, 13.0, 400, t.text, w - 180.0 * s, Side::Left);
+                let said = if down < 0.0 || up < 0.0 {
+                    "\u{2026}".into()
+                } else {
+                    format!("\u{2193} {}/s   \u{2191} {}/s", Stats::size(down.round().max(0.0) as u64), Stats::size(up.round().max(0.0) as u64))
+                };
+                let ink = self.words.get(&said, 13.0 * s, 600);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.text);
+                y += 24.0 * s;
+                let net = Rect::new(x, y, w, 34.0 * s);
+                let busiest = past.iter().map(|p| (p.down + p.up) as f32).fold(100.0 * 1024.0, f32::max);
+                for i in 0..40 {
+                    let v = clocks(i);
+                    let tall = v.map_or(2.0 * s, |p| (net.h * (((p.down + p.up) as f32 / busiest).clamp(0.0, 1.0))).max(2.0 * s));
+                    let colour = if v.is_some() { t.accent } else { t.text.alpha(0.12) };
+                    c.round(Rect::new(net.x + i as f32 * cell, net.y + net.h - tall, bar, tall), (bar / 2.0).min(1.5 * s), colour);
+                }
+                y += 34.0 * s + 4.0 * s;
                 let button = Rect::new(x, y, w, 28.0 * s);
                 let over = self.over(&button);
                 c.round(button, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });

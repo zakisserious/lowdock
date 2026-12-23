@@ -237,7 +237,7 @@ town. Every value is checked; a file that doesn't pass changes nothing. Import k
 | `lyricsSide` | Where on the dock: it gets longer on the `"left"` (to begin with), the `"right"` or `"both"` sides, or the words are `"above"` it |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
-| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them |
+| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them. Drag one out to copy or link it |
 | `clipboard` | What you copied, to copy it again. Off to begin with. Kept in memory only. Linux needs `wl-clipboard` |
 | `clipboardPaused` | Keep nothing of what is copied for now |
 | `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
