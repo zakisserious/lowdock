@@ -17,6 +17,7 @@ Scope {
     property var levels: Array(places).fill(0) // how high the edge is there; about 0 to 1
     property real glow: 0 // 0 to 1, bright at a beat
     property bool plain: false // there is no cava
+    property int failed: 0 // times it ended by itself
     property real loud: 0
     property var poked: null // the dock whose edge was pushed at, by a click, until that has settled
     property real pokedFor: 0
@@ -85,6 +86,7 @@ Scope {
         if (!active)
             return;
         poked = null;
+        failed = 0;
         levels = Array(places).fill(0);
         speeds = levels;
         heard = Array(count).fill(0);
@@ -133,16 +135,24 @@ Scope {
         }
     }
 
+    Timer {
+        id: again
+
+        interval: 200 * (1 + beat.failed)
+    }
+
     Process {
-        running: beat.active && !beat.plain
+        running: beat.active && !beat.plain && !again.running
         command: ["sh", "-c", `command -v cava >/dev/null && [ -d "$XDG_RUNTIME_DIR" ] || exit 9
 f=$XDG_RUNTIME_DIR/lowdock-beat
 printf '%s\n' '[general]' 'framerate=${beat.light ? 30 : 60}' 'bars=${beat.count}' 'lower_cutoff_freq=40' 'higher_cutoff_freq=10000' '[smoothing]' 'noise_reduction=35' '[output]' 'method=raw' 'channels=mono' 'raw_target=/dev/stdout' 'data_format=ascii' 'ascii_max_range=1000' >"$f" || exit 9
 exec cava -p "$f"`]
-        onExited: {
-            // Also if it can't listen, but not when stopped from here
-            if (beat.active)
+        onExited: code => {
+            // It can also end by itself, or have been stopped from here just before the next song
+            if (code === 9 || beat.active && ++beat.failed > 5)
                 beat.plain = true;
+            else
+                again.restart();
         }
 
         stdout: SplitParser {
