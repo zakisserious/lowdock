@@ -18,7 +18,7 @@ optdepends=('gtk3: drop files on an app to open them'
             'networkmanager: show the network in the corner'
             'bluez: show Bluetooth in the corner')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('542d569a0cdcce5f95527d27b3ee83d35ed062c59ebe6543e17a7b8b0ee6a64a')
+sha256sums=('7644a517ac2074070f60287e45a231b6f8bbcae4b334e46c4ac08467b8395199')
 
 build() {
   make -C "$pkgname-$pkgver/kwin"
