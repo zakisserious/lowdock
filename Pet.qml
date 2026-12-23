@@ -1,101 +1,160 @@
 import QtQuick
-import Quickshell.Io
 
-// A small pet that lives on the dock's upper edge: it walks along it, naps, and hops while music plays. The
-// six of them are drawn in pets.json, which the Windows version uses too. While it naps nothing runs but
-// the timer that wakes it.
+// A small pet that lives on the dock's upper edge. It walks from one end to the other, sits and naps, dances
+// while music plays, runs to the pointer when that is on the dock, and is glad about a click. pets/draw.py
+// drew the pictures, which the Windows version uses too.
 Item {
     id: pet
 
     required property var dock // the dock's window
     required property string kind
+    required property bool pixels // made of squares
     required property bool playing // music is playing
     required property bool still // the desktop leaves animations out
     required property bool calm // light effects
 
-    readonly property int dot: Math.max(2, Math.round(dock.icon / 26)) // the size of one of its squares
     readonly property bool shown: dock.out && dock.slide > 0
-    readonly property bool dancing: playing && !still
-    readonly property real span: Math.max(0, dock.rowWidth + dock.pad * 2 - 16 - width)
-    readonly property var look: all[kind] ?? all.cat ?? null
+    readonly property real part: width / 136 // what it is drawn in
+    readonly property real span: Math.max(1, dock.rowWidth + dock.pad * 2 - 100 * part)
+    readonly property real wanted: Math.max(0, Math.min(span, dock.rowLeft + dock.cursor - from - 50 * part)) // the pointer
+    readonly property bool far: Math.abs(wanted - place * span) > 45 * part
+    readonly property real from: dock.rowLeft - dock.pad
+    // Glad comes before all else, then company, then music
+    readonly property string mood: still ? "nap" : glad > 0 ? "glad" : dock.hovering ? far ? "run" : "sit" : playing ? "dance" : own
+    readonly property int frame: ({ walk: tick % 20, run: tick % 20, sit: 20 + tick % 24, nap: 44 + tick % 8, dance: 52 + tick % 20, glad: 52 + tick % 20 })[mood]
 
-    property var all: ({})
-    property bool awake: false
-    property int steps: 0 // left until its nap
-    property int foot: 0
+    property string own: "walk" // what it does by itself: walk, sit or nap
+    property int rest: 0 // of that, unless it walks: then it goes on to the end
+    property int glad: 0
+    property int tick: 0
     property int dir: 1
-    property real place: 0.15 // along the dock's upper edge, 0 to 1
+    property real place: 0.1 // along the dock's upper edge, 0 to 1
 
-    width: 18 * dot
-    height: 14 * dot
-    visible: shown && look !== null
-    x: dock.rowLeft - dock.pad + 8 + place * span
-    y: dock.depth - dock.margin - dock.pillHeight - height + 2 * dot - (dancing && foot ? 2 * dot : 0) - (dock.dancing > 0 ? dock.waveAt((x + width / 2 - dock.rowLeft + dock.pad + dock.wingLeft) / Math.max(1, dock.rowWidth + dock.pad * 2 + dock.wingLeft + dock.wingRight)) * 0.85 : 0)
-    transform: [
-        Scale { origin.x: pet.width / 2; origin.y: pet.height / 2; xScale: pet.dir; yScale: pet.dock.flipped ? -1 : 1 },
-        Rotation { origin.x: pet.width / 2; origin.y: pet.height / 2; angle: -pet.dock.turn }
-    ]
+    // Squares are only crisp at a whole number of pixels each
+    width: pixels ? Math.max(2, Math.round(dock.icon * 1.15 / 26)) * 26 : Math.round(dock.icon * 1.15)
+    height: width
+    visible: shown
+    x: from + place * span - 18 * part
+    y: dock.depth - dock.margin - dock.pillHeight - height + 5 * part - (dock.dancing > 0 ? dock.waveAt((x + width / 2 - from + dock.wingLeft) / Math.max(1, dock.rowWidth + dock.pad * 2 + dock.wingLeft + dock.wingRight)) * 0.85 : 0)
 
-    function step(): void {
-        if (!awake && !dancing) {
-            awake = true;
-            steps = 30 + Math.random() * 50;
-            if (Math.random() < 0.5)
-                dir = -dir;
-            return;
-        }
-        foot = 1 - foot;
-        if (dancing) {
-            if (Math.random() < 0.08)
-                dir = -dir;
-            return;
-        }
-        place = Math.max(0, Math.min(1, place + dir * dot / Math.max(1, span)));
-        if (place === 0 || place === 1)
-            dir = place ? -1 : 1;
-        if (--steps <= 0)
-            awake = false;
+    function go(by: real): void {
+        dir = by < 0 ? -1 : 1;
+        place = Math.max(0, Math.min(1, place + by * part / span));
     }
 
-    FileView {
-        path: Qt.resolvedUrl("pets.json")
-        onLoaded: pet.all = JSON.parse(text())
+    function step(): void {
+        const by = calm && mood !== "nap" ? 2 : 1; // half as often, two frames on
+        tick = (tick + by) % 120;
+        if (mood === "glad") {
+            glad--;
+            return;
+        }
+        if (mood === "run")
+            return go(wanted > place * span ? 5.4 * by : -5.4 * by);
+        if (dock.hovering) {
+            if (Math.abs(wanted - place * span) > 12 * part)
+                dir = wanted < place * span ? -1 : 1;
+            return;
+        }
+        if (mood === "dance") {
+            if (tick % 40 === 0)
+                dir = -dir;
+            return;
+        }
+        let next = "walk"; // on, the way it was going
+        if (own === "walk") {
+            go(dir * 1.8 * by);
+            const end = dir > 0 ? place === 1 : place === 0;
+            if (!end && Math.random() > 0.0012)
+                return;
+            next = end && Math.random() < 0.5 ? "nap" : "sit";
+            if (end)
+                dir = -dir;
+        } else if (--rest > 0) {
+            return;
+        }
+        rest = next === "sit" ? 40 + Math.random() * 50 : 60 + Math.random() * 60;
+        own = next;
+    }
+
+    onMoodChanged: {
+        tick = 0;
+        if (!still)
+            pop.restart();
+    }
+
+    // Into the next pose with a little bounce, rather than at once
+    NumberAnimation {
+        id: pop
+
+        target: body
+        property: "squash"
+        from: 0.8
+        to: 1
+        duration: 260
+        easing.type: Easing.OutBack
+        easing.overshoot: 3
     }
 
     Timer {
-        interval: pet.dancing ? 260 : pet.awake ? pet.calm ? 300 : 180 : 25000
+        interval: ({ glad: 33, run: 22, dance: 40, walk: 33, sit: 110, nap: 350 })[pet.mood] * (pet.calm && pet.mood !== "nap" ? 2 : 1)
         repeat: true
         running: pet.visible && !pet.still
         onTriggered: pet.step()
     }
 
-    // Each picture is painted once and then only shown or hidden
-    Repeater {
-        model: pet.look ? [pet.look.walk[0], pet.look.walk[1], pet.look.sleep] : []
+    MouseArea {
+        x: 18 * pet.part
+        y: 30 * pet.part
+        width: 100 * pet.part
+        height: pet.height - y
+        cursorShape: Qt.PointingHandCursor
+        onClicked: {
+            pet.glad = 60;
+            pet.own = "sit";
+            pet.rest = 48;
+        }
+    }
 
-        Canvas {
-            required property var modelData
-            required property int index
+    // At the sides of the screen it climbs, as it is turned with the dock
+    Item {
+        anchors.fill: parent
 
-            anchors.fill: parent
-            visible: index === (pet.awake || pet.dancing ? pet.foot : 2)
-            onPaint: {
-                const c = getContext("2d"), d = pet.dot;
-                c.reset();
-                // Dark all round first, so that it stands out on every wallpaper
-                for (const edge of [true, false])
-                    modelData.forEach((row, y) => [...row].forEach((dot, x) => {
-                        if (dot === ".")
-                            return;
-                        c.fillStyle = edge ? "#14141c" : pet.look.colors[dot];
-                        if (edge) {
-                            c.fillRect(x * d, (y + 1) * d, 3 * d, d);
-                            c.fillRect((x + 1) * d, y * d, d, 3 * d);
-                        } else {
-                            c.fillRect((x + 1) * d, (y + 1) * d, d, d);
-                        }
-                    }));
+        PetFrame {
+            id: body
+
+            kind: pet.kind
+            pixels: pet.pixels
+            width: pet.width
+            height: pet.height
+
+            property real squash: 1
+            property real facing: pet.dir
+
+            Behavior on facing {
+                NumberAnimation { duration: 140; easing.type: Easing.InOutQuad }
             }
+
+            at: pet.frame
+            transform: Scale { origin.x: pet.width / 2; origin.y: pet.height; xScale: body.facing * (2 - body.squash); yScale: body.squash }
+        }
+
+        // What it feels: a heart, a note or a z that goes up from its head and fades
+        PetFrame {
+            kind: pet.kind
+            pixels: pet.pixels
+            width: pet.width
+            height: pet.height
+
+            readonly property int long: pet.mood === "nap" ? 8 : 30
+            readonly property real up: pet.tick % long / long
+
+            at: ({ glad: 72, dance: 73, nap: 74 })[pet.mood] ?? 72
+            visible: pet.mood === "glad" || pet.mood === "dance" || pet.mood === "nap"
+            scale: pet.pixels ? 1 : 0.55 + up * 0.15
+            opacity: 1 - up * up
+            x: pet.width * (0.3 + 0.08 * Math.sin(up * 5)) * (pet.mood !== "nap" && pet.tick % 60 > 29 ? -1 : 1)
+            y: pet.height * ((pet.mood === "nap" ? -0.05 : -0.38) - up * 0.22)
         }
     }
 }

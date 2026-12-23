@@ -30,7 +30,7 @@ BOOLS = {
     "weatherFahrenheit": False, "stats": False, "clock": False, "attention": True,
     "updates": True, "autoHide": True, "makeRoom": False, "everyScreen": True,
     "ownWindows": True, "showOnEmpty": True, "magnify": True, "previews": True,
-    "glass": False, "pet": False, "weatherGlass": False,
+    "glass": False, "pet": False, "petPixels": False, "weatherGlass": False,
 }
 ENUMS = {
     "position": ({"bottom", "left", "right"}, "bottom"),

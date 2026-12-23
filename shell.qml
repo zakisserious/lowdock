@@ -1880,6 +1880,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool lively: true // icons spring when clicked, and make room when one is dragged
             property bool pet: false // a small pet that walks, naps and dances on the dock's upper edge
             property string petKind: "cat" // cat, dog, bunny, penguin, duck or slime
+            property bool petPixels: false // made of squares, as in old games
             property bool live: true // tells about the next song, calls, downloads and the like on a drop
             property bool liveVolume: false // ...and about the volume, which most desktops do themselves
             property bool lyrics: false // the words of the song in the player; asks lrclib.net, so it is told what plays
