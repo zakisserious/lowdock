@@ -1048,26 +1048,6 @@ PanelWindow {
         }
     }
 
-    // Said in words too, as not everyone tells the colors apart
-    component Cost: Rectangle {
-        property int level
-
-        visible: level > 0
-        width: costText.implicitWidth + 12
-        height: 16
-        radius: 8
-        color: Qt.alpha(level > 1 ? "#ff8a4c" : "#f2c14e", 0.22)
-
-        Label {
-            id: costText
-
-            anchors.centerIn: parent
-            font.pixelSize: 10
-            font.weight: Font.Medium
-            text: parent.level > 1 ? "Uses more" : "Uses a bit more"
-        }
-    }
-
     component Toggle: Item {
         id: toggle
 
@@ -1088,11 +1068,12 @@ PanelWindow {
             text: toggle.label
         }
 
-        Cost {
+        SettingCost {
             anchors.left: named.right
             anchors.leftMargin: 8
             anchors.verticalCenter: named.verticalCenter
             level: toggle.cost
+            ink: panel.theme.text
         }
 
         Label {
