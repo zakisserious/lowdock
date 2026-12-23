@@ -159,8 +159,8 @@ mod tests {
         assert_eq!(c.items[0], "99");
         c.add("x".repeat(LONGEST + 1));
         assert_eq!(c.items[0], "99");
-        c.add("y".repeat(200_000));
-        assert_eq!(c.items.len(), 1);
+        c.add("y".repeat(LONGEST));
+        assert_eq!(c.items[0], "y".repeat(LONGEST));
         let mut c = Clips::default();
         for i in 0..6 {
             c.add(format!("{i}{}", "z".repeat(99_999)));

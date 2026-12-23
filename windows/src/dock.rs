@@ -1058,6 +1058,9 @@ impl Dock {
                 crate::sites::ask(&address);
             }
             if let Some(path) = f.key.strip_prefix("|file") {
+                if self.thumbs.len() >= 32 {
+                    self.thumbs.clear();
+                }
                 self.thumbs.insert(path.into(), f.picture);
                 continue;
             }
@@ -1121,6 +1124,7 @@ impl Dock {
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
             self.views.clear();
+            self.thumbs.clear();
             self.dirty = true;
         }
     }
@@ -1963,12 +1967,24 @@ impl Dock {
 
     pub fn dropped(&mut self, files: Vec<String>) {
         let item = self.hot_for_files().and_then(|i| self.items.get(i)).cloned();
-        if let Some(item) = item.filter(|_| !files.is_empty()) {
-            match item.kind {
-                Kind::App => desktop::open_with(&item.app.path, &files),
-                Kind::Folder => desktop::move_files(&files, &item.app.path),
-                Kind::Bin => desktop::bin_files(&files),
-                _ => {}
+        if !files.is_empty() {
+            let takes_nothing = item.as_ref().is_none_or(|i| {
+                matches!(
+                    i.kind,
+                    Kind::Tool(_) | Kind::Search | Kind::Media | Kind::Start | Kind::Divider | Kind::Timer(_) | Kind::Countdown | Kind::Do(_) | Kind::Setting(_) | Kind::Web(_) | Kind::Answer(_)
+                )
+            });
+            if self.config.shelf && (takes_nothing || item.as_ref().is_some_and(|i| i.kind == Kind::Tool(Tool::Shelf))) {
+                if self.tools.shelf.add(&files) {
+                    self.shelf_changed();
+                }
+            } else if let Some(item) = item {
+                match item.kind {
+                    Kind::App => desktop::open_with(&item.app.path, &files),
+                    Kind::Folder => desktop::move_files(&files, &item.app.path),
+                    Kind::Bin => desktop::bin_files(&files),
+                    _ => {}
+                }
             }
         }
         self.hide();
@@ -1984,6 +2000,10 @@ impl Dock {
                 Tool::Weather => {
                     let last = self.tools.weather.ahead().len().saturating_sub(8);
                     *first = (*first as isize + by).clamp(0, last as isize) as usize;
+                }
+                Tool::Shelf => {
+                    let last = self.tools.shelf.files.len().saturating_sub(16);
+                    *first = (*first as isize + by * 4).clamp(0, last as isize) as usize;
                 }
                 Tool::Stats => {}
                 Tool::Clipboard => {
@@ -2116,6 +2136,14 @@ impl Dock {
             return m;
         };
         match &item.kind {
+            Kind::Tool(Tool::Shelf) => {
+                let mut m = vec![row("Open", Act::Activate(i.unwrap_or(0)))];
+                if !self.tools.shelf.files.is_empty() {
+                    m.push(row("Take Everything Off", Act::Tool(Action::ClearShelf)));
+                }
+                m.extend([gap(), row("Remove from Dock", Act::Flip(|c| &mut c.shelf))]);
+                m
+            }
             Kind::Tool(Tool::Weather) => vec![
                 row("Open", Act::Activate(i.unwrap_or(0))),
                 row("Choose the Place\u{2026}", Act::Tool(Action::OpenSettings)),
@@ -2410,8 +2438,19 @@ impl Dock {
         }
     }
 
+    /// Stores the shelf's list, and says how many are on it
+    fn shelf_changed(&mut self) {
+        self.tools.shelf.look();
+        self.tools.shelf.save(&desktop::config_dir().join("shelf.json"));
+        self.refresh_items();
+        self.dirty = true;
+    }
+
     fn open_tool(&mut self, tool: Tool, i: usize) {
         self.close_popup();
+        if tool == Tool::Shelf {
+            self.tools.shelf.look();
+        }
         let along = self.middle(i);
         self.popup = Popup::Tool { id: tool, along, chosen: 0, first: 0 };
         self.dirty = true;
@@ -2468,6 +2507,31 @@ impl Dock {
                     self.tools.place.forget();
                     self.place_focus = false;
                     self.changed();
+                }
+            }
+            Action::ShelfFile(i) => {
+                if self.tools.shelf.kind(i) != crate::shelf::Kind::Gone
+                    && let Some(path) = self.tools.shelf.files.get(i).cloned()
+                {
+                    desktop::open(&path);
+                    self.hide();
+                }
+            }
+            Action::RemoveShelf(i) => {
+                self.tools.shelf.remove(i);
+                self.shelf_changed();
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    let n = self.tools.shelf.files.len();
+                    *chosen = (*chosen).min(n.saturating_sub(1));
+                    *first = (*first).min(n.saturating_sub(16));
+                }
+            }
+            Action::ClearShelf => {
+                self.tools.shelf.clear();
+                self.shelf_changed();
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    *chosen = 0;
+                    *first = 0;
                 }
             }
         }
@@ -2588,18 +2652,15 @@ impl Dock {
             }
             '\u{8}' => {
                 self.tools.place.text.pop();
-                self.tools.place.said.clear();
-                self.tools.place.found.clear();
+                self.tools.place.cancel();
             }
             '\u{7f}' => {
                 self.tools.place.text.clear();
-                self.tools.place.said.clear();
-                self.tools.place.found.clear();
+                self.tools.place.cancel();
             }
             c if !c.is_control() && self.tools.place.text.chars().count() < 80 => {
                 self.tools.place.text.push(c);
-                self.tools.place.said.clear();
-                self.tools.place.found.clear();
+                self.tools.place.cancel();
             }
             _ => {}
         }
@@ -2933,6 +2994,34 @@ impl Dock {
         }
         if let Popup::Tool { id, chosen, first, .. } = &mut self.popup {
             match id {
+                Tool::Shelf => {
+                    let n = self.tools.shelf.files.len();
+                    let to = match k {
+                        VK_LEFT => chosen.checked_sub(1),
+                        VK_RIGHT => Some((*chosen + 1).min(n.saturating_sub(1))),
+                        VK_UP => Some(chosen.saturating_sub(4)),
+                        VK_DOWN => Some((*chosen + 4).min(n.saturating_sub(1))),
+                        VK_RETURN => {
+                            let i = *chosen;
+                            if i < n {
+                                return self.do_tool(Action::ShelfFile(i));
+                            }
+                            return;
+                        }
+                        VK_DELETE if *chosen < n => {
+                            let i = *chosen;
+                            return self.do_tool(Action::RemoveShelf(i));
+                        }
+                        VK_ESCAPE => return self.close_popup(),
+                        _ => return,
+                    };
+                    if let Some(to) = to {
+                        *chosen = to;
+                        let line = to / 4 * 4;
+                        *first = (*first).clamp(line.saturating_sub(12), line);
+                    }
+                    return;
+                }
                 Tool::Weather => {
                     let last = self.tools.weather.ahead().len().saturating_sub(8);
                     match k {
@@ -3679,6 +3768,7 @@ pub fn run() -> Result<()> {
             badges_seen: 0,
             one_screen: true,
         };
+        dock.tools.shelf = crate::shelf::Shelf::load(&desktop::config_dir().join("shelf.json"));
         dock.taskbar.keep(dock.config.replace_taskbar, dock.wants_room());
         dock.place(None);
         dock.refresh_items();

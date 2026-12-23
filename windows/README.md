@@ -86,6 +86,13 @@ that opens on what's playing, line by line as they are sung. When you open that 
 title, an artist and a length of 30 seconds to 20 minutes it doesn't ask. The words of the last twelve songs are kept in memory
 and never written to the disk.
 
+### File shelf
+
+**Show the file shelf** in the settings (`shelf` in `dock.json`, off to begin with) puts a shelf on the dock. Drop files on
+its icon to keep them at hand: only where they are is kept, up to 100, and the oldest makes room for a new one. Nothing
+moves or deletes them. Click one to open it, or the small cross to take it off. The list is in
+`%APPDATA%\lowdock\shelf.json`. Dragging files out of the shelf to other apps is not there yet.
+
 ### Clipboard
 
 **Keep a clipboard history** in the settings (`clipboard` in `dock.json`, off to begin with) keeps the last 50 texts you

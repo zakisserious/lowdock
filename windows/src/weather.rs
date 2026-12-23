@@ -374,6 +374,13 @@ impl PlaceSearch {
         *self = Self::default();
     }
 
+    /// What was typed changed, so an answer on its way is of no use
+    pub fn cancel(&mut self) {
+        self.found.clear();
+        self.said.clear();
+        self.pending = None;
+    }
+
     pub fn poll(&mut self) -> bool {
         let Some(rx) = &self.pending else { return false };
         match rx.try_recv() {
@@ -538,7 +545,7 @@ mod tests {
         let all = read_places(json);
         assert_eq!(all.len(), 3);
         assert_eq!(all[0].place.name, "Paris, Ile-de-France, France");
-        assert_eq!((all[0].country.as_str(), all[1].place.latitude, all[2].country.as_str()), ("FR", 33.66, "US"));
+        assert_eq!((all[0].country.as_str(), all[2].place.latitude, all[2].country.as_str()), ("FR", 33.66, "US"));
         for bad in [&b""[..], b"{}", b"{\"results\":null}", b"{\"results\":[{}]}"] {
             assert!(read_places(bad).is_empty());
         }

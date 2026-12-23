@@ -4,6 +4,7 @@ use crate::{
     clips::Clips,
     config::Config,
     stats::Stats,
+    shelf::Shelf,
     weather::{self, PlaceSearch, Weather},
 };
 
@@ -12,6 +13,7 @@ pub enum Tool {
     Weather,
     Stats,
     Clipboard,
+    Shelf,
 }
 
 impl Tool {
@@ -20,6 +22,7 @@ impl Tool {
             Tool::Weather => "&weather",
             Tool::Stats => "&stats",
             Tool::Clipboard => "&clipboard",
+            Tool::Shelf => "&shelf",
         }
     }
 
@@ -28,6 +31,7 @@ impl Tool {
             Tool::Weather => config.weather,
             Tool::Stats => config.stats,
             Tool::Clipboard => config.clipboard,
+            Tool::Shelf => config.shelf,
         }
     }
 }
@@ -43,6 +47,9 @@ pub enum Action {
     OpenSettings,
     PlaceField,
     ChoosePlace(usize),
+    ShelfFile(usize),
+    RemoveShelf(usize),
+    ClearShelf,
 }
 
 #[derive(Default)]
@@ -51,12 +58,13 @@ pub struct Tools {
     pub place: PlaceSearch,
     pub stats: Stats,
     pub clips: Clips,
+    pub shelf: Shelf,
 }
 
 impl Tools {
     /// In the order they stand on the dock
     pub fn ids(config: &Config) -> Vec<Tool> {
-        [Tool::Weather, Tool::Stats, Tool::Clipboard].into_iter().filter(|t| t.enabled(config)).collect()
+        [Tool::Weather, Tool::Stats, Tool::Clipboard, Tool::Shelf].into_iter().filter(|t| t.enabled(config)).collect()
     }
 
     pub fn name_of(&self, tool: Tool, config: &Config) -> String {
@@ -71,6 +79,10 @@ impl Tools {
             }
             Tool::Stats => self.stats.summary(),
             Tool::Clipboard => if config.clipboard_paused { "Clipboard, paused".into() } else { "Clipboard".into() },
+            Tool::Shelf => {
+                let n = self.shelf.files.len();
+                if n == 0 { "Shelf".into() } else { format!("Shelf, {n} file{}", if n == 1 { "" } else { "s" }) }
+            }
         }
     }
 }

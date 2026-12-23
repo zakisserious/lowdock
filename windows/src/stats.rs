@@ -1,6 +1,5 @@
 //! How busy the processor and memory are, read from Windows every two seconds while the dock is on screen.
 
-#[derive(Default)]
 pub struct Stats {
     pub processor: i32, // per cent, or -1 if not known yet
     pub memory: u64,
@@ -12,6 +11,12 @@ pub struct Stats {
 }
 
 pub const PAST: usize = 40;
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self { processor: -1, memory: 0, memory_all: 0, past: Vec::new(), #[cfg(windows)] ticks: None }
+    }
+}
 
 impl Stats {
     /// Nothing is read while the dock isn't there, so the next look starts again

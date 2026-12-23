@@ -438,8 +438,24 @@ impl Dock {
     fn tool_icon(&self, c: &mut Canvas, r: Rect, tool: crate::tools::Tool, t: &Theme) {
         let s = self.scale;
         let tile = r.grown(-3.0 * s);
-        c.round(tile, r.w * 0.24, t.accent.alpha(0.16));
+        let tile_alpha = if tool == crate::tools::Tool::Shelf && self.files_over { 0.32 } else { 0.16 };
+        c.round(tile, r.w * 0.24, t.accent.alpha(tile_alpha));
         match tool {
+            crate::tools::Tool::Shelf => {
+                let full = !self.tools.shelf.files.is_empty();
+                let ink = t.accent;
+                for row in 0..2 {
+                    let y = r.y + r.h * (0.46 + row as f32 * 0.26);
+                    c.round(Rect::new(r.x + r.w * 0.22, y, r.w * 0.56, 2.2 * s), 1.1 * s, ink);
+                    let n = if full && row == 0 { 3 } else { 2 };
+                    for k in 0..n {
+                        let w = r.w * 0.10;
+                        let x = r.x + r.w * 0.27 + k as f32 * r.w * 0.16;
+                        let tall = r.h * if k == 1 { 0.20 } else { 0.16 };
+                        c.round(Rect::new(x, y - tall, w, tall), 1.0 * s, ink.alpha(0.75));
+                    }
+                }
+            }
             crate::tools::Tool::Weather => {
                 let (code, day) = self.tools.weather.now.as_ref().map_or((2, true), |n| (n.code, n.day));
                 self.weather_icon(c, r.grown(-2.0 * s), code, day, t);
@@ -751,6 +767,71 @@ impl Dock {
     ) -> Rect {
         let s = self.scale;
         match id {
+            crate::tools::Tool::Shelf => {
+                let total = self.tools.shelf.files.len();
+                let empty = total == 0;
+                let visible = total.saturating_sub(first).min(16);
+                let rows = visible.div_ceil(4);
+                let grid_h = rows as f32 * 104.0 * s;
+                let tall = if empty { 96.0 * s } else { grid_h + 38.0 * s };
+                let r = self.popup_at(400.0 * s, tall, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                if empty {
+                    self.say(c, "Nothing on the shelf", r.x + r.w / 2.0, r.y + 38.0 * s, 13.0, 400, t.text, r.w - 20.0 * s, Side::Middle);
+                    self.say(c, "Drop files on it to have them at hand. They stay where they are.", r.x + r.w / 2.0, r.y + 58.0 * s, 12.0, 400, t.muted, r.w - 20.0 * s, Side::Middle);
+                    return r;
+                }
+                let (x0, cell) = (r.x + 6.0 * s, (r.w - 12.0 * s) / 4.0);
+                let end = (first + visible).min(total);
+                let files: Vec<(usize, String, crate::shelf::Kind)> = (first..end)
+                    .map(|i| (i, self.tools.shelf.files[i].clone(), self.tools.shelf.kind(i)))
+                    .collect();
+                for (i, path, kind) in files {
+                    let n = i - first;
+                    let at = Rect::new(x0 + (n % 4) as f32 * cell, r.y + (n / 4) as f32 * 104.0 * s, cell, 104.0 * s);
+                    let over = self.over(&at);
+                    if over || i == chosen && self.keys {
+                        c.round(at, 10.0 * s, t.text.alpha(0.12));
+                    }
+                    let gone = kind == crate::shelf::Kind::Gone;
+                    let thumb = Rect::new(at.x + (cell - 56.0 * s) / 2.0, at.y + 8.0 * s, 56.0 * s, 56.0 * s);
+                    match self.thumb(&path) {
+                        Some(p) => c.picture(&p, thumb, if gone { 0.35 } else { 1.0 }),
+                        None => {
+                            c.round(thumb.grown(-8.0 * s), 10.0 * s, t.muted.alpha(if gone { 0.15 } else { 0.3 }));
+                        }
+                    }
+                    let name = crate::shelf::name_of(&path);
+                    let shown = if gone { format!("{name} is gone") } else { name };
+                    let room = cell - 12.0 * s;
+                    let (one, two) = self.two_lines(&shown, room);
+                    self.say(c, &one, at.x + cell / 2.0, at.y + 74.0 * s, 11.0, 400, if gone { t.muted } else { t.text }, room, Side::Middle);
+                    if !two.is_empty() {
+                        self.say(c, &two, at.x + cell / 2.0, at.y + 88.0 * s, 11.0, 400, if gone { t.muted } else { t.text }, room, Side::Middle);
+                    }
+                    hits.push((at, Do::Tool(crate::tools::Action::ShelfFile(i))));
+                    let b = Rect::new(at.x + cell - 28.0 * s, at.y + 4.0 * s, 22.0 * s, 22.0 * s);
+                    if over {
+                        let bon = self.over(&b);
+                        if bon {
+                            c.round(b, 7.0 * s, t.text.alpha(0.18));
+                        }
+                        cross(c, b, 4.0 * s, 1.5 * s, t.text);
+                    }
+                    hits.push((b, Do::Tool(crate::tools::Action::RemoveShelf(i))));
+                }
+                let foot = r.y + grid_h;
+                self.say(c, "They stay where they are", r.x + 10.0 * s, foot + 19.0 * s, 12.0, 400, t.muted, 220.0 * s, Side::Left);
+                let label = "Take All Off";
+                let ink = self.words.get(label, 12.0 * s, 400);
+                let bw = ink.w as f32 + 20.0 * s;
+                let at = Rect::new(r.x + r.w - bw - 6.0 * s, foot + 4.0 * s, bw, 28.0 * s);
+                let over = self.over(&at);
+                c.round(at, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                self.say(c, label, at.x + at.w / 2.0, at.y + at.h / 2.0, 12.0, 400, t.text, at.w - 8.0 * s, Side::Middle);
+                hits.push((at, Do::Tool(crate::tools::Action::ClearShelf)));
+                r
+            }
             crate::tools::Tool::Weather => {
                 let now = self.tools.weather.now.clone();
                 let place = self.config.weather_place.clone();
@@ -898,7 +979,9 @@ impl Dock {
                 } else {
                     let mut y = r.y + 38.0 * s;
                     let end = (first + visible).min(total);
-                    let items: Vec<(usize, String)> = (first..end).map(|i| (i, self.tools.clips.items[i].clone())).collect();
+                    let items: Vec<(usize, String)> = (first..end)
+                        .map(|i| (i, self.tools.clips.items[i].chars().take(400).collect()))
+                        .collect();
                     for (i, text) in items {
                         let at = Rect::new(r.x + 4.0 * s, y, r.w - 8.0 * s, 44.0 * s);
                         let over = self.over(&at);
@@ -1109,6 +1192,7 @@ impl Dock {
         toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
         toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));
+        toggle!("Show the file shelf (drop files on it)", cf.shelf, true, Do::Flip(|c| &mut c.shelf));
         toggle!("Show the weather (asks Open-Meteo for the town)", cf.weather, true, Do::Flip(|c| &mut c.weather));
         if cf.weather {
             self.say(c, "Weather town", x, y + 10.0 * s, 12.0, 400, t.muted, w, Side::Left);

@@ -45,6 +45,7 @@ mod view;
 mod wave;
 mod search;
 mod settings;
+mod shelf;
 mod sites;
 mod stats;
 mod weather;
