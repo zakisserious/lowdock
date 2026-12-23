@@ -17,6 +17,8 @@ Scope {
     property real glow: 0 // 0 to 1, bright at a beat
     property bool plain: false // there is no cava
     property real loud: 0
+    property var poked: null // the dock whose edge was pushed at, by a click, until that has settled
+    property real pokedFor: 0
 
     // What it is moved by
     property var heard: Array(count).fill(0)
@@ -62,10 +64,26 @@ Scope {
         glow *= Math.exp(-time * 5);
     }
 
+    // A push at one place of a dock's edge, from 0 to 1. It dips there and a small ripple runs along. With the
+    // music it joins in, and without it is over in under 300 ms.
+    function poke(dock: var, part: real): void {
+        if (!active) {
+            levels = Array(places).fill(0);
+            speeds = levels;
+            heard = Array(count).fill(0);
+            glow = 0;
+            pokedFor = 0;
+            poked = dock;
+        }
+        const at = part * 17 - 1;
+        speeds = speeds.map((v, i) => v - 30 * Math.exp(-(((i - at) / 1.4) ** 2)) + 13 * Math.exp(-(((i - at) / 3) ** 2)));
+    }
+
     // Left as it is when it stops: the dock settles by itself
     onActiveChanged: {
         if (!active)
             return;
+        poked = null;
         levels = Array(places).fill(0);
         speeds = levels;
         heard = Array(count).fill(0);
@@ -76,13 +94,26 @@ Scope {
     FrameAnimation {
         property real gone: 0
 
-        running: beat.active
+        running: beat.active || beat.poked !== null
         onTriggered: {
             gone += frameTime;
             if (gone < 0.0155) // 60 times a second is plenty on a faster screen
                 return;
-            beat.move(Math.min(0.05, gone));
+            const time = Math.min(0.05, gone);
             gone = 0;
+            if (beat.active) {
+                beat.move(time);
+                return;
+            }
+            beat.pokedFor += time;
+            beat.move(time * 1.5); // quicker than to music
+            if (beat.pokedFor < 0.28) {
+                const left = 1 - (beat.pokedFor / 0.28) ** 3;
+                beat.levels = beat.levels.map(v => v * left);
+            } else {
+                beat.levels = Array(beat.places).fill(0);
+                beat.poked = null;
+            }
         }
     }
 

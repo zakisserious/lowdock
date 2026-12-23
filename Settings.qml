@@ -139,6 +139,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Let icons spring when clicked or dragged"
+                    on: panel.config.lively
+                    onToggled: panel.shell.set("lively", !on)
+                }
+
+                Toggle {
                     label: "Hide the dock when it isn't in use"
                     on: panel.config.autoHide
                     onToggled: panel.shell.set("autoHide", !on)

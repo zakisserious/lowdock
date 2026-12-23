@@ -519,9 +519,10 @@ PanelWindow {
             select(nextSlot(-1, 1));
         else if (k === Qt.Key_End)
             select(nextSlot(-1, -1));
-        else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query))
+        else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query)) {
+            feel.click(win.slots[hot], (geometry.centres[hot] + pad) / pill.width);
             root.activate(win.slots[hot], shift);
-        else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
+        } else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
             openMenu(geometry.left + (geometry.centres[hot] ?? 0));
         else if (k === Qt.Key_Escape)
             finder.query ? finder.query = "" : root.hide();
@@ -686,7 +687,8 @@ PanelWindow {
     // are along the dock, so they are as easy to hit. A smooth wave over 16 places; edge.frag and glass.frag draw the same.
     property real dancing: root.beat.active && win.out ? 1 : 0
     readonly property real leap: icon * 0.8
-    readonly property var wave: root.beat.levels.map(v => v * leap * dancing)
+    readonly property real swell: root.beat.poked === win ? 1 : dancing // also for the ripple of a click
+    readonly property var wave: root.beat.levels.map(v => v * leap * swell)
 
     function waveAt(part: real): real {
         const at = part * 17 - 1;
@@ -952,6 +954,7 @@ PanelWindow {
                 } else if (mouse.button === Qt.RightButton) {
                     win.openMenu(mouse.x);
                 } else if (win.hot >= 0) {
+                    feel.click(win.slots[win.hot], (win.geometry.centres[win.hot] + win.pad) / pill.width);
                     root.activate(win.slots[win.hot], mouse.button === Qt.MiddleButton);
                 }
             }
@@ -976,7 +979,7 @@ PanelWindow {
                 readonly property color line: Qt.alpha(theme.text, 0.13)
                 readonly property matrix4x4 waves: Qt.matrix4x4(...win.wave.map((_, i) => win.wave[i % 4 * 4 + (i >> 2)])) // by columns
                 readonly property color glow: Qt.alpha(theme.glow, win.dancing * (0.3 + 0.7 * win.root.beat.glow))
-                readonly property real above: Math.max(win.dancing > 0 ? win.leap * 1.25 : 0, drop.visible ? pill.y - drop.y + 14 : 0)
+                readonly property real above: Math.max(win.swell > 0 ? win.leap * 1.25 : 0, drop.visible ? pill.y - drop.y + 14 : 0)
                 readonly property real beside: drop.visible ? Math.max(0, pill.x - drop.x, drop.x + drop.width - pill.x - pill.width) + 14 : 0
                 readonly property vector4d drop_: Qt.vector4d(drop.x + drop.width / 2 - pill.x - pill.width / 2, drop.y + drop.height / 2 - pill.y - pill.height / 2, drop.width / 2, drop.height / 2)
                 readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2)) : 0
@@ -1066,11 +1069,15 @@ PanelWindow {
                     readonly property real lean: riding ? Math.atan((win.waveAt(part - 0.02) - win.waveAt(part + 0.02)) / (pill.width * 0.04)) * 40 : 0
                     readonly property real up: bounce + (riding ? win.waveAt(part) * 0.85 * loose : 0)
 
-                    x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0)
+                    x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0) + (feel.giving ? feel.aside(win.geometry.left + (win.geometry.centres[index] ?? 0) - win.rowLeft - win.cursor) : 0)
                     y: pill.y + pill.height - (dragged ? 24 : 14)
                     z: dragged ? 1 : 0
                     scale: dragged ? 1.15 : arrived ? 1 : 0.4
                     opacity: arrived ? 1 : 0
+                    transform: Scale {
+                        yScale: feel.pressed === slot.modelData ? 1 - feel.squash : 1
+                        xScale: 2 - yScale
+                    }
 
                     // New icons grow into place
                     property bool arrived: false
@@ -1079,7 +1086,7 @@ PanelWindow {
                     Behavior on opacity { NumberAnimation { duration: 120 } }
 
                     Behavior on x {
-                        enabled: win.dragId !== "" && !slot.dragged
+                        enabled: (win.dragId !== "" || feel.giving > 0) && !slot.dragged // then it also glides to its place
                         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                     }
 
@@ -1523,6 +1530,15 @@ PanelWindow {
                         font.pixelSize: 15
                     }
                 }
+            }
+
+            Feel {
+                id: feel
+
+                anchors.fill: parent
+                dock: win
+                shell: root
+                active: config.lively && !root.still.wanted
             }
 
             // Icon being dragged off the dock
