@@ -248,6 +248,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `lively` | Icons spring when clicked and make room when one is dragged, and a click sends a small ripple along the dock. Still if your desktop's animations are off |
+| `pet` | A small pet on the dock's upper edge that walks, sleeps and dances. Off to begin with |
 | `previews` | Show an app's windows when you rest on it |
 | `colors` | Your own colours; see below |
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |

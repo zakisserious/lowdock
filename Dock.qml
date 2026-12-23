@@ -1420,6 +1420,15 @@ PanelWindow {
                 }
             }
 
+            Pet {
+                dock: win
+                theme: win.theme
+                active: config.pet
+                playing: root.player?.isPlaying ?? false
+                still: root.still.wanted
+                calm: root.light
+            }
+
             Rectangle {
                 id: label
 

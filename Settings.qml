@@ -659,6 +659,24 @@ PanelWindow {
             spacing: 12
 
             Card {
+                title: "Fun"
+
+                Toggle {
+                    label: "Icons spring when clicked"
+                    note: "And move aside for one that is dragged"
+                    on: panel.config.lively
+                    onToggled: panel.shell.set("lively", !on)
+                }
+
+                Toggle {
+                    label: "A little pet"
+                    note: "Walks, sleeps and dances on the dock's upper edge"
+                    on: panel.config.pet
+                    onToggled: panel.shell.set("pet", !on)
+                }
+            }
+
+            Card {
                 title: "This computer"
 
                 Choice {
@@ -666,12 +684,6 @@ PanelWindow {
                     options: [["Auto", "auto"], ["Full", "full"], ["Light", "light"]]
                     now: panel.config.effects
                     onPicked: to => panel.shell.set("effects", to)
-                }
-
-                Toggle {
-                    label: "Icons spring when clicked"
-                    on: panel.config.lively
-                    onToggled: panel.shell.set("lively", !on)
                 }
 
                 Item {
