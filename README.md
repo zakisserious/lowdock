@@ -146,7 +146,7 @@ in `~/.config/lowdock`; delete that too if you don't want them.
 
 ### Windows
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.6.1/lowdock.exe)** and run
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.7.0/lowdock.exe)** and run
 it; there is nothing to install. It has the same dock, menus and settings, and stands in for the taskbar while it
 runs: see [its own page](windows).
 
