@@ -412,7 +412,9 @@ pub struct Dock {
     pub panel_pointer: (f32, f32),
     pub panel_hits: Hits,
     sliding: Option<Slide>,
-    /// How far down the settings are scrolled
+    /// Which page of the settings is open, one of view::SETTINGS_PAGES
+    pub page: usize,
+    /// How far down the page of the settings is scrolled
     pub scrolled: f32,
     pub hue: f32,
     pub light: f32,
@@ -1061,7 +1063,7 @@ impl Dock {
     }
 
     /// The pinned apps of a folder, in the order the folder lists them
-    fn group_apps(&self, name: &str) -> Vec<App> {
+    pub fn group_apps(&self, name: &str) -> Vec<App> {
         self.config
             .groups
             .iter()
@@ -1071,7 +1073,7 @@ impl Dock {
     }
 
     /// A picture of an app kept in a folder, at the size icons are drawn
-    fn picture_for(&mut self, path: &str, program: &str) -> Option<Rc<Picture>> {
+    pub fn picture_for(&mut self, path: &str, program: &str) -> Option<Rc<Picture>> {
         let size = self.picture_size();
         let sized = format!("{path}\n{size}");
         if let Some(p) = self.icons.get(&sized) {
@@ -2599,12 +2601,13 @@ impl Dock {
             return;
         }
         let s = self.scale;
-        let Ok(sheet) = Sheet::new((440.0 * s) as usize, 10) else { return };
+        let Ok(sheet) = Sheet::new((580.0 * s) as usize, 10) else { return };
         unsafe {
             let Ok(instance) = GetModuleHandleW(None) else { return };
             let style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
             let Ok(hwnd) = CreateWindowExW(style, w!("lowdock-settings"), w!("Dock Settings"), WS_POPUP, 0, 0, 10, 10, None, None, Some(instance.into()), None) else { return };
             self.panel = Some(Panel { hwnd, sheet, at: (0, 0) });
+            self.page = 0;
             self.scrolled = 0.0;
         }
         self.dirty = true;
@@ -2636,8 +2639,8 @@ impl Dock {
         let room = (screen.bottom - screen.top - 24) as f32;
         let w = p.sheet.w;
         let all = self.draw_settings(&mut Canvas::new(w, 1, &mut vec![[0; 4]; w], UNUSED), 1.0);
-        let tall = all.min(room).floor();
-        self.scrolled = self.scrolled.clamp(0.0, all - tall);
+        let tall = (500.0 * self.scale).min(room).floor();
+        self.scrolled = self.scrolled.clamp(0.0, (all - tall).max(0.0));
         if p.sheet.h != tall as usize
             && let Ok(new) = Sheet::new(w, tall as usize)
         {
@@ -2705,6 +2708,16 @@ impl Dock {
         let Some(what) = self.panel_hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone()) else { return };
         match what {
             Do::Dismiss => return self.close_settings(),
+            Do::Tab(i) => {
+                self.page = i.min(crate::view::SETTINGS_PAGES.len() - 1);
+                self.scrolled = 0.0;
+            }
+            Do::DockMode(m) => {
+                self.config.auto_hide = m == 0;
+                self.config.make_room = m == 2;
+                self.place(None);
+                self.changed();
+            }
             Do::Slide(k) => {
                 self.sliding = Some(k);
                 self.slide_to(k);
@@ -3640,6 +3653,7 @@ pub fn run() -> Result<()> {
             panel_pointer: (-1.0, -1.0),
             panel_hits: Vec::new(),
             sliding: None,
+            page: 0,
             scrolled: 0.0,
             hue: 0.6,
             light: 0.1,

@@ -69,6 +69,16 @@ pub enum Slide {
     Light,
 }
 
+/// The pages of the dock settings, short like the Linux ones
+pub const SETTINGS_PAGES: [(&str, char); 6] = [
+    ("Look", '\u{e790}'),
+    ("Dock", '\u{e7c2}'),
+    ("Start and search", '\u{e721}'),
+    ("Music", '\u{e8d6}'),
+    ("Tools", '\u{e9d9}'),
+    ("More", '\u{e712}'),
+];
+
 pub type Hits = Vec<(Rect, Do)>;
 
 /// Where things are along the dock, enlarged around the pointer
@@ -793,26 +803,37 @@ impl Dock {
 
     // ---- Settings ----
 
-    /// Draws the settings and says how tall they came out
+    /// Draws the open page of the settings and says how tall its content came out
     pub fn draw_settings(&mut self, c: &mut Canvas, tall: f32) -> f32 {
         let s = self.scale;
         let t = self.theme();
         let mut hits: Hits = Vec::new();
         let pointer = std::mem::replace(&mut self.pointer, self.panel_pointer);
-        let all = Rect::new(0.0, 0.0, 440.0 * s, tall);
+        let pw = 580.0 * s;
+        let all = Rect::new(0.0, 0.0, pw, tall);
         c.round(all, 20.0 * s, t.raised.alpha(0.98));
         c.outline(all, 20.0 * s, 1.0, t.line.alpha(0.8));
-        let (x, w) = (20.0 * s, 400.0 * s);
-        let mut y = 20.0 * s - self.scrolled;
 
-        self.say(c, "Dock Settings", x, y + 14.0 * s, 17.0, 600, t.text, w, Side::Left);
-        self.say(c, concat!("lowdock ", env!("CARGO_PKG_VERSION")), x + 132.0 * s, y + 15.5 * s, 12.0, 400, t.muted, 160.0 * s, Side::Left);
-        let shut = Rect::new(x + w - 28.0 * s, y, 28.0 * s, 28.0 * s);
-        c.round(shut, 8.0 * s, t.text.alpha(if self.over(&shut) { 0.16 } else { 0.08 }));
-        cross(c, shut, 4.5 * s, 1.6 * s, t.text);
-        hits.push((shut, Do::Dismiss));
-        y += 40.0 * s;
+        // Tabs on the left, as in the Linux settings
+        let (sx, sw) = (12.0 * s, 154.0 * s);
+        self.say(c, "Dock Settings", sx + 10.0 * s, 32.0 * s, 16.0, 600, t.text, sw - 12.0 * s, Side::Left);
+        for (i, (name, sign)) in SETTINGS_PAGES.iter().enumerate() {
+            let r = Rect::new(sx, (58.0 + i as f32 * 38.0) * s, sw, 36.0 * s);
+            let current = self.page == i;
+            if current {
+                c.round_between(r, 10.0 * s, t.accent.alpha(0.3), t.accent2.alpha(0.14));
+            } else if self.over(&r) {
+                c.round(r, 10.0 * s, t.text.alpha(0.08));
+            }
+            self.glyph(c, *sign, r.x + 18.0 * s, r.y + 18.0 * s, 14.0, t.text.alpha(if current { 1.0 } else { 0.85 }));
+            self.say(c, name, r.x + 36.0 * s, r.y + 18.0 * s, 13.0, if current { 600 } else { 400 }, if current { t.text } else { t.text.alpha(0.88) }, r.w - 42.0 * s, Side::Left);
+            hits.push((r, Do::Tab(i)));
+        }
+        self.say(c, concat!("lowdock ", env!("CARGO_PKG_VERSION")), sx + 10.0 * s, tall - 16.0 * s, 11.0, 400, t.muted, sw - 12.0 * s, Side::Left);
 
+        // The open page
+        let (x, w) = (178.0 * s, 388.0 * s);
+        let mut y = 18.0 * s - self.scrolled;
         let cf = self.config.clone();
         macro_rules! toggle {
             ($name:expr, $on:expr, $can:expr, $do:expr) => {{
@@ -864,99 +885,138 @@ impl Dock {
                 hits.push((r, $do));
             }};
         }
-        macro_rules! line {
-            () => {{
-                c.round(Rect::new(x, y, w, s.max(1.0)), 0.0, t.line);
-                y += 13.0 * s;
+        macro_rules! heading {
+            ($name:expr) => {{
+                self.say(c, $name, x, y + 11.0 * s, 12.0, 600, t.muted, w, Side::Left);
+                y += 26.0 * s;
             }};
         }
         let third = |i: usize| Rect::new(x + i as f32 * (w + 8.0 * s) / 3.0, 0.0, (w - 16.0 * s) / 3.0, 28.0 * s);
 
-        slide!("Icon size", (cf.icon_size - 28.0) / 68.0, format!("{:.0}", cf.icon_size), true, Slide::Icon);
-        toggle!("Magnify icons under the pointer", cf.magnify, true, Do::Flip(|c| &mut c.magnify));
-        slide!("Magnification", (cf.magnification - 1.1) / 1.1, format!("{:.1}\u{d7}", cf.magnification), cf.magnify, Slide::Magnify);
-        toggle!("Hide the dock when it isn't in use", cf.auto_hide, true, Do::Flip(|c| &mut c.auto_hide));
-        toggle!("Keep windows off it", cf.make_room, !cf.auto_hide, Do::Flip(|c| &mut c.make_room));
-        toggle!("Keep it out until a window is in its way", cf.show_on_empty, cf.auto_hide, Do::Flip(|c| &mut c.show_on_empty));
-        for (i, (name, key)) in [("Left", "left"), ("Bottom", "bottom"), ("Right", "right")].into_iter().enumerate() {
-            button!(Rect { y, ..third(i) }, name, cf.position == key, Do::Position(key));
-        }
-        y += 38.0 * s;
-        toggle!("Show it on every screen", cf.every_screen, true, Do::Flip(|c| &mut c.every_screen));
-        toggle!("Only show apps on the screen they are on", cf.own_windows, cf.every_screen, Do::Flip(|c| &mut c.own_windows));
-        toggle!("Preview windows when resting on an app", cf.previews, true, Do::Flip(|c| &mut c.previews));
-        toggle!("Show the Start button", cf.start, cf.replace_taskbar, Do::Flip(|c| &mut c.start));
-        toggle!("Use lowdock's own Start menu", cf.start_menu, cf.replace_taskbar && cf.start, Do::Flip(|c| &mut c.start_menu));
-        toggle!("Open it with the Windows key", cf.start_key, cf.replace_taskbar && cf.start && cf.start_menu, Do::Flip(|c| &mut c.start_key));
-        toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
-        toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
-        toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
-        toggle!("Move bars with the sound in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
-        toggle!("Show lyrics (sends song names to lrclib.net)", cf.lyrics, cf.media, Do::Flip(|c| &mut c.lyrics));
-        toggle!("Move the dock's edge with the music", cf.dance, true, Do::Flip(|c| &mut c.dance));
-        toggle!("Move the icons with it", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons));
-        toggle!("Take colors from the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
-        toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
-        toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
-        toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));
-        toggle!("Show the Recycle Bin", cf.trash, true, Do::Flip(|c| &mut c.trash));
-        toggle!("Replace the Windows taskbar while it runs", cf.replace_taskbar, true, Do::Flip(|c| &mut c.replace_taskbar));
-        toggle!("Show the clock and system tray", cf.clock, cf.replace_taskbar, Do::Flip(|c| &mut c.clock));
-        toggle!("Search when typing over the dock", cf.type_over, true, Do::Flip(|c| &mut c.type_over));
-        toggle!("Start with Windows", self.at_login, true, Do::Login);
-        toggle!("Say when there is a newer version", cf.updates, true, Do::Flip(|c| &mut c.updates));
-        line!();
-        for (i, name) in ["Solid", "See-Through", "Liquid Glass"].into_iter().enumerate() {
-            button!(Rect { y, ..third(i) }, name, cf.look() == i, Do::Look(i));
-        }
-        y += 38.0 * s;
-        slide!("Transparency", (0.95 - cf.alpha()) / 0.95, format!("{:.0}%", (1.0 - cf.alpha()) * 100.0), cf.look() > 0, Slide::Clear);
-        self.say(c, "Effects", x, y + 14.0 * s, 13.0, 400, t.text, 90.0 * s, Side::Left);
-        for (i, (name, key)) in [("Automatic", "auto"), ("Full", "full"), ("Light", "light")].into_iter().enumerate() {
-            let wide = (w - 116.0 * s) / 3.0;
-            button!(Rect::new(x + 100.0 * s + i as f32 * (wide + 8.0 * s), y, wide, 28.0 * s), name, cf.effects == key, Do::Effects(key));
-        }
-        y += 38.0 * s;
-        if cf.glass && self.can_hide {
-            toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass));
-        }
-        button!(Rect::new(x, y, 108.0 * s, 28.0 * s), "My theme", cf.colors.is_empty(), Do::Theme);
-        let mut at = x + 117.0 * s;
-        for (i, p) in PRESETS.iter().enumerate() {
-            if at + 28.0 * s > x + w + 0.5 {
-                (at, y) = (x, y + 37.0 * s);
-            }
-            let r = Rect::new(at, y, 28.0 * s, 28.0 * s);
-            at += 37.0 * s;
-            let (one, two) = config::swatch(i);
-            c.round_between(r, 14.0 * s, one, two);
-            let on = cf.colors.get("surface").is_some_and(|c| *c == format!("#{:06x}", p.2[0]));
-            c.outline(r, 14.0 * s, if on { 3.0 * s } else { 1.0 }, if on { t.accent } else { t.muted });
-            hits.push((r, Do::Preset(i)));
-        }
-        y += 38.0 * s;
-        slide!("Color", self.hue, String::new(), true, Slide::Hue);
-        slide!("Brightness", self.light, String::new(), true, Slide::Light);
-        if !cf.ignored.is_empty() {
-            line!();
-            self.say(c, "Kept off the dock", x, y + 10.0 * s, 13.0, 400, t.text, w, Side::Left);
-            y += 26.0 * s;
-            let mut at = x;
-            for p in &cf.ignored {
-                let name = p.rsplit('\\').next().unwrap_or(p).trim_end_matches(".exe").to_string() + "  \u{2715}";
-                let wide = self.words.get(&name, 13.0 * s, 400).w as f32 + 24.0 * s;
-                if at + wide > x + w {
-                    (at, y) = (x, y + 34.0 * s);
+        match self.page {
+            0 => {
+                heading!("Colors");
+                button!(Rect::new(x, y, 108.0 * s, 28.0 * s), "My theme", cf.colors.is_empty(), Do::Theme);
+                let mut at = x + 117.0 * s;
+                for (i, p) in PRESETS.iter().enumerate() {
+                    if at + 28.0 * s > x + w + 0.5 {
+                        (at, y) = (x, y + 37.0 * s);
+                    }
+                    let r = Rect::new(at, y, 28.0 * s, 28.0 * s);
+                    at += 37.0 * s;
+                    let (one, two) = config::swatch(i);
+                    c.round_between(r, 14.0 * s, one, two);
+                    let on = cf.colors.get("surface").is_some_and(|c| *c == format!("#{:06x}", p.2[0]));
+                    c.outline(r, 14.0 * s, if on { 3.0 * s } else { 1.0 }, if on { t.accent } else { t.muted });
+                    hits.push((r, Do::Preset(i)));
                 }
-                button!(Rect::new(at, y, wide, 28.0 * s), &name, false, Do::Allow(p.clone()));
-                at += wide + 8.0 * s;
+                y += 38.0 * s;
+                slide!("Color", self.hue, String::new(), true, Slide::Hue);
+                slide!("Brightness", self.light, String::new(), true, Slide::Light);
+                toggle!("Follow the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
+                heading!("Style");
+                for (i, name) in ["Solid", "See-Through", "Liquid Glass"].into_iter().enumerate() {
+                    button!(Rect { y, ..third(i) }, name, cf.look() == i, Do::Look(i));
+                }
+                y += 38.0 * s;
+                slide!("Transparency", (0.95 - cf.alpha()) / 0.95, format!("{:.0}%", (1.0 - cf.alpha()) * 100.0), cf.look() > 0, Slide::Clear);
+                if cf.glass && self.can_hide {
+                    toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass));
+                }
+                heading!("Icons");
+                slide!("Icon size", (cf.icon_size - 28.0) / 68.0, format!("{:.0}", cf.icon_size), true, Slide::Icon);
+                toggle!("Magnify icons under the pointer", cf.magnify, true, Do::Flip(|c| &mut c.magnify));
+                slide!("Magnification", (cf.magnification - 1.1) / 1.1, format!("{:.1}\u{d7}", cf.magnification), cf.magnify, Slide::Magnify);
             }
-            y += 38.0 * s;
+            1 => {
+                heading!("Place");
+                for (i, (name, key)) in [("Left", "left"), ("Bottom", "bottom"), ("Right", "right")].into_iter().enumerate() {
+                    button!(Rect { y, ..third(i) }, name, cf.position == key, Do::Position(key));
+                }
+                y += 38.0 * s;
+                self.say(c, "When windows are open", x, y + 12.0 * s, 13.0, 400, t.text, w, Side::Left);
+                y += 26.0 * s;
+                let wide = (w - 16.0 * s) / 3.0;
+                let mode: u8 = if cf.auto_hide { 0 } else if cf.make_room { 2 } else { 1 };
+                for (i, name) in ["Hide", "Float over", "Keep room"].into_iter().enumerate() {
+                    button!(Rect::new(x + i as f32 * (wide + 8.0 * s), y, wide, 28.0 * s), name, mode == i as u8, Do::DockMode(i as u8));
+                }
+                y += 38.0 * s;
+                toggle!("Show it on an empty desktop", cf.show_on_empty, cf.auto_hide, Do::Flip(|c| &mut c.show_on_empty));
+                heading!("Screens");
+                toggle!("On every screen", cf.every_screen, true, Do::Flip(|c| &mut c.every_screen));
+                toggle!("Each screen shows only its own apps", cf.own_windows, cf.every_screen, Do::Flip(|c| &mut c.own_windows));
+                heading!("Apps");
+                toggle!("Preview windows", cf.previews, true, Do::Flip(|c| &mut c.previews));
+                toggle!("Come up when an app needs you", cf.attention, true, Do::Flip(|c| &mut c.attention));
+                heading!("Taskbar");
+                toggle!("Replace the Windows taskbar while it runs", cf.replace_taskbar, true, Do::Flip(|c| &mut c.replace_taskbar));
+            }
+            2 => {
+                heading!("Start menu");
+                toggle!("Start button", cf.start, cf.replace_taskbar, Do::Flip(|c| &mut c.start));
+                toggle!("Use lowdock's own Start menu", cf.start_menu, cf.replace_taskbar && cf.start, Do::Flip(|c| &mut c.start_menu));
+                toggle!("Open it with the Windows key", cf.start_key, cf.replace_taskbar && cf.start && cf.start_menu, Do::Flip(|c| &mut c.start_key));
+                heading!("Search");
+                toggle!("Search button", cf.search, true, Do::Flip(|c| &mut c.search));
+                toggle!("Find files too", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
+                toggle!("Just start typing", cf.type_over, true, Do::Flip(|c| &mut c.type_over));
+            }
+            3 => {
+                heading!("Dance");
+                toggle!("Dance to the music", cf.dance, true, Do::Flip(|c| &mut c.dance));
+                toggle!("Icons too", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons));
+                heading!("Player");
+                toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
+                toggle!("Lyrics (sends song names to lrclib.net)", cf.lyrics, cf.media, Do::Flip(|c| &mut c.lyrics));
+                toggle!("Mark apps that make sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
+                toggle!("Sound bars in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
+            }
+            4 => {
+                heading!("On the dock");
+                toggle!("Trash", cf.trash, true, Do::Flip(|c| &mut c.trash));
+                toggle!("USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
+                toggle!("Clock and system tray", cf.clock, cf.replace_taskbar, Do::Flip(|c| &mut c.clock));
+                if !cf.ignored.is_empty() {
+                    heading!("Kept off the dock");
+                    let mut at = x;
+                    for p in &cf.ignored {
+                        let name = p.rsplit('\\').next().unwrap_or(p).trim_end_matches(".exe").to_string() + "  \u{2715}";
+                        let wide = self.words.get(&name, 13.0 * s, 400).w as f32 + 24.0 * s;
+                        if at + wide > x + w {
+                            (at, y) = (x, y + 34.0 * s);
+                        }
+                        button!(Rect::new(at, y, wide, 28.0 * s), &name, false, Do::Allow(p.clone()));
+                        at += wide + 8.0 * s;
+                    }
+                    y += 38.0 * s;
+                }
+            }
+            5 => {
+                heading!("This computer");
+                self.say(c, "Effects", x, y + 14.0 * s, 13.0, 400, t.text, 90.0 * s, Side::Left);
+                let wide = (w - 116.0 * s) / 3.0;
+                for (i, (name, key)) in [("Automatic", "auto"), ("Full", "full"), ("Light", "light")].into_iter().enumerate() {
+                    button!(Rect::new(x + 100.0 * s + i as f32 * (wide + 8.0 * s), y, wide, 28.0 * s), name, cf.effects == key, Do::Effects(key));
+                }
+                y += 38.0 * s;
+                toggle!("Start with Windows", self.at_login, true, Do::Login);
+                toggle!("Say when there is a newer version", cf.updates, true, Do::Flip(|c| &mut c.updates));
+                heading!("Tips");
+                self.say(c, "Right-click an app to keep it, remove it or open it at login.", x, y + 8.0 * s, 12.0, 400, t.muted, w, Side::Left);
+                self.say(c, "Drag icons to reorder them, or onto another to make a folder.", x, y + 24.0 * s, 12.0, 400, t.muted, w, Side::Left);
+                y += 34.0 * s;
+            }
+            _ => {}
         }
-        line!();
-        self.say(c, "Right-click an app to keep it, remove it or open it at login.", x, y + 8.0 * s, 12.0, 400, t.muted, w, Side::Left);
-        self.say(c, "Drag icons to reorder them.", x, y + 24.0 * s, 12.0, 400, t.muted, w, Side::Left);
-        y += 34.0 * s;
+
+        // The close button stays over the page as it scrolls
+        let shut = Rect::new(pw - 34.0 * s, 12.0 * s, 28.0 * s, 28.0 * s);
+        c.round(shut, 8.0 * s, t.raised.alpha(0.98));
+        c.round(shut, 8.0 * s, t.text.alpha(if self.over(&shut) { 0.16 } else { 0.08 }));
+        cross(c, shut, 4.5 * s, 1.6 * s, t.text);
+        hits.push((shut, Do::Dismiss));
+
         self.panel_hits = hits;
         self.pointer = pointer;
         y + 16.0 * s + self.scrolled

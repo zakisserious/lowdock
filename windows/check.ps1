@@ -285,7 +285,7 @@ foreach ($s in 1.0, 1.5) {
         }
     }
     # The same switches by hand. The dock is out, at the right
-    foreach ($q in @("left", 84), @("bottom", 220), @("right", 356)) {
+    foreach ($q in @("left", 240), @("bottom", 372), @("right", 504)) {
         if (-not [W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) {
             $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings; Wait-A 2.2
             $k = Box; At ([int]($k.X + 16 * $s + 13 * ($k.Icon + 10 * $s))) ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.8; Picture "u-hand-menu-$s"
@@ -294,11 +294,15 @@ foreach ($s in 1.0, 1.5) {
             foreach ($up in $(if ($s -eq 1) { 188 } else { 170 }), 180, 175, 192) { At $x ([int]($k.Y - $up * $s)); [W]::Click($false); Wait-A 0.7; if ([W]::IsWindowVisible([W]::FindWindow("lowdock-settings", "Dock Settings"))) { "use: settings opened $up above"; break }; [W]::Key(0x1B); Wait-A 0.4; At $x ([int]($k.Y + $k.H / 2)); [W]::Click($true); Wait-A 0.6 }
         }
         $r = New-Object W+R; [void][W]::GetWindowRect([W]::FindWindow("lowdock-settings", "Dock Settings"), [ref]$r)
-        At ([int]($r.L + $q[1] * $s)) ([int]($r.T + 278 * $s)); [W]::Click($false); Wait-A 1
+        # The Dock page, then the side and the three ways it stays when windows are open
+        At ([int]($r.L + 80 * $s)) ([int]($r.T + 114 * $s)); [W]::Click($false); Wait-A 0.5
+        At ([int]($r.L + $q[1] * $s)) ([int]($r.T + 58 * $s)); [W]::Click($false); Wait-A 1
         Expect "the settings move it to the $($q[0]) ($($s * 100)%)" ((Box).Line.StartsWith($q[0]))
+        At ([int]($r.L + 372 * $s)) ([int]($r.T + 122 * $s)); [W]::Click($false); Wait-A 1
         foreach ($n in 1, 2) { # hiding on, and off again
             $was = (Get-Content $settings | ConvertFrom-Json).autoHide
-            At ([int]($r.L + 200 * $s)) ([int]($r.T + 174 * $s)); [W]::Click($false); Wait-A 1
+            $bx = if ($was) { 372 } else { 240 }
+            At ([int]($r.L + $bx * $s)) ([int]($r.T + 122 * $s)); [W]::Click($false); Wait-A 1
             Expect "the settings switch hiding ($($q[0]), $($s * 100)%)" ((Get-Content $settings | ConvertFrom-Json).autoHide -ne $was)
         }
     }
