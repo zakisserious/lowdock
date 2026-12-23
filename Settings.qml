@@ -276,6 +276,56 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Show a shelf to drop files on"
+                    on: panel.config.shelf
+                    onToggled: panel.shell.set("shelf", !on)
+                }
+
+                Toggle {
+                    label: "Remember what I copy, until I log out"
+                    on: panel.config.clipboard
+                    onToggled: panel.shell.set("clipboard", !on)
+                }
+
+                Toggle {
+                    enabled: panel.config.clipboard
+                    label: "Pause that"
+                    on: panel.config.clipboardPaused
+                    onToggled: panel.shell.set("clipboardPaused", !on)
+                }
+
+                Toggle {
+                    label: "Show how busy the computer is"
+                    on: panel.config.stats
+                    onToggled: panel.shell.set("stats", !on)
+                }
+
+                Toggle {
+                    label: "Show the weather, from Open-Meteo"
+                    on: panel.config.weather
+                    onToggled: panel.shell.set("weather", !on)
+                }
+
+                Loader {
+                    active: panel.config.weather
+                    visible: active
+                    width: parent.width
+
+                    sourceComponent: PlacePicker {
+                        shell: panel.shell
+                        config: panel.config
+                        theme: panel.theme
+                    }
+                }
+
+                Toggle {
+                    enabled: panel.config.weather
+                    label: "In Fahrenheit"
+                    on: panel.config.weatherFahrenheit
+                    onToggled: panel.shell.set("weatherFahrenheit", !on)
+                }
+
+                Toggle {
                     label: "Show the clock and system tray"
                     on: panel.config.clock
                     onToggled: panel.shell.set("clock", !on)
