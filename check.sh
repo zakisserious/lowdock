@@ -19,7 +19,7 @@ if [[ ${2:-} != inside ]]; then
         printf '[Desktop Entry]\nType=Application\nName=%s\nExec=foot -a app%s -T "%s"\nIcon=applications-other\nCategories=%s;\n' \
             "${name%:*}" $i "${name%:*}" "${name#*:}" >~/.local/share/applications/app$i.desktop
     done
-    echo '{ "start": true, "clock": true, "pinned": ["app1", "app2", "app3", "app4"], "autoHide": false }' >"$XDG_CONFIG_HOME/lowdock/dock.json"
+    echo '{ "start": true, "clock": true, "pinned": ["app1", "app2", "app3", "app4"], "autoHide": false, "glass": true, "updates": false }' >"$XDG_CONFIG_HOME/lowdock/dock.json"
     if [[ $desktop == sway ]]; then
         printf 'output HEADLESS-1 resolution 1920x1080 bg #405070 solid_color\nseat * hide_cursor 0\nexec %q sway inside\n' "$here/check.sh" >"$out/sway.conf"
         XDG_CURRENT_DESKTOP=sway WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
@@ -96,14 +96,40 @@ expect "broken settings don't stop it" kill -0 $pid
 cat "$out/good.json" >"$XDG_CONFIG_HOME/lowdock/dock.json"
 sleep 1.5
 
-for hide in false true; do
-    jq ".autoHide = $hide | .showOnEmpty = false" "$out/good.json" >"$XDG_CONFIG_HOME/lowdock/dock.json"
+for look in "false false" "false true" "true true"; do
+    read -r hide glass <<<"$look"
+    jq ".autoHide = $hide | .glass = $glass | .showOnEmpty = false" "$out/good.json" >"$XDG_CONFIG_HOME/lowdock/dock.json"
     sleep 3
     a=$(ticks)
-    sleep 10
-    echo "use: hiding $hide, $(($(ticks) - a)) hundredths of a second of CPU in 10 s"
-    uses "hiding $hide"
+    sleep 8
+    echo "use: hiding $hide, glass $glass, $((($(ticks) - a) * 10 / 8)) hundredths of a second of CPU in 10 s"
+    uses "hiding $hide, glass $glass"
 done
+
+# A clone updates itself, and says so when it can't
+(
+    set -e
+    cd "$(mktemp -d)"
+    export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=check GIT_CONFIG_KEY_1=user.email GIT_CONFIG_VALUE_1=check@localhost
+    git init -q from
+    cp "$here"/{lowdock,shell.qml} from/
+    git -C from add .
+    git -C from commit -qm one
+    git clone -q from copy
+    echo "# newer" >>from/lowdock
+    git -C from commit -qam two
+    sed 's/qs -c lowdock/qs -c nothing/' copy/lowdock >run && cmp -s run copy/lowdock && exit 1
+    ./copy/lowdock update | grep -q '^Updated'
+    grep -q '# newer' copy/lowdock
+    ./copy/lowdock update | grep -q 'newest version'
+    echo "# newest" >>from/lowdock
+    git -C from commit -qam three
+    echo "# mine" >>copy/lowdock
+    ! ./copy/lowdock update 2>/dev/null
+    grep -q '# mine' copy/lowdock
+) && echo "ok    a clone updates itself" || echo "WRONG a clone updates itself"
+sleep 4
+pid=$(qs -c lowdock list 2>/dev/null | sed -n 's/.*Process ID: *//p' | head -1)
 expect "it is still running" kill -0 $pid
 kill $pid
 sleep 1

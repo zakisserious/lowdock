@@ -182,6 +182,51 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
+    // The screen as it is before the menu shows, for the glass to bend. The menu waits for it, but not for long
+    property bool ready: !config.glass
+
+    Component.onCompleted: if (config.glass) shot.source = screen
+
+    Timer {
+        interval: 250
+        running: !menu.ready
+        onTriggered: menu.ready = true
+    }
+
+    Item {
+        id: scene
+
+        // Lined up with the screen
+        x: menu.config.position === "right" ? menu.width + menu.margins.right - width : -menu.margins.left
+        y: menu.config.position === "bottom" ? menu.height + menu.margins.bottom - height : (menu.height - height) / 2
+        width: menu.screen?.width ?? 0
+        height: menu.screen?.height ?? 0
+        visible: menu.config.glass
+
+        Picture {
+            id: shot
+
+            anchors.fill: parent
+            desk: menu.shell.desk
+            onHasContentChanged: if (hasContent) menu.ready = true
+        }
+    }
+
+    // At half the size, which the blur hides
+    ShaderEffectSource {
+        id: backdrop
+
+        width: scene.width
+        height: scene.height
+        textureSize: Qt.size(Math.max(1, width / 2), Math.max(1, height / 2))
+        visible: false
+        live: false
+        sourceItem: shot.hasContent ? scene : null
+        onSourceItemChanged: if (sourceItem) scheduleUpdate()
+        hideSource: true
+        mipmap: true
+    }
+
     // Clicking anywhere else closes it
     Grab {
         active: menu.visible
@@ -216,12 +261,25 @@ PanelWindow {
     Rectangle {
         id: sheet
 
+        readonly property bool glass: menu.config.glass && shot.hasContent
+
         anchors.fill: parent
+        opacity: menu.ready ? 1 : 0
         radius: 20
-        color: Qt.alpha(menu.theme.raised, 0.98)
-        border.width: 1
+        color: glass ? "transparent" : Qt.alpha(menu.theme.raised, 0.98)
+        border.width: glass ? 0 : 1
         border.color: Qt.alpha(menu.theme.text, 0.13)
         focus: true
+
+        Glass {
+            visible: sheet.glass
+            backdrop: backdrop
+            picture: scene
+            watch: [menu.width, menu.height, scene.x, scene.y]
+            tint: menu.theme.raised
+            tintAmount: 0.82
+            blur: 18
+        }
 
         // Anything not on something of its own
         MouseArea {
