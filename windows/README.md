@@ -35,8 +35,9 @@ are the apps, with what you use most and what is new under the pinned ones. At t
 and Shut Down. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
 Type to search apps, files and the web; Tab goes from group to group. Over a fullscreen window the
 Windows key opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the
-settings (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Task Manager,
-Settings and Run.
+settings (`startKey` and `startMenu` in `dock.json`). Its own look is chosen in the settings or with `startIcon` in
+`dock.json`: `dock`, `orb`, `dots`, `tiles`, `petals`, or the path of a picture. Right-click the button for the desktop,
+Task View, Task Manager, Settings and Run.
 
 ### On the icons
 

@@ -364,6 +364,23 @@ fn smooth(from: f32, to: f32, v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn mix_colour(a: Colour, b: Colour, k: f32) -> Colour {
+    Colour(a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k, a.3 + (b.3 - a.3) * k)
+}
+
+/// Lays a straight colour with `k` of it over premultiplied `rgb` and `a`
+fn lay_rgb(rgb: &mut [f32; 3], a: &mut f32, c: [f32; 3], k: f32) {
+    let k = k.clamp(0.0, 1.0);
+    if k <= 0.0 {
+        return;
+    }
+    let keep = 1.0 - k;
+    for i in 0..3 {
+        rgb[i] = c[i] * k + rgb[i] * keep;
+    }
+    *a = k + *a * keep;
+}
+
 impl<'a> Canvas<'a> {
     /// With what was drawn on it before wiped off, which is far less than all of it
     pub fn new(w: usize, h: usize, px: &'a mut [[u8; 4]], was: [usize; 4]) -> Self {
@@ -707,6 +724,122 @@ impl<'a> Canvas<'a> {
         });
     }
 
+    /// Lays a straight colour over the pixels in `r` where `f` returns one, by the middle of each
+    pub fn paint(&mut self, r: &Rect, mut f: impl FnMut(f32, f32) -> Option<Colour>) {
+        self.each(r, |x, y| {
+            f(x, y).map(|c| {
+                let a = c.3.clamp(0.0, 1.0);
+                [c.2 * a * 255.0, c.1 * a * 255.0, c.0 * a * 255.0, a * 255.0]
+            })
+        });
+    }
+
+    /// A rounded rectangle from one colour to another along `dir`, which points to the colour it grows to
+    pub fn round_linear(&mut self, r: Rect, radius: f32, from: Colour, to: Colour, dir: (f32, f32)) {
+        let len = dir.0.abs().max(dir.1.abs()).max(0.001);
+        let span = if dir.0.abs() >= dir.1.abs() { r.w / len } else { r.h / len };
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        self.each(&r, |x, y| {
+            let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0);
+            if a <= 0.0 {
+                return None;
+            }
+            let k = (((x - cx) * dir.0 + (y - cy) * dir.1) / span.max(0.001) + 0.5).clamp(0.0, 1.0);
+            let c = mix_colour(from, to, k);
+            let alpha = c.3 * a;
+            (alpha > 0.0).then(|| [c.2 * alpha, c.1 * alpha, c.0 * alpha, alpha].map(|v| v * 255.0))
+        });
+    }
+
+    /// A line or bar that fades at both ends, as the dividers do
+    pub fn fade(&mut self, r: Rect, radius: f32, colour: Colour, vertical: bool) {
+        self.each(&r, |x, y| {
+            let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0);
+            if a <= 0.0 {
+                return None;
+            }
+            let t = if vertical { (y - r.y) / r.h.max(0.001) } else { (x - r.x) / r.w.max(0.001) };
+            let along = (1.0 - (2.0 * t - 1.0).abs()).clamp(0.0, 1.0);
+            let alpha = a * along * colour.3;
+            (alpha > 0.0).then(|| [colour.2 * alpha, colour.1 * alpha, colour.0 * alpha, alpha].map(|v| v * 255.0))
+        });
+    }
+
+    /// The dock without glass: lit from above, with a hint of the accent, a rim from `rim` to `rim2`,
+    /// and a light at `spot` along its own x, which is where the pointer is.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lit_slab(&mut self, r: Rect, radius: f32, fill: Colour, line: Colour, rim: Colour, rim2: Colour, spot: Option<(f32, f32)>, position: &str, scale: f32) {
+        let s = scale.max(0.1);
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let sideways = position != "bottom";
+        let (half_along, half_deep) = if sideways { (r.h / 2.0, r.w / 2.0) } else { (r.w / 2.0, r.h / 2.0) };
+        let (sx, lamp) = spot.unwrap_or((0.0, 0.0));
+        let pale = (0.2126 * fill.0 + 0.7152 * fill.1 + 0.0722 * fill.2).clamp(0.0, 1.0);
+        let fa = fill.3.clamp(0.0, 1.0);
+        let shade = |x: f32, y: f32, d: f32, nx: f32, ny: f32| -> Option<[f32; 4]> {
+            let inside = smooth(0.5, -0.5, d);
+            if inside <= 0.0 {
+                return None;
+            }
+            let (wx, wy) = (x - cx, y - cy);
+            let (lx, ly, lny) = match position {
+                "left" => (wy, -wx, -nx),
+                "right" => (wy, wx, nx),
+                _ => (wx, wy, ny),
+            };
+            let level = (ly / half_deep.max(0.001)).clamp(-1.0, 1.0);
+            let edge_k = smooth(-0.9, 0.9, lx / half_along.max(0.001));
+            let edge_c = [rim.0 + (rim2.0 - rim.0) * edge_k, rim.1 + (rim2.1 - rim.1) * edge_k, rim.2 + (rim2.2 - rim.2) * edge_k];
+            let light_k = level * 0.5 + 0.5;
+            let delta = (0.045 + (-0.035 - 0.045) * light_k) * (1.0 - 0.2 * pale);
+            let hint = 0.09 * (1.0 - 0.6 * level);
+            let body = [
+                ((fill.0 + delta) * (1.0 - hint) + edge_c[0] * hint).clamp(0.0, 1.0),
+                ((fill.1 + delta) * (1.0 - hint) + edge_c[1] * hint).clamp(0.0, 1.0),
+                ((fill.2 + delta) * (1.0 - hint) + edge_c[2] * hint).clamp(0.0, 1.0),
+            ];
+            let mut rgb = [body[0] * fa * inside, body[1] * fa * inside, body[2] * fa * inside];
+            let mut a = fa * inside;
+            let border = inside * smooth(-1.5 * s, -0.5 * s, d);
+            lay_rgb(&mut rgb, &mut a, [line.0, line.1, line.2], line.3 * border);
+            let ring = (border * rim.3 * (0.55 - 0.25 * level)).clamp(0.0, 1.0);
+            lay_rgb(&mut rgb, &mut a, edge_c, ring);
+            if lamp > 0.0 {
+                let ax = (lx - sx) / (half_deep * 1.5).max(0.001);
+                let ay = (ly - half_deep * 0.35) / (half_deep * 1.15).max(0.001);
+                let map = (1.0 - ax * ax - ay * ay).max(0.0);
+                let light = (lamp * map * map * inside).clamp(0.0, 1.0);
+                lay_rgb(&mut rgb, &mut a, edge_c, light * 0.2);
+                lay_rgb(&mut rgb, &mut a, edge_c, light * border);
+            }
+            let up = (-lny).max(0.0);
+            if up > 0.0 {
+                let band = smooth(-2.6 * s, -1.6 * s, d) * smooth(-0.6 * s, -1.4 * s, d);
+                let shine = (inside * band * up * (0.14 + 0.61 * pale) * fa).clamp(0.0, 1.0);
+                lay_rgb(&mut rgb, &mut a, [1.0, 1.0, 1.0], shine);
+            }
+            Some([rgb[2] * 255.0, rgb[1] * 255.0, rgb[0] * 255.0, a * 255.0])
+        };
+        let (x0, y0, x1, y1) = self.area(&r);
+        for y in y0..y1 {
+            let line = y as f32 + 0.5;
+            let (from, to, d_row) = straight(&r, radius, line);
+            let (a, b) = pixels(from, to, x0, x1);
+            let ny_row = if line < cy { -1.0 } else { 1.0 };
+            for x in (x0..a).chain(b..x1) {
+                let (d, nx, ny) = edge(&r, radius, x as f32 + 0.5, line);
+                if let Some(c) = shade(x as f32 + 0.5, line, d, nx, ny) {
+                    self.over(x, y, c);
+                }
+            }
+            for x in a..b {
+                if let Some(c) = shade(x as f32 + 0.5, line, d_row, 0.0, ny_row) {
+                    self.over(x, y, c);
+                }
+            }
+        }
+    }
+
     /// A picture whose alpha is how much of `colour` to lay down
     pub fn ink(&mut self, p: &Picture, x: f32, y: f32, colour: Colour) {
         let (x, y) = (x.round(), y.round());
@@ -1023,6 +1156,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_lit_slab_is_lit_from_above_with_a_rim_and_the_pointer() {
+        let r = Rect::new(40.0, 20.0, 120.0, 60.0);
+        let draw = |spot: Option<(f32, f32)>| {
+            let mut px = vec![[0u8; 4]; 200 * 100];
+            Canvas::new(200, 100, &mut px, UNUSED).lit_slab(r, 12.0, Colour::hex(0x304060), Colour::hex(0xffffff).alpha(0.13), Colour::hex(0x3366ff).alpha(0.5), Colour::hex(0x66ffcc), spot, "bottom", 1.0);
+            px
+        };
+        let plain = draw(None);
+        let at = |px: &[[u8; 4]], x: usize, y: usize| px[y * 200 + x];
+        assert_eq!(at(&plain, 100, 50)[3], 255);
+        let top = at(&plain, 100, 30);
+        let bottom = at(&plain, 100, 70);
+        assert!(top[0] as u32 + top[1] as u32 + top[2] as u32 > bottom[0] as u32 + bottom[1] as u32 + bottom[2] as u32);
+        let left = at(&plain, 70, 20);
+        let right = at(&plain, 130, 20);
+        assert!(left[0] > right[0] && right[1] > left[1], "{left:?} {right:?}");
+        let lit = draw(Some((0.0, 1.0)));
+        assert_ne!(at(&plain, 100, 50), at(&lit, 100, 50));
+    }
+
+    #[test]
+    fn a_fading_line_is_strongest_in_the_middle() {
+        let mut px = vec![[0u8; 4]; 100 * 100];
+        let mut c = Canvas::new(100, 100, &mut px, UNUSED);
+        c.fade(Rect::new(50.0, 10.0, 2.0, 60.0), 1.0, Colour::hex(0xffffff).alpha(0.34), true);
+        let at = |y: usize| px[y * 100 + 50][3];
+        assert!(at(40) > at(10) && at(40) > at(69) && at(10) < 40);
     }
 
     #[test]

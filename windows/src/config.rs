@@ -25,6 +25,8 @@ pub struct Config {
     pub start: bool,
     /// The dock's own Start menu, not that of Windows
     pub start_menu: bool,
+    /// The shape of the Start button: "dock", "orb", "dots", "tiles", "petals", or the path of a picture
+    pub start_icon: String,
     /// The Windows key opens it
     pub start_key: bool,
     pub search: bool,
@@ -94,6 +96,7 @@ impl Default for Config {
             trash: true,
             start: true,
             start_menu: true,
+            start_icon: "dock".into(),
             start_key: true,
             search: true,
             search_files: true,

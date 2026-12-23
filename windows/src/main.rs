@@ -22,6 +22,8 @@ mod icons;
 mod links;
 mod lyrics;
 #[cfg(windows)]
+mod marks;
+#[cfg(windows)]
 mod media;
 mod mirror;
 #[cfg(windows)]

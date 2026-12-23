@@ -10,7 +10,7 @@ use crate::{
 
 /// Glass as it was drawn, for as long as it stays the same
 pub struct Layer {
-    key: [f32; 12],
+    key: [f32; 24],
     used: bool,
     at: (i32, i32),
     look: Picture,
@@ -50,6 +50,7 @@ pub enum Do {
     Effects(&'static str),
     Theme,
     Preset(usize),
+    StartIcon(&'static str),
     Allow(String),
     Dismiss,
 }
@@ -129,19 +130,30 @@ impl Dock {
     /// Glass, or a plain panel, in window coordinates
     /// Bending what is behind is most of the work of drawing, and what comes out seldom changes, so it is kept
     pub fn slab(&self, c: &mut Canvas, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32) {
-        self.slab_as(r, radius, tint, amount, solid, |look, (x, y)| c.lay(look, x, y));
+        self.slab_as(r, radius, tint, amount, solid, None, "bottom", |look, (x, y)| c.lay(look, x, y));
     }
 
-    fn slab_as(&self, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32, lay: impl FnOnce(&Picture, (i32, i32))) {
+    fn slab_as(&self, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32, spot: Option<(f32, f32)>, position: &str, lay: impl FnOnce(&Picture, (i32, i32))) {
         let glass = self.glassy() && self.behind.is_some();
-        let key = [r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32];
+        let t = self.theme();
+        let face = |p: &str| -> f32 {
+            match p {
+                "left" => 0.0,
+                "right" => 1.0,
+                _ => 2.0,
+            }
+        };
+        let key = [
+            r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32, t.accent.0, t.accent.1, t.accent.2, t.accent2.0, t.accent2.1, t.accent2.2, t.text.0, t.text.1,
+            t.text.2, face(position), spot.map_or(0.0, |s| s.0), spot.map_or(0.0, |s| s.1),
+        ];
         let mut kept = self.kept.borrow_mut();
         if !kept.iter().any(|k| k.key == key) {
             let all = r.grown(23.0 * self.scale);
             let (x, y) = (all.x.floor(), all.y.floor());
             let mut look = Picture::new((all.x + all.w - x).ceil() as usize, (all.y + all.h - y).ceil() as usize);
             let (w, h) = (look.w, look.h);
-            self.fresh_slab(&mut Canvas::new(w, h, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - x, r.y - y, r.w, r.h), (x, y), radius, tint, amount, solid);
+            self.fresh_slab(&mut Canvas::new(w, h, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - x, r.y - y, r.w, r.h), (x, y), radius, tint, amount, solid, &t, spot, position);
             kept.push(Layer { key, used: true, at: (x as i32, y as i32), look });
         }
         if let Some(k) = kept.iter_mut().find(|k| k.key == key) {
@@ -152,20 +164,28 @@ impl Dock {
 
     /// `corner` is where the canvas is in the window
     #[allow(clippy::too_many_arguments)]
-    fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32) {
+    fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32, t: &Theme, spot: Option<(f32, f32)>, position: &str) {
         let s = self.scale;
         match &self.behind {
             Some((sharp, soft, from)) if self.glassy() => c.glass(r, radius * s, sharp, soft, (from.0 - corner.0, from.1 - corner.1), tint, amount, s),
             _ => {
-                let t = self.theme();
                 c.shadow(r, radius * s, 18.0 * s);
-                c.round(r, radius * s, tint.alpha(solid));
-                c.outline(r, radius * s, 1.0, t.text.alpha(0.13));
-                // Light from above, along the top
-                let in_by = radius * s * 0.8;
-                c.round(Rect::new(r.x + in_by, r.y + 1.0, r.w - in_by * 2.0, 1.0), 0.0, Colour::hex(0xffffff).alpha(if t.text.lightness() > 0.5 { 0.07 } else { 0.8 }));
+                c.lit_slab(r, radius * s, tint.alpha(solid), t.text.alpha(0.13), t.accent.alpha(0.5), t.accent2, spot, position, s);
             }
         }
+    }
+
+    /// The way the dock's own axes lie on the screen
+    fn down(&self) -> (f32, f32) {
+        match self.config.position.as_str() {
+            "left" => (-1.0, 0.0),
+            "right" => (1.0, 0.0),
+            _ => (0.0, 1.0),
+        }
+    }
+
+    fn along(&self) -> (f32, f32) {
+        if self.sideways() { (0.0, 1.0) } else { (1.0, 0.0) }
     }
 
     /// The name of something, over everything else
@@ -266,13 +286,15 @@ impl Dock {
         let glass = self.config.glass;
         let solid = if glass { 0.8 } else { self.config.alpha() };
         let r = self.to_window(pill);
+        let along_center = if self.sideways() { r.y + r.h / 2.0 } else { r.x + r.w / 2.0 };
+        let spot = Some((self.row_left() + self.cursor - along_center, self.mag));
         self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
         if self.dance.amount > 0.0 {
             let glow = t.glow.alpha(if self.effects.light { 0.0 } else { self.dance.amount * (0.3 + 0.7 * self.dance.glow) });
             let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, glow2: t.glow2, scale: s };
-            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
+            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, spot, &self.config.position, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
         } else {
-            self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
+            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, spot, &self.config.position, |look, (x, y)| c.lay(look, x, y));
         }
 
         self.hits.clear();
@@ -307,8 +329,11 @@ impl Dock {
         let (s, icon) = (self.scale, self.icon());
         let x = g.left + g.centres[i];
         if item.kind == Kind::Divider {
-            let r = self.to_window(Rect::new(x - 0.5 * s, foot - icon, s.max(1.0), icon));
-            c.round(r, 0.0, t.text.alpha(0.3));
+            let w = (1.5 * s).max(1.0);
+            let h = icon * 0.72;
+            let top = foot - icon / 2.0 - h / 2.0;
+            let r = self.to_window(Rect::new(x - w / 2.0, top, w, h));
+            c.fade(r, w / 2.0, t.text.alpha(0.34), !self.sideways());
             return;
         }
         let size = icon * g.scales[i];
@@ -318,7 +343,10 @@ impl Dock {
         // A tile behind the app in use, and behind what the pointer is on where that doesn't grow
         let pointed = hot == Some(i) && !self.config.magnify && !self.keys && self.drag.is_none();
         if active || pointed {
-            c.round(at.grown(4.0 * s), (icon * 0.24).max(8.0 * s), t.text.alpha(if pointed { 0.14 } else { 0.08 }));
+            let tile = at.grown(4.0 * s);
+            let radius = (icon * 0.24).max(8.0 * s);
+            c.round_linear(tile, radius, t.accent.alpha(if pointed { 0.26 } else { 0.2 }), t.accent2.alpha(if pointed { 0.16 } else { 0.08 }), self.down());
+            c.outline(tile, radius, s.max(1.0), t.accent.alpha(0.22));
         }
         let dragged = item.pinned && self.drag.as_ref().is_some_and(|d| *d == item.app.path);
         if dragged {
@@ -336,9 +364,26 @@ impl Dock {
             c.outline(ring, 14.0 * s, 1.5 * s, t.accent.alpha(0.9));
         }
         let playing = self.playing();
+        let base = ((icon * self.config.scale()).ceil() as usize).max(1);
+        let lit = hot == Some(i);
+        let open = matches!(self.popup, Popup::Start(_));
         match &item.kind {
-            Kind::Start => start(c, at, t.accent),
-            Kind::Search => magnifier(c, at, Colour::hex(0x8580f0)),
+            Kind::Start => {
+                let p = self.own.borrow_mut().start(&self.config.start_icon, base, t, lit, open);
+                c.picture(&p, at, 1.0);
+            }
+            Kind::Search => {
+                let p = self.own.borrow_mut().search(base, t, lit);
+                c.picture(&p, at, 1.0);
+            }
+            Kind::Folder => {
+                let p = self.own.borrow_mut().folder(base, t);
+                c.picture(&p, at, 1.0);
+            }
+            Kind::Bin => {
+                let p = self.own.borrow_mut().bin(self.bin_full, base, t);
+                c.picture(&p, at, 1.0);
+            }
             Kind::Web(_) => magnifier(c, at, t.muted),
             Kind::Timer(_) | Kind::Countdown => {
                 let (left, all) = self.countdown.map_or((1.0, 1.0), |c| (c.left(), c.length as f32));
@@ -426,7 +471,11 @@ impl Dock {
             for k in 0..n {
                 let wide = if k == 0 { first } else { 4.0 } * s;
                 let r = self.to_window(Rect::new(along, foot + 6.0 * s, wide, 4.0 * s));
-                c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
+                if k == 0 && active && !wanted {
+                    c.round_linear(r, 2.0 * s, t.accent, t.accent2, self.along());
+                } else {
+                    c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
+                }
                 along += wide + 3.0 * s;
             }
         }
@@ -817,6 +866,23 @@ impl Dock {
         toggle!("Only show apps on the screen they are on", cf.own_windows, cf.every_screen, Do::Flip(|c| &mut c.own_windows));
         toggle!("Preview windows when resting on an app", cf.previews, true, Do::Flip(|c| &mut c.previews));
         toggle!("Show the Start button", cf.start, cf.replace_taskbar, Do::Flip(|c| &mut c.start));
+        if cf.start {
+            self.say(c, "Start icon", x, y + 12.0 * s, 13.0, 400, t.text, w, Side::Left);
+            y += 24.0 * s;
+            let mark_size = (32.0 * s).ceil().max(1.0);
+            for (i, shape) in ["dock", "orb", "dots", "tiles", "petals"].into_iter().enumerate() {
+                let r = Rect::new(x + i as f32 * 52.0 * s, y, 44.0 * s, 44.0 * s);
+                let over = self.over(&r);
+                c.round(r, 12.0 * s, t.text.alpha(if over { 0.12 } else { 0.05 }));
+                if cf.start_icon == shape {
+                    c.outline(r, 12.0 * s, 2.0 * s, t.accent);
+                }
+                let p = self.own.borrow_mut().start(shape, mark_size as usize, &t, over, false);
+                c.picture(&p, Rect::new(r.x + (r.w - mark_size) / 2.0, r.y + (r.h - mark_size) / 2.0, mark_size, mark_size), 1.0);
+                hits.push((r, Do::StartIcon(shape)));
+            }
+            y += 52.0 * s;
+        }
         toggle!("Use lowdock's own Start menu", cf.start_menu, cf.replace_taskbar && cf.start, Do::Flip(|c| &mut c.start_menu));
         toggle!("Open it with the Windows key", cf.start_key, cf.replace_taskbar && cf.start && cf.start_menu, Do::Flip(|c| &mut c.start_key));
         toggle!("Show the search button", cf.search, true, Do::Flip(|c| &mut c.search));
@@ -920,15 +986,6 @@ fn power(c: &mut Canvas, r: Rect, t: &Theme) {
     };
     (0..24).for_each(|n| c.line(at(n), at(n + 1), 3.6 * k, ink));
     c.line((x, y - 13.0 * k), (x, y - 3.0 * k), 3.6 * k, ink);
-}
-
-/// Four panes
-fn start(c: &mut Canvas, r: Rect, ink: Colour) {
-    let (pane, gap) = (r.w * 0.34, r.w * 0.06);
-    let from = (r.w - pane * 2.0 - gap) / 2.0;
-    for (i, j) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-        c.round(Rect::new(r.x + from + i * (pane + gap), r.y + from + j * (pane + gap), pane, pane), r.w * 0.05, ink);
-    }
 }
 
 fn magnifier(c: &mut Canvas, r: Rect, ink: Colour) {

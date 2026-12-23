@@ -320,6 +320,8 @@ pub struct Dock {
     pub shown_at: Option<POINT>,
     /// The empty dock as last drawn, and what it was drawn with
     pub kept: RefCell<Vec<crate::view::Layer>>,
+    /// The dock's own marks and icons, drawn once and kept
+    pub own: RefCell<crate::marks::Cache>,
     pub size: (f32, f32),
     capture: Option<Sheet>,
     capture_status: Option<Sheet>,
@@ -2525,6 +2527,10 @@ impl Dock {
                 self.config.ignored.retain(|i| *i != p);
                 self.changed();
             }
+            Do::StartIcon(shape) => {
+                self.config.start_icon = shape.into();
+                self.changed();
+            }
             _ => {}
         }
         self.draw_panel();
@@ -3291,6 +3297,7 @@ pub fn run() -> Result<()> {
             sheet: None,
             shown_at: None,
             kept: Default::default(),
+            own: Default::default(),
             size: (0.0, 0.0),
             capture: None,
             capture_status: None,
