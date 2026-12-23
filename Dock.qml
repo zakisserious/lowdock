@@ -1529,7 +1529,7 @@ PanelWindow {
                 readonly property real under: visible && win.dancing > 0 ? Math.max(0, ...[-0.4, -0.2, 0, 0.2, 0.4].map(k => win.waveAt((middle + k * width - pill.x) / pill.width))) : 0
                 property real ride: 0
                 property real rode: 0
-                readonly property real waves: (ride + win.leap * 0.25) * win.dancing
+                readonly property real waves: (ride * 0.55 + win.leap * 0.5) * win.dancing
 
                 onUnderChanged: {
                     const now = Date.now(), time = Math.min(100, now - rode);

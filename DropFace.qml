@@ -24,7 +24,7 @@ Item {
             volume: Qt.size(212, 40),
             note: Qt.size(Math.min(320, 62 + Math.max(noteTitle.implicitWidth, noteText.implicitWidth)), 50),
             call: Qt.size(callRow.implicitWidth + 26, 40),
-            lyrics: Qt.size(Math.max(90, words.wide + 44), words.rows > 1 ? 58 : 40),
+            lyrics: Qt.size(Math.max(180, words.wide + 44), (words.rows > 1 ? 58 : 40) + words.below),
             player: Qt.size(338, card.height + 4)
         })
     readonly property size wanted: sizes[kind] ?? Qt.size(120, 40)
@@ -273,7 +273,8 @@ Item {
 
             anchors.centerIn: parent
             width: 340
-            height: parent.height
+            height: parent.height - 4
+            more: true
             lyrics: face.shell.lyrics
             theme: face.theme
             on: face.kind === "lyrics" && face.live.kind === "lyrics"

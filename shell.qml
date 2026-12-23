@@ -566,6 +566,7 @@ ShellRoot {
     }
 
     readonly property Lyrics lyrics: Lyrics {
+        plain: root.light
         player: root.player
         active: config.lyrics
         always: config.lyricsDrop && root.shown && (root.player?.isPlaying ?? false)

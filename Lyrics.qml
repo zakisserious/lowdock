@@ -17,6 +17,9 @@ Scope {
     property var lines: [] // { at, text }, in order
     property int index: -1
     readonly property string line: lines[index]?.text ?? ""
+    readonly property string ahead: index + 1 < lines.length ? lines[index + 1].text || "\u266a" : "" // the one after it
+    property int word: 0 // how many of its words have been sung or are now
+    property bool plain: false // a slow computer lights up the whole line at once
     readonly property bool wanted: active && player !== null && (always || viewers > 0)
     readonly property bool room: active && (found === "asking" || found === "found")
 
@@ -158,12 +161,19 @@ printf '%s' "$out"`
             let rest = row.trim();
             for (let m; m = /^\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]\s*/.exec(rest); rest = rest.slice(m[0].length))
                 times.push(m[1] * 60 + Number(m[2].replace(":", ".")));
+            // Some come with a time for each word
+            const marks = (rest.match(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>(?=\s*[^<\s])/g) ?? []).map(m => {
+                const at = m.slice(1, -1).split(":");
+                return at[0] * 60 + Number(at.slice(1).join("."));
+            });
             const text = rest.replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
             for (const at of times)
-                out.push({ at, text });
+                out.push({ at, text, marks: times.length === 1 && marks.length === text.split(" ").length ? marks : [] });
         }
-        for (const l of out)
+        for (const l of out) {
             l.at = Math.max(0, l.at - shift);
+            l.marks = l.marks.map(m => m - shift);
+        }
         return out.sort((a, b) => a.at - b.at);
     }
 
@@ -179,10 +189,48 @@ printf '%s' "$out"`
         while (i + 1 < lines.length && lines[i + 1].at <= at)
             i++;
         index = i;
+        sing();
         if (!player.isPlaying || i + 1 >= lines.length)
             return;
         next.interval = Math.max(20, Math.min(3600000, (lines[i + 1].at - at) / (player.rate > 0 ? player.rate : 1) * 1000 + 10));
         next.start();
+    }
+
+    // When each word of a line is due. Without times of their own, by how long they are: people sing about 13
+    // letters a second, or faster if the next line comes sooner
+    function dues(i: int): var {
+        const l = lines[i];
+        if (l.marks.length)
+            return l.marks;
+        const words = l.text.split(" "), all = l.text.length + 1;
+        const time = Math.min((lines[i + 1]?.at ?? l.at + 5) - l.at - 0.15, all / 13 + 0.3);
+        let before = 0;
+        return words.map(w => {
+            const at = l.at + Math.max(0, time) * before / all;
+            before += w.length + 1;
+            return at;
+        });
+    }
+
+    function sing(): void {
+        later.stop();
+        if (index < 0 || !line) {
+            word = 0;
+            return;
+        }
+        const all = dues(index), at = player.position + 0.12;
+        const n = plain ? all.length : all.filter(t => t <= at).length;
+        word = n;
+        if (n >= all.length || !player.isPlaying)
+            return;
+        later.interval = Math.max(20, (all[n] - at) / (player.rate > 0 ? player.rate : 1) * 1000 + 5);
+        later.start();
+    }
+
+    Timer {
+        id: later
+
+        onTriggered: lyrics.sing()
     }
 
     Timer {
