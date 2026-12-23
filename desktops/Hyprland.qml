@@ -64,6 +64,12 @@ Scope {
         });
     }
 
+    // Whether a window is on a screen. Also if there is no telling, so that it is never missing
+    function isOn(window: var, screen: var): bool {
+        const on = hypr(window)?.monitor?.name;
+        return !on || on === screen.name;
+    }
+
     // Something covers the whole screen that the dock should keep away from
     function covered(screen: var): bool {
         return !!monitorOf(screen)?.lastIpcObject.specialWorkspace?.name;

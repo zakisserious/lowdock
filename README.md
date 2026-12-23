@@ -41,7 +41,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Colors from the music.** If you like, the dock takes on the colors of the cover of what's playing.
 - **Put windows where you want them.** Right click an app, then Move Window: left half, right half, the whole screen, two side by side, or the next screen.
 - **Out of the way of games and films.** It goes when something is fullscreen. Hold the pointer at the edge for half a second to bring it out anyway.
-- **Any number of screens.** On Linux the dock comes to whichever screen's edge you touch; on Windows every screen has one.
+- **Any number of screens.** Every screen has the dock, with the apps you keep in it and those with a window on that screen.
 - **Bottom, left or right.** Icons, names, menus and previews stay upright on the side.
 - **Magnification, labels, a dot for each window up to three, unread badges, download progress, and a bounce when an app wants you.**
 - **Right-click menu.** Open windows, the app's own actions, Keep in Dock, Open at Login, Hide and Quit. Right click Start
@@ -216,6 +216,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `autoHide` | `false` keeps the dock on screen, floating over windows |
 | `makeRoom` | With `autoHide` off, keep windows off the dock instead |
 | `showOnEmpty` | Stay on screen until a window is in the way, if `autoHide` is on |
+| `everyScreen` | A dock on every screen. `false` has one, which comes to whichever screen's edge you touch |
+| `ownWindows` | Apps you don't keep in the dock are only on the screen their windows are on |
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `previews` | Show an app's windows when you rest on it |

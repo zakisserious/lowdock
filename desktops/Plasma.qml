@@ -60,6 +60,11 @@ Scope {
                 })).filter(p => p.x < screen.width && p.x + p.width > 0 && p.y < screen.height && p.y + p.height > 0);
     }
 
+    // Whether a window is on a screen. Also if there is no telling, so that it is never missing
+    function isOn(window: var, screen: var): bool {
+        return !window.screen || window.screen === screen.name;
+    }
+
     function covered(screen: var): bool {
         return false;
     }
@@ -185,6 +190,8 @@ Scope {
             property int y
             property int width
             property int height
+            // The one its middle is on
+            readonly property string screen: Quickshell.screens.find(s => x + width / 2 >= s.x && x + width / 2 < s.x + s.width && y + height / 2 >= s.y && y + height / 2 < s.y + s.height)?.name ?? ""
 
             function activate(): void {
                 desk.send(`activate ${wid}`);

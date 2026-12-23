@@ -165,6 +165,19 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Show it on every screen"
+                    on: panel.config.everyScreen
+                    onToggled: panel.shell.set("everyScreen", !on)
+                }
+
+                Toggle {
+                    enabled: panel.config.everyScreen
+                    label: "Only show apps on the screen they are on"
+                    on: panel.config.ownWindows
+                    onToggled: panel.shell.set("ownWindows", !on)
+                }
+
+                Toggle {
                     label: "Preview windows when resting on an app"
                     on: panel.config.previews
                     onToggled: panel.shell.set("previews", !on)

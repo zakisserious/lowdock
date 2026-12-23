@@ -17,7 +17,12 @@ import Quickshell.Widgets
 ShellRoot {
     id: root
 
+    // The dock in use. With one on every screen, that is where the pointer last was
+    property var taken: null
+    readonly property var win: config.everyScreen ? taken ?? mainDock : mainDock
+
     property bool open: false
+    readonly property bool shown: mainDock.out || others.instances.some(d => d.out)
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
     readonly property string version: "1.6.0"
@@ -31,7 +36,7 @@ ShellRoot {
     property var badges: ({}) // app id -> unread count
     // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
     // active, so keep to the last one meanwhile.
-    readonly property var activeWindow: desk.activeWindow ?? (win.typing || giveBack.running ? lastActive : null)
+    readonly property var activeWindow: desk.activeWindow ?? (win.typing || win.givingBack ? lastActive : null)
     property var lastActive: null
     readonly property string home: Quickshell.env("HOME")
     readonly property string configDir: `${Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"}/lowdock`
@@ -44,7 +49,7 @@ ShellRoot {
         target: root.desk
 
         function onActiveWindowChanged(): void {
-            if (root.desk.activeWindow || !win.typing && !giveBack.running)
+            if (root.desk.activeWindow || !win.typing && !win.givingBack)
                 root.lastActive = root.desk.activeWindow;
         }
     }
@@ -73,6 +78,10 @@ ShellRoot {
             return null;
         }
 
+        function isOn(window: var, screen: var): bool {
+            return true;
+        }
+
         function covered(screen: var): bool {
             return true;
         }
@@ -92,13 +101,13 @@ ShellRoot {
     Binding {
         target: root.desk
         property: "watching"
-        value: root.open && config.glass || !config.autoHide || config.showOnEmpty
+        value: root.shown && config.glass || !config.autoHide || config.showOnEmpty
     }
 
     Binding {
         target: root.desk
         property: "near"
-        value: root.open
+        value: root.shown
         when: root.desk.name === "hyprland"
     }
 
@@ -123,14 +132,35 @@ ShellRoot {
         return map;
     }
 
+    // Those the dock on a screen shows. An app that is kept on it still goes to its windows on another
+    // screen if it has none here.
+    function windowsOn(screen: var): var {
+        if (!config.everyScreen || !config.ownWindows || !screen || Quickshell.screens.length < 2)
+            return windowsByApp;
+        const map = {};
+        for (const id in windowsByApp) {
+            const here = windowsByApp[id].filter(w => desk.isOn(w, screen));
+            if (here.length || config.pinned.includes(id))
+                map[id] = here.length ? here : windowsByApp[id];
+        }
+        return map;
+    }
+
+    // An app's windows for the dock in use. The Start menu and search have apps that aren't on it.
+    function windowsOf(id: string): var {
+        return win.windowsByApp[id] ?? windowsByApp[id] ?? [];
+    }
+
     // What the dock shows, left to right: pinned apps, other running apps, then folders ("@/path")
     // and the Trash ("@trash"). Ids starting with "|" are dividers, "&media" is what's playing, "&search" opens search, and
     // while searching there are answers ("=42") and web searches ("?words").
     readonly property list<string> slots: {
-        if (finder.query)
-            return finder.results;
-        const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windowsByApp[id]);
-        const running = Object.keys(windowsByApp).filter(id => !pinned.includes(id));
+        return finder.query ? finder.results : slotsFor(win.windowsByApp);
+    }
+
+    function slotsFor(windows: var): var {
+        const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windows[id]);
+        const running = Object.keys(windows).filter(id => !pinned.includes(id));
         const places = config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home));
         places.push(...drives.ids);
         if (config.trash)
@@ -278,7 +308,7 @@ ShellRoot {
 
     Timer {
         // Out of sight, only its end matters
-        interval: root.open ? 250 : Math.max(50, timers.ends - Date.now())
+        interval: root.shown ? 250 : Math.max(50, timers.ends - Date.now())
         repeat: true
         running: timers.running && timers.left > 0
         onTriggered: {
@@ -320,7 +350,7 @@ ShellRoot {
         id: sounds
 
         shell: root
-        active: (config.sounds || config.visualizer && win.previewId !== "") && root.open
+        active: (config.sounds || config.visualizer && win.previewId !== "") && root.shown
     }
 
     // The one playing, or else the one that last was
@@ -346,7 +376,7 @@ ShellRoot {
         interval: 3000
         repeat: true
         triggeredOnStart: true
-        running: root.open && config.media && (root.player?.isPlaying ?? false)
+        running: root.shown && config.media && (root.player?.isPlaying ?? false)
         onTriggered: root.player?.positionChanged()
     }
 
@@ -379,17 +409,47 @@ ShellRoot {
     }
 
     function show(screen: ShellScreen): void {
-        win.screen = screen;
-        shownOn = screen;
+        let ready = false;
+        if (config.everyScreen) {
+            if (!mainDock.home)
+                mainDock.place(screen);
+            const dock = dockOn(screen);
+            ready = dock !== win && dock.out && dock.visible; // it has its picture already
+            win.closePopup();
+            taken = dock;
+        } else {
+            mainDock.place(screen);
+        }
         win.hovering = false;
         win.closePopup();
         closeTimer.stop();
         launching = "";
-        win.shoot();
-        settleShot.restart();
-        if (config.glass)
-            desk.refresh();
+        if (!ready)
+            win.arrive();
         open = true;
+    }
+
+    function dockOn(screen: var): var {
+        return config.everyScreen ? others.instances.find(d => d.home === screen) ?? mainDock : mainDock;
+    }
+
+    // With a dock on every screen, the pointer has come to another one. While something is open on the
+    // last, that takes a click.
+    function take(dock: var, clicked: bool): void {
+        if (!config.everyScreen || dock === win || !clicked && (keys || panelOpen || win.popupOpen || win.holding))
+            return;
+        keys = false;
+        settingsOpen = false;
+        startOpen = false;
+        summoned = false;
+        win.closePopup();
+        taken = dock;
+        open = true;
+    }
+
+    // Whether a dock that isn't in use is out on this screen
+    function restsOn(screen: var): bool {
+        return !config.autoHide || config.showOnEmpty && !blocked(screen);
     }
 
     function hide(): void {
@@ -415,16 +475,17 @@ ShellRoot {
     // Whether a window in view on a screen is where the dock goes. Ignored apps don't count: some keep an
     // invisible window around.
     function blocked(screen: var): bool {
+        const dock = dockOn(screen);
         const placed = desk.covered(screen) ? null : desk.placedOn(screen);
         if (!placed)
             return true;
         const r = desk.reservedOn(screen);
-        const deep = r[win.edge] + 8 + win.pillHeight;
-        const long = win.rowWidth + win.pad * 2;
+        const deep = r[dock.edge] + 8 + dock.pillHeight;
+        const long = dock.rowWidth + dock.pad * 2;
         const w = screen.width, h = screen.height;
-        const x = win.edge === 0 ? 0 : win.edge === 2 ? w - deep : (w + r[0] - r[2] - long) / 2;
-        const y = win.sideways ? (h + r[1] - r[3] - long) / 2 : h - deep;
-        const right = x + (win.sideways ? deep : long), bottom = y + (win.sideways ? long : deep);
+        const x = dock.edge === 0 ? 0 : dock.edge === 2 ? w - deep : (w + r[0] - r[2] - long) / 2;
+        const y = dock.sideways ? (h + r[1] - r[3] - long) / 2 : h - deep;
+        const right = x + (dock.sideways ? deep : long), bottom = y + (dock.sideways ? long : deep);
         return placed.some(p => !config.ignored.includes(p.appId) && (!p.known || p.fullscreen || p.x < right && p.x + p.width > x && p.y < bottom && p.y + p.height > y));
     }
 
@@ -432,18 +493,15 @@ ShellRoot {
     readonly property ShellScreen restScreen: {
         if (!config.autoHide || !config.showOnEmpty)
             return null;
+        if (config.everyScreen)
+            return win.home && !blocked(win.home) ? win.home : null;
         const free = Quickshell.screens.filter(s => !blocked(s));
         return free.find(s => open && s === win.screen) ?? free.find(s => s === desk.focusedScreen) ?? free[0] ?? null;
     }
     readonly property bool resting: open && restScreen !== null && win.screen === restScreen
 
-    // Out with nobody using it: at rest, or with hiding off. Not in front of a fullscreen window, or where
-    // there is no telling.
-    readonly property bool settled: config.autoHide ? resting : open && !(fullscreenOn(win.screen) ?? true)
-
     // Brought out in front of a fullscreen window by holding the pointer at the edge, with hiding off
     property bool summoned: false
-    property ShellScreen shownOn: null // the dock's own can't be used to say whether it is visible
 
     // Null if there is no telling
     function fullscreenOn(screen: var): var {
@@ -462,6 +520,8 @@ ShellRoot {
     }
 
     Component.onCompleted: {
+        if (config.everyScreen && !mainDock.home)
+            mainDock.place(focusedScreen());
         if (!config.autoHide)
             show(focusedScreen());
     }
@@ -474,15 +534,23 @@ ShellRoot {
             settleTimer.restart();
             root.edgeScreen = null;
             const screens = Quickshell.screens;
-            if (!screens.length || screens.includes(win.screen))
+            if (!screens.length)
                 return;
+            if (config.everyScreen) {
+                if (!screens.includes(mainDock.home))
+                    mainDock.place(screens[0]);
+                if (config.autoHide || root.open)
+                    return;
+            } else if (screens.includes(win.screen)) {
+                return;
+            }
             root.open = false;
             root.keys = false;
             root.settingsOpen = false;
             root.startOpen = false;
             root.summoned = false;
             win.closePopup();
-            win.screen = screens[0];
+            mainDock.place(screens[0]);
             if (!config.autoHide)
                 root.show(screens[0]);
         }
@@ -558,7 +626,7 @@ ShellRoot {
 
         if (keys && entryFor(id))
             count(id);
-        const windows = windowsByApp[id] ?? [];
+        const windows = windowsOf(id);
         if (titled && !newWindow) {
             focusWindow(titled);
             return;
@@ -597,7 +665,7 @@ ShellRoot {
                 player.volume = Math.max(0, Math.min(1, player.volume - step * 0.05));
             return;
         }
-        const windows = (windowsByApp[id] ?? []).filter(w => !isHidden(w));
+        const windows = windowsOf(id).filter(w => !isHidden(w));
         if (windows.length)
             windows[((windows.indexOf(activeWindow) + step) % windows.length + windows.length) % windows.length].activate();
     }
@@ -628,7 +696,7 @@ ShellRoot {
     }
 
     function hideApp(id: string): void {
-        for (const w of windowsByApp[id] ?? [])
+        for (const w of windowsOf(id))
             if (!isHidden(w))
                 desk.hide(w);
         hide();
@@ -708,7 +776,7 @@ ShellRoot {
         settingsOpen = false;
         startOpen = false;
         keys = true;
-        const active = slots.findIndex(id => windowsByApp[id]?.includes(activeWindow));
+        const active = slots.findIndex(id => win.windowsByApp[id]?.includes(activeWindow));
         win.select(active >= 0 ? active : win.nextSlot(-1, 1));
     }
 
@@ -776,7 +844,7 @@ ShellRoot {
 
     // Where the app's windows could go: the one in use, or the latest, and the first two side by side
     function moveMenu(id: string): var {
-        const windows = windowsByApp[id] ?? [];
+        const windows = windowsOf(id);
         const w = windows.find(o => o === lastActive) ?? windows[0];
         const row = (text, where) => ({
                     text: text,
@@ -941,7 +1009,7 @@ ShellRoot {
             ];
 
         const entry = entryFor(id);
-        const windows = windowsByApp[id] ?? [];
+        const windows = windowsOf(id);
         const rows = windows.slice(0, 10).map(w => ({
                     text: w.title || entry?.name || id,
                     checked: w === activeWindow,
@@ -992,7 +1060,7 @@ ShellRoot {
                 }], ...!desk.canHide ? [] : [windows.every(isHidden) ? { text: "Show", run: () => activate(id, false) } : { text: "Hide", run: () => hideApp(id) }], {
                 text: windows.length > 1 ? `Quit (${windows.length} windows)` : "Quit",
                 run: () => {
-                    for (const w of [...(windowsByApp[id] ?? [])])
+                    for (const w of [...windowsOf(id)])
                         w.close();
                     hide();
                 }
@@ -1221,7 +1289,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
     Timer {
         interval: 300
-        running: root.open && (win.popupOpen || (config.autoHide ? !root.resting : root.summoned)) && !root.panelOpen && !root.keys && !peek.running && !(statusLoader.item?.hovered ?? false) && !win.hovering && !popupHover.hovered && !root.atEdge && !win.dragId && !closeTimer.running
+        running: root.open && (win.popupOpen || (config.autoHide ? !root.resting : root.summoned)) && !root.panelOpen && !root.keys && !peek.running && !win.pointed && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
 
@@ -1318,7 +1386,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
             // An always-shown dock moves to whichever screen's edge the pointer rests on, and comes out in
             // front of a fullscreen window
-            visible: (config.autoHide || win.screen !== modelData || fullscreen) && !win.remaking
+            visible: (config.autoHide || !config.everyScreen && win.screen !== modelData || fullscreen) && !win.remaking
             screen: modelData
             color: "transparent"
             implicitWidth: win.sideways ? 3 : length
@@ -1374,63 +1442,6 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                         root.show(strip.modelData);
                 }
             }
-        }
-    }
-
-    // Panels above a resting dock may take the pointer there, as Caelestia does around the edges of an
-    // empty workspace. This covers the dock, and touching it brings the dock to the front. It then closes,
-    // which makes Hyprland look again at what is under the pointer.
-    PanelWindow {
-        id: cover
-
-        property bool touched: false
-
-        readonly property real length: win.rowWidth + win.pad * 2
-        readonly property real depth: win.margin + win.pillHeight
-
-        visible: (win.low && root.settled || coverTimer.running) && !win.remaking
-        screen: win.screen
-        color: "transparent"
-        implicitWidth: win.sideways ? depth : length
-        implicitHeight: win.sideways ? length : depth
-        exclusionMode: ExclusionMode.Ignore
-        anchors.bottom: !win.sideways
-        anchors.top: win.sideways
-        anchors.left: config.position !== "right"
-        anchors.right: config.position === "right"
-        margins.left: win.sideways ? 0 : win.rowLeft - win.pad + root.reservedOn(win.screen)[0]
-        margins.top: win.sideways ? win.rowLeft - win.pad + root.reservedOn(win.screen)[1] : 0
-        WlrLayershell.namespace: "quickshell-dock-edge"
-        WlrLayershell.layer: WlrLayer.Overlay
-
-        function touch(): void {
-            touched = true;
-            touchTimer.restart();
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            onEntered: cover.touch()
-        }
-
-        DropArea {
-            anchors.fill: parent
-            onEntered: cover.touch()
-        }
-
-        // By then the pointer is on the dock itself, or has gone
-        Timer {
-            id: touchTimer
-
-            interval: 500
-            onTriggered: cover.touched = false
-        }
-
-        Timer {
-            id: coverTimer
-
-            interval: 40 // until the dock has come forward
         }
     }
 
@@ -1494,6 +1505,8 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool autoHide: true
             property bool makeRoom: false // with hiding off, keep windows off the dock instead of floating over them
             property string position: "bottom" // or "left" or "right"
+            property bool everyScreen: true // not only where the pointer was last
+            property bool ownWindows: true // apps that aren't kept in the dock are only on the screen their windows are on
             property bool showOnEmpty: true // stay out while no windows are in view
             property int iconSize: 52
             property bool magnify: true
@@ -1506,10 +1519,13 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             onAutoHideChanged: {
                 if (!autoHide)
                     root.show(win.screen ?? Quickshell.screens[0]);
-                else {
-                    aboveShot.source = null;
+                else
                     root.desk.refreshScreens();
-                }
+            }
+
+            onEveryScreenChanged: {
+                if (everyScreen && !mainDock.home)
+                    mainDock.place(root.focusedScreen());
             }
         }
     }
@@ -1687,7 +1703,11 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         id: wallpaperTimer
 
         interval: 1500
-        onTriggered: if (root.open) win.shoot()
+        onTriggered: {
+            for (const dock of [mainDock, ...others.instances])
+                if (dock.out)
+                    dock.shoot();
+        }
     }
 
     // Match the transparency of Caelestia's own panels
@@ -1701,1635 +1721,36 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
     // ---- Dock ----
 
-    PanelWindow {
-        id: win
-
-        // Liquid glass bends a picture of the screen taken just before the dock slides in. The dock
-        // waits for it, but not for long.
-        readonly property bool glass: config.glass && shot.hasContent
-        property bool shooting: false
-
-        // Whether windows are kept off it, as a bar does. Otherwise it floats over them.
-        readonly property bool reserves: !config.autoHide && config.makeRoom
-
-        function shoot(): void {
-            if (!config.glass)
-                return;
-            pictured = liveWindows;
-            shooting = true;
-            shot.source = null;
-            shotDelay.restart();
-            shotLimit.restart();
-        }
-
-        Timer {
-            id: shotDelay
-
-            interval: root.desk.name === "plasma" ? 200 : 35 // let the empty window reach the screen first
-            onTriggered: shot.source = win.screen
-        }
-
-        Timer {
-            id: shotLimit
-
-            interval: 500
-            onTriggered: win.shooting = false
-        }
-
-        // Nothing pictured is needed while hidden
-        onVisibleChanged: {
-            if (!visible) {
-                shot.source = null;
-                aboveShot.source = null;
-                picturing = false;
-                root.desk.tidy?.();
-            }
-        }
-
-        Connections {
-            target: config
-
-            function onGlassChanged(): void {
-                if (root.open)
-                    win.shoot();
-            }
-        }
-
-        // Always shown, the dock is there when windows make room for it at login, so the first picture
-        // can catch them on the way. It's taken again once they have settled.
-        Timer {
-            id: settleShot
-
-            interval: 700
-            onTriggered: {
-                if (!root.open || !win.reserves)
-                    return;
-                root.desk.refreshScreens(); // the picture is lined up by the space bars reserve
-                root.desk.refresh(); // and windows have moved to make room
-                settledShot.restart();
-            }
-        }
-
-        Timer {
-            id: settledShot
-
-            interval: 200
-            onTriggered: if (root.open && win.reserves) win.shoot()
-        }
-
-        // Menus, previews and names open over windows, which change while an always-shown dock waits.
-        // They get a fresh picture each time the pointer arrives, taken before any of them show.
-        property bool aboveShooting: false
-
-        onEngagedChanged: {
-            if (!engaged || !win.reserves || !config.glass)
-                return;
-            aboveShooting = true;
-            aboveShot.source = null;
-            aboveDelay.restart();
-            aboveLimit.restart();
-        }
-
-        Timer {
-            id: aboveDelay
-
-            interval: 1
-            onTriggered: aboveShot.source = win.screen
-        }
-
-        Timer {
-            id: aboveLimit
-
-            interval: 250
-            onTriggered: win.aboveShooting = false
-        }
-
-        // Where on the screen the glass is: the dock, its name label and any popup, with room for the
-        // bend at their edges
-        readonly property rect glassArea: {
-            const items = [pill, label, popup, field].filter(i => i.visible);
-            const left = Math.min(...items.map(i => i.x)) - 24;
-            const right = Math.max(...items.map(i => i.x + i.width)) + 24;
-            const top = Math.min(...items.map(i => i.y)) - 24;
-            const bottom = Math.max(...items.map(i => i.y + i.height)) + 24;
-            const r = toWindow(Qt.rect(left, top + dock.y, right - left, bottom - top));
-            return Qt.rect(r.x - scene.x, r.y - scene.y, r.width, r.height);
-        }
-
-        // Windows behind the glass, drawn live through it
-        readonly property var placed: glass && root.open && visible ? root.desk.placedOn(screen) ?? [] : []
-        readonly property var liveWindows: {
-            const a = glassArea;
-            return placed.filter(p => p.window && p.known && p.x < a.x + a.width && p.x + p.width > a.x && p.y < a.y + a.height && p.y + p.height > a.y).map(p => p.window);
-        }
-
-        // A window in the still picture that has since gone would haunt the glass of a dock that stays out
-        property var pictured: []
-
-        onLiveWindowsChanged: if (!config.autoHide && root.open && pictured.some(w => !liveWindows.includes(w))) hauntTimer.restart()
-
-        Timer {
-            id: hauntTimer
-
-            interval: 450
-            onTriggered: if (root.open) win.shoot()
-        }
-
-        // About 20 pictures a second is plenty behind blurred glass, and far cheaper than every frame.
-        // Windows can move without Hyprland saying so, as when tiles make room, so where they are is
-        // asked again each second.
-        signal liveTick
-
-        Timer {
-            property int ticks: 0
-
-            interval: root.desk.name === "plasma" ? 100 : 50 // KWin sends each picture the long way round
-            repeat: true
-            running: win.liveWindows.length > 0
-            onTriggered: {
-                win.liveTick();
-                if (++ticks % 20 === 0)
-                    root.desk.refresh();
-            }
-        }
-
-        // What the glass bends: a still picture of the screen taken without the dock, with the windows
-        // behind it drawn live on top, so video and scrolling show through. Drawn only through the
-        // glass; left in sight, an old picture would show in the other looks.
-        Item {
-            id: scene
-
-            readonly property var reserved: root.reservedOn(win.screen)
-
-            // Space other bars reserve on the dock's edge; an always-shown dock sits inside it
-            readonly property real beyond: !win.reserves ? 0 : reserved[win.edge] - win.exclusiveZone
-
-            visible: config.glass
-            // Lined up with the screen
-            x: config.position === "left" ? -beyond : config.position === "right" ? win.width - width + beyond : -reserved[0]
-            y: win.sideways ? -reserved[1] : win.height - height + beyond
-            width: win.screen?.width ?? 0
-            height: win.screen?.height ?? 0
-
-            Picture {
-                id: shot
-
-                desk: root.desk
-                anchors.fill: parent
-                onHasContentChanged: if (hasContent) win.shooting = false
-            }
-
-            // Beside an always-shown dock's own strip, so the dock itself is left out, along with the
-            // space its icons grow into
-            Item {
-                readonly property real skip: scene.reserved[win.edge] + win.overflow + 30
-
-                visible: win.reserves && aboveShot.hasContent
-                x: config.position === "left" ? skip : 0
-                width: parent.width - (win.sideways ? skip : 0)
-                height: parent.height - (win.sideways ? 0 : skip)
-                clip: true
-
-                Picture {
-                    id: aboveShot
-
-                    desk: root.desk
-                    x: -parent.x
-                    width: scene.width
-                    height: scene.height
-                    onHasContentChanged: if (hasContent) win.aboveShooting = false
-                }
-            }
-
-            Repeater {
-                model: ScriptModel {
-                    values: win.liveWindows
-                }
-
-                ClippingRectangle {
-                    id: live
-
-                    required property var modelData
-                    readonly property var at: win.placed.find(p => p.window === modelData) ?? null
-
-                    visible: at !== null
-                    x: at?.x ?? 0
-                    y: at?.y ?? 0
-                    width: at?.width ?? 0
-                    height: at?.height ?? 0
-                    z: at?.z ?? 0
-                    radius: 10
-                    color: "transparent"
-
-                    Picture {
-                        id: liveView
-
-                        anchors.fill: parent
-                        desk: root.desk
-                        source: live.modelData
-                        limit: Qt.size(live.width / 2, live.height / 2) // the glass blurs it anyway
-                    }
-
-                    Connections {
-                        target: win
-
-                        property int misses: 0
-
-                        // Only once the first picture has come; a window that has only just opened
-                        // can't be pictured yet, so ask again now and then
-                        function onLiveTick(): void {
-                            if (liveView.hasContent)
-                                liveView.again();
-                            else if (++misses % 10 === 0)
-                                liveView.retry();
-                        }
-                    }
-                }
-            }
-        }
-
-        ShaderEffectSource {
-            id: backdrop
-
-            width: scene.width
-            height: scene.height
-            visible: false
-            sourceItem: config.glass && win.visible ? scene : null
-            hideSource: true
-            mipmap: true
-        }
-
-
-        // As big as asked for, or as fits: a long row on a short side of the screen has to be smaller
-        readonly property real icon: {
-            const lines = root.slots.filter(id => root.isDivider(id)).length;
-            const room = length - 32 - lines * 17;
-            return Math.max(12, Math.min(config.iconSize, room / Math.max(1, root.slots.length - lines) - 10));
-        }
-        readonly property real cell: icon + 10
-        readonly property real pad: 8
-        readonly property real pillHeight: icon + 24
-        readonly property real maxScale: config.magnify ? Math.max(1, config.magnification) : 1
-        readonly property real overflow: icon * (maxScale - 1)
-        // On the left or right, the dock is laid out as if at the bottom and turned onto its side.
-        // Icons, names, menus and previews are turned back upright.
-        readonly property int turn: config.position === "left" ? 90 : config.position === "right" ? -90 : 0
-        readonly property bool sideways: turn !== 0
-        // Turned onto the right, the row would run upwards; flipped, it runs down as on the left
-        readonly property bool flipped: config.position === "right"
-        readonly property real length: sideways ? height : width // along the edge
-        readonly property real depth: sideways ? width : height
-
-        // A rectangle in the dock's own (unturned) layout, in this window
-        function toWindow(r: rect): rect {
-            if (turn === 90)
-                return Qt.rect(depth - r.y - r.height, r.x, r.height, r.width);
-            if (turn === -90)
-                return Qt.rect(r.y, r.x, r.height, r.width); // turned and flipped
-            return r;
-        }
-
-        // When always shown, the dock reserves its own space inside the frame instead
-        readonly property int edge: ({ left: 0, right: 2 })[config.position] ?? 3 // as indexed in reservedOn()
-        readonly property int frame: !win.reserves ? root.reservedOn(screen)[edge] : 0
-        readonly property real margin: 8 + frame
-
-        // Pointer position along the unmagnified row. The magnified row is laid out so the
-        // same point stays under the pointer, so hit testing never depends on magnification.
-        property real cursor: 0
-        property bool hovering: false
-        property bool menuOpen: false
-        property var menuRows: []
-        property real popupX: 0
-        property string stackPath: "" // folder whose contents are showing
-        readonly property bool popupOpen: menuOpen || stackPath !== ""
-        property string previewId: "" // app whose windows are showing
-        property Item previewGroup: null // the cards for that app
-
-        property string pressedId: "" // icon the left button went down on
-        property real pressedAt: 0
-        property real pressedY: 0
-        property string dragId: "" // icon being dragged
-        property bool dragOut: false // ...far enough from the dock to remove it
-        property point dragPos
-        property var resizeFrom: null // { y, size } while the divider is being dragged
-
-        readonly property bool engaged: root.open && (hovering || root.keys || popupOpen || previewId !== "" || dragId !== "")
-        property real mag: engaged && !dragId && !resizeFrom ? 1 : 0
-        property real slide: root.open && !away && !(shooting && config.autoHide) ? 1 : 0
-
-        function slotWidth(i: int): real {
-            return root.isDivider(root.slots[i]) ? 17 : cell;
-        }
-
-        // Index of the slot at a point along the unmagnified row, or -1
-        function slotAt(at: real): int {
-            let x = 0;
-            for (let i = 0; i < root.slots.length; i++) {
-                const w = slotWidth(i);
-                if (at >= x && at < x + w)
-                    return i;
-                x += w;
-            }
-            return -1;
-        }
-
-        function closePopup(): void {
-            menuOpen = false;
-            stackPath = "";
-            previewId = "";
-        }
-
-        function openMenu(at: real): void {
-            const i = slotAt(cursor);
-            menuRows = root.menuFor(i >= 0 ? root.slots[i] : "");
-            popupX = at;
-            menuOpen = true;
-        }
-
-        function openStack(path: string): void {
-            popupX = geometry.left + (geometry.centres[hot] ?? 0);
-            stackPath = path;
-            stackGrid.currentIndex = 0;
-        }
-
-        // ---- Keyboard ----
-        // The chosen icon is the one under `cursor`, as if the pointer rested on it, so it magnifies
-        // and shows its name the same way.
-
-        property int menuIndex: -1 // menu row chosen from the keyboard
-
-        function select(i: int): void {
-            if (i >= 0)
-                cursor = root.slots.slice(0, i).reduce((sum, _, n) => sum + slotWidth(n), 0) + slotWidth(i) / 2;
-        }
-
-        // The next icon along, skipping dividers and wrapping round
-        function nextSlot(from: int, step: int): int {
-            const n = root.slots.length;
-            if (from < 0)
-                from = step > 0 ? -1 : n;
-            for (let k = 1; k <= n; k++) {
-                const i = ((from + step * k) % n + n) % n;
-                if (!root.isDivider(root.slots[i]))
-                    return i;
-            }
-            return -1;
-        }
-
-        function nextRow(from: int, step: int): int {
-            const n = menuRows.length;
-            for (let k = 1; k <= n; k++) {
-                const i = (((from < 0 && step < 0 ? 0 : from) + step * k) % n + n) % n;
-                if (menuRows[i].text)
-                    return i;
-            }
-            return -1;
-        }
-
-        // Rebuilt rows (the colour menu does this after each pick) keep the same row chosen
-        onMenuRowsChanged: if (!menuRows[menuIndex]?.text) menuIndex = root.keys ? nextRow(-1, 1) : -1
-        onMenuOpenChanged: menuIndex = menuOpen && root.keys ? nextRow(-1, 1) : -1
-
-        function key(event: var): void {
-            const k = event.key;
-            const shift = event.modifiers & Qt.ShiftModifier;
-            const enter = k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space;
-            event.accepted = true;
-
-            if (stackPath) {
-                if (k === Qt.Key_Left)
-                    stackGrid.moveCurrentIndexLeft();
-                else if (k === Qt.Key_Right)
-                    stackGrid.moveCurrentIndexRight();
-                else if (k === Qt.Key_Up)
-                    stackGrid.moveCurrentIndexUp();
-                else if (k === Qt.Key_Down)
-                    stackGrid.moveCurrentIndexDown();
-                else if (enter)
-                    stackGrid.currentItem?.open();
-                else if (k === Qt.Key_Escape)
-                    closePopup();
-                else
-                    event.accepted = false;
-                return;
-            }
-
-            if (menuOpen) {
-                if (k === Qt.Key_Up || k === Qt.Key_Backtab)
-                    menuIndex = nextRow(menuIndex, -1);
-                else if (k === Qt.Key_Down || k === Qt.Key_Tab)
-                    menuIndex = nextRow(menuIndex, 1);
-                else if (enter && menuRows[menuIndex]?.text) {
-                    if (!menuRows[menuIndex].run())
-                        closePopup();
-                } else if (k === Qt.Key_Escape || k === Qt.Key_Left || k === Qt.Key_Right)
-                    closePopup();
-                else
-                    event.accepted = false;
-                return;
-            }
-
-            // Along the dock, and away from the screen's edge to the menu
-            const back = sideways ? Qt.Key_Up : Qt.Key_Left;
-            const on = sideways ? Qt.Key_Down : Qt.Key_Right;
-            const away = turn === 90 ? Qt.Key_Right : turn === -90 ? Qt.Key_Left : Qt.Key_Up;
-            if (k === back || k === Qt.Key_Backtab || k === Qt.Key_Tab && shift)
-                select(nextSlot(hot, -1));
-            else if (k === on || k === Qt.Key_Tab)
-                select(nextSlot(hot, 1));
-            else if (k === Qt.Key_Home)
-                select(nextSlot(-1, 1));
-            else if (k === Qt.Key_End)
-                select(nextSlot(-1, -1));
-            else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query))
-                root.activate(root.slots[hot], shift);
-            else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
-                openMenu(geometry.left + (geometry.centres[hot] ?? 0));
-            else if (k === Qt.Key_Escape)
-                finder.query ? finder.query = "" : root.hide();
-            else if (k === Qt.Key_Backspace)
-                finder.query = event.modifiers & Qt.ControlModifier ? "" : finder.query.slice(0, -1);
-            else if (event.text && event.text >= " " && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)))
-                finder.query += event.text;
-            else
-                event.accepted = false;
-        }
-
-        // Resting the pointer on the dock gives it the keyboard, so that typing starts a search
-        property bool listening: false
-
-        // An app was just chosen. No window can be given the keyboard while the dock holds it, and a dock that
-        // stays out would go on holding it, so it lets go until the pointer has been away.
-        property bool chosen: false
-
-        Timer {
-            interval: 400 // longer than it takes to get to the window
-            running: win.chosen && !win.hovering
-            onTriggered: win.chosen = false
-        }
-
-        Timer {
-            interval: win.listening ? 1 : 150
-            running: win.listening !== (config.typeOver && win.hovering && !win.chosen && root.open && !root.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !root.panelOpen)
-            onTriggered: win.listening = !win.listening
-        }
-
-        // Not every desktop gives the keyboard back to the window that had it
-        readonly property bool typing: listening || root.keys || root.panelOpen
-        onTypingChanged: typing ? giveBack.stop() : giveBack.restart()
-
-        Timer {
-            id: giveBack
-
-            interval: 120
-            onTriggered: {
-                if (!root.desk.activeWindow && root.launching === "" && !focusTimer.running && root.desk.windows.includes(root.lastActive) && !root.isHidden(root.lastActive))
-                    root.lastActive.activate();
-            }
-        }
-
-        function heard(event: var): void {
-            if (root.keys) {
-                key(event);
-                return;
-            }
-            const letter = event.text && event.text > " " && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
-            event.accepted = letter;
-            if (letter) {
-                root.toggleKeys();
-                finder.query = event.text;
-            }
-        }
-
-        // Asking less firmly, Hyprland leaves the keyboard with the window under the pointer
-        WlrLayershell.keyboardFocus: listening || root.keys ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-
-        // Clicking anywhere else ends it
-        Grab {
-            active: root.keys && win.visible
-            onCleared: root.keys = false
-        }
-
-        // The grab is behind a fullscreen window, so there the dock catches the clicks beside it as well
-        readonly property bool catching: root.keys && root.fullscreenOn(root.shownOn) === true
-
-        Item {
-            focus: true
-            Keys.onPressed: event => win.heard(event)
-        }
-
-        // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
-        // a click on the dock
-        readonly property bool previewsAllowed: config.previews && root.open && !root.keys && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === ""
-        readonly property string previewWanted: {
-            if (!previewsAllowed)
-                return "";
-            const id = popupHover.hovered ? previewId : hovering && hot >= 0 ? root.slots[hot] : "";
-            return id === "&media" || root.desk.pictures && root.windowsByApp[id]?.length ? id : "";
-        }
-
-        // Recent pointer movement, and whether it is heading up towards the previews
-        property point drift
-        readonly property bool rising: drift.y < -2 && -drift.y > Math.abs(drift.x) * 0.3
-
-        function applyPreview(): void {
-            previewTimer.stop();
-            const id = previewWanted;
-            if (id && id !== previewId) {
-                // Centred on where the icon rests, which doesn't move as the pointer does
-                const i = root.slots.indexOf(id);
-                popupX = rowLeft + root.slots.slice(0, i).reduce((sum, _, n) => sum + slotWidth(n), 0) + slotWidth(i) / 2;
-            }
-            previewId = id;
-        }
-
-        // Sliding along the dock switches almost at once, skipping apps that are only brushed past. On
-        // the way up to a preview, hold it while the pointer crosses the neighbouring icons.
-        onPreviewWantedChanged: {
-            if (!previewsAllowed)
-                previewId = "";
-            else
-                previewTimer.restart();
-        }
-        onRisingChanged: {
-            if (!rising && previewId && hovering && previewsAllowed)
-                previewTimer.restart();
-        }
-
-        // Every window is pictured once soon after the dock opens, so previews are never empty
-        property bool picturing: false
-
-        Timer {
-            interval: 200
-            running: win.visible && root.open && config.previews && !win.picturing
-            onTriggered: win.picturing = true
-        }
-
-        Timer {
-            id: previewTimer
-
-            interval: !win.previewId ? 450 : win.hovering && !win.rising ? 60 : 250
-            onTriggered: win.applyPreview()
-        }
-
-        readonly property real rowWidth: Math.max(cell * 2, root.slots.reduce((sum, _, i) => sum + slotWidth(i), 0)) // never too thin to right-click
-        readonly property real rowLeft: (length - rowWidth) / 2
-        // Width for a row of previews: the window's, or beside a dock on the side
-        readonly property real previewRoom: (sideways ? width - margin - pillHeight - overflow - 20 : width) - 12
-
-        readonly property int hot: {
-            const i = engaged ? slotAt(cursor) : -1;
-            return i >= 0 && !root.isDivider(root.slots[i]) ? i : -1;
-        }
-
-        readonly property var geometry: {
-            const reach = cell * 2.6;
-            const gain = (maxScale - 1) * mag;
-            const centres = [];
-            const scales = [];
-            let base = 0;
-            let x = 0;
-            let anchor = cursor; // magnified position of the cursor's point in the row
-            for (let i = 0; i < root.slots.length; i++) {
-                const w = slotWidth(i);
-                const d = Math.abs(cursor - (base + w / 2));
-                const s = root.isDivider(root.slots[i]) || d >= reach ? 1 : 1 + gain * Math.cos(d / reach * Math.PI / 2) ** 2;
-                if (cursor >= base)
-                    anchor = x + Math.min(1, (cursor - base) / w) * w * s + Math.max(0, cursor - base - w);
-                centres.push(x + w * s / 2);
-                scales.push(s);
-                base += w;
-                x += w * s;
-            }
-            return { centres, scales, width: Math.max(x, rowWidth), left: rowLeft + cursor - anchor };
-        }
-
-        Behavior on mag { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-        Behavior on slide { NumberAnimation { duration: 260; easing.type: root.open ? Easing.OutCubic : Easing.InCubic } }
-
-        // Hyprland doesn't place a window again when it starts or stops reserving space, so the dock's
-        // window is made afresh whenever hiding is turned on or off, or the dock moves to another edge
-        property bool remaking: false
-
-        // With hiding off, gone while something is fullscreen. Only being behind it isn't enough: a window
-        // that can't be seen isn't drawn, and then can't change its layer to come out again either.
-        readonly property bool away: !config.autoHide && !root.summoned && !root.keys && !root.panelOpen && root.fullscreenOn(root.shownOn) === true
-
-        Timer {
-            id: remake
-
-            interval: 60
-            onTriggered: {
-                win.remaking = false;
-                if (root.open) {
-                    win.shoot();
-                    settleShot.restart(); // windows are moving to make room, or into it
-                }
-            }
-        }
-
-        Connections {
-            target: config
-
-            function onMakeRoomChanged(): void {
-                onAutoHideChanged();
-            }
-
-            function onAutoHideChanged(): void {
-                win.remaking = true;
-                remake.restart();
-            }
-
-            function onPositionChanged(): void {
-                win.closePopup();
-                win.remaking = true;
-                remake.restart();
-            }
-        }
-
-        visible: !remaking && (root.open && !away || slide > 0)
-        color: "transparent"
-        // Room for a tall menu, or wide previews on the side
-        implicitHeight: Math.min(760, (screen?.height ?? 1080) - 40)
-        implicitWidth: Math.min(760, (screen?.width ?? 1920) - 40)
-        anchors.left: config.position !== "right"
-        anchors.right: config.position !== "left"
-        anchors.top: sideways
-        anchors.bottom: true
-        margins.left: config.position === "left" ? -frame : 0
-        margins.right: config.position === "right" ? -frame : 0
-        margins.bottom: sideways ? 0 : -frame
-        exclusiveZone: !win.reserves ? 0 : pillHeight + margin
-        WlrLayershell.namespace: "quickshell-dock"
-        // Left alone it drops a layer, still above any window, so that launchers and
-        // panels can open over it. Caelestia's are always there, so `lowdock enable` adds a rule to put
-        // them in front.
-        WlrLayershell.layer: (low || !config.autoHide && !root.settled && !root.summoned) && !root.keys && !root.panelOpen ? WlrLayer.Top : WlrLayer.Overlay
-
-        property bool low: false
-        readonly property bool lowWanted: root.settled && !root.atEdge && !cover.touched && !engaged && !popupHover.hovered
-        onLowChanged: if (!low) coverTimer.restart()
-
-        // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
-        Timer {
-            interval: win.lowWanted ? 300 : cover.touched ? 1 : 60
-            running: win.low !== win.lowWanted
-            onTriggered: win.low = win.lowWanted
-        }
-
-        // Only the dock itself takes clicks; everything around it still reaches the app below.
-        // While an icon or divider is held it takes the whole window, as Hyprland ends a drag that
-        // leaves this region.
-        readonly property bool holding: pressedId !== "" || dragId !== "" || resizeFrom !== null
-
-        mask: Region {
-            readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-            readonly property rect area: win.toWindow(win.holding || win.catching ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
-
-            x: area.x
-            y: area.y
-            width: area.width
-            height: area.height
-
-            Region {
-                readonly property rect area: popup.visible ? win.toWindow(Qt.rect(popup.x, popup.y + dock.y, popup.width, popup.height)) : Qt.rect(0, 0, 0, 0)
-
-                x: area.x
-                y: area.y
-                width: area.width
-                height: area.height
-            }
-        }
-
-        // Everything below is laid out as for a dock at the bottom: this turns it onto the screen's
-        // side when it is on the left or right
-        Item {
-            id: turned
-
-            width: win.length
-            height: win.depth
-            x: (win.width - width) / 2
-            y: (win.height - height) / 2
-            rotation: win.turn
-            transform: Scale {
-                origin.x: win.width / 2 - turned.x
-                origin.y: win.height / 2 - turned.y
-                yScale: win.flipped ? -1 : 1
-            }
-
-            // Files dragged from another window
-            DropArea {
-                id: fileDrop
-
-                anchors.fill: parent
-                onEntered: drag => {
-                    win.closePopup();
-                    win.cursor = drag.x - win.rowLeft;
-                    win.hovering = true;
-                }
-                onPositionChanged: drag => win.cursor = drag.x - win.rowLeft
-                onExited: win.hovering = false
-                onDropped: drop => {
-                    if (win.hot >= 0)
-                        root.dropOn(root.slots[win.hot], drop.urls);
-                    drop.accept();
-                    win.hovering = false;
-                }
-            }
-
-            MouseArea {
-                id: mouseArea
-
-                property bool handled: false // this press became a drag, resize or menu, not a click
-                property point last
-
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                cursorShape: win.resizeFrom || (win.hovering && win.hot < 0 && root.isDivider(root.slots[win.slotAt(win.cursor)] ?? "")) ? (win.sideways ? Qt.SizeHorCursor : Qt.SizeVerCursor) : Qt.ArrowCursor
-                onEntered: {
-                    last = Qt.point(mouseX, mouseY);
-                    win.drift = Qt.point(0, 0);
-                    // Bringing the dock forward can report the pointer entering without it moving, which
-                    // shouldn't take the icon chosen from the keyboard
-                    if (!win.popupOpen && !root.keys)
-                        win.cursor = mouseX - win.rowLeft;
-                    win.hovering = true;
-                }
-                onPressed: mouse => {
-                    handled = false;
-                    win.pressedId = "";
-                    if (win.catching && (mouse.y < win.depth - win.margin - win.pillHeight - win.overflow || mouse.x < win.rowLeft - win.pad || mouse.x > win.rowLeft + win.rowWidth + win.pad)) {
-                        handled = true;
-                        root.hide();
-                        return;
-                    }
-                    if (mouse.button !== Qt.LeftButton || win.popupOpen)
-                        return;
-                    const id = root.slots[win.slotAt(win.cursor)] ?? "";
-                    if (root.isDivider(id))
-                        win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                    else if (id && !/^[@&=?!%^]/.test(id))
-                        win.pressedId = id;
-                    win.pressedAt = mouse.x;
-                    win.pressedY = mouse.y;
-                }
-                onPressAndHold: mouse => {
-                    if (mouse.button !== Qt.LeftButton || win.popupOpen || win.dragId || win.hot < 0)
-                        return;
-                    handled = true;
-                    win.pressedId = "";
-                    win.openMenu(mouse.x);
-                }
-                onPositionChanged: mouse => {
-                    if (win.resizeFrom) {
-                        const size = win.resizeFrom.size + win.resizeFrom.y - mouse.y;
-                        config.iconSize = Math.max(28, Math.min(96, size));
-                        handled = true;
-                        return;
-                    }
-                    const moved = mouse.x !== last.x || mouse.y !== last.y;
-                    win.drift = Qt.point(win.drift.x * 0.7 + mouse.x - last.x, win.drift.y * 0.7 + mouse.y - last.y);
-                    last = Qt.point(mouse.x, mouse.y);
-                    if (!win.popupOpen && (moved || !root.keys)) // hold still while choosing from a menu
-                        win.cursor = mouse.x - win.rowLeft;
-                    win.hovering = true;
-                    if (win.pressedId && !win.dragId && Math.hypot(mouse.x - win.pressedAt, mouse.y - win.pressedY) > 10)
-                        win.dragId = win.pressedId;
-                    if (win.dragId) {
-                        handled = true;
-                        win.dragPos = Qt.point(mouse.x, mouse.y);
-                        win.dragOut = mouse.y < height - win.margin - win.pillHeight * 2;
-                        root.dragTo(win.dragId, win.cursor, win.dragOut);
-                    }
-                }
-                onReleased: mouse => {
-                    win.pressedId = "";
-                    if (win.resizeFrom) {
-                        win.resizeFrom = null;
-                        root.save();
-                    } else if (win.dragId) {
-                        root.endDrag(true);
-                    } else {
-                        return;
-                    }
-                    // The button held the pointer, so it may have been let go away from the dock
-                    win.hovering = mouse.y > height - win.margin - win.pillHeight - win.overflow && mouse.x > win.rowLeft - win.pad && mouse.x < win.rowLeft + win.rowWidth + win.pad;
-                }
-                onCanceled: {
-                    win.pressedId = "";
-                    win.resizeFrom = null;
-                    root.endDrag(false);
-                }
-                onExited: win.hovering = false
-
-                property real wheeled: 0
-
-                onWheel: wheel => {
-                    wheeled += wheel.angleDelta.y || wheel.angleDelta.x;
-                    if (Math.abs(wheeled) < 120)
-                        return;
-                    if (win.hot >= 0 && !win.popupOpen)
-                        root.scroll(root.slots[win.hot], wheeled > 0 ? -1 : 1);
-                    wheeled = 0;
-                }
-                onClicked: mouse => {
-                    if (handled)
-                        return;
-                    if (win.popupOpen) {
-                        win.closePopup();
-                        win.cursor = mouse.x - win.rowLeft;
-                    } else if (mouse.button === Qt.RightButton) {
-                        win.openMenu(mouse.x);
-                    } else if (win.hot >= 0) {
-                        root.activate(root.slots[win.hot], mouse.button === Qt.MiddleButton);
-                    }
-                }
-            }
-
-            Item {
-                id: dock
-
-                opacity: win.shooting ? 0 : 1
-                width: parent.width
-                height: parent.height
-                y: (1 - win.slide) * (win.pillHeight + win.margin + 2)
-
-                Rectangle {
-                    id: pill
-
-                    x: win.geometry.left - win.pad
-                    y: parent.height - win.margin - height
-                    width: win.geometry.width + win.pad * 2
-                    height: win.pillHeight
-                    radius: 22
-                    color: win.glass ? "transparent" : Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
-                    border.width: win.glass ? 0 : 1
-                    border.color: Qt.alpha(theme.text, 0.13)
-
-                    Glass {
-                        visible: win.glass
-                        backdrop: backdrop
-                        picture: scene
-                        watch: [pill.x, pill.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
-                        tint: theme.surface
-                        tintAmount: config.opacity ?? 0.3
-                    }
-                }
-
-                Repeater {
-                    model: ScriptModel {
-                        values: root.slots
-                    }
-
-                    Item {
-                        id: slot
-
-                        required property string modelData
-                        required property int index
-
-                        readonly property bool media: modelData === "&media"
-                        readonly property bool timing: modelData === "&timer"
-                        readonly property bool working: timing ? true : media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
-                        readonly property real progress: timing ? timers.left / timers.length : media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
-                        readonly property bool wanted: root.wanting.includes(modelData)
-                        readonly property bool separator: root.isDivider(modelData)
-                        readonly property var windows: root.windowsByApp[modelData] ?? []
-                        readonly property real size: win.icon * (win.geometry.scales[index] ?? 1)
-                        readonly property bool hiddenApp: windows.length > 0 && windows.every(root.isHidden)
-                        readonly property var badge: root.badges[modelData] ?? null
-                        readonly property bool dragged: !win.dragOut && win.dragId !== "" && win.dragId === modelData
-                        property real bounce: 0
-
-                        x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0)
-                        y: pill.y + pill.height - (dragged ? 24 : 14)
-                        z: dragged ? 1 : 0
-                        scale: dragged ? 1.15 : arrived ? 1 : 0.4
-                        opacity: arrived ? 1 : 0
-
-                        // New icons grow into place
-                        property bool arrived: false
-                        Component.onCompleted: arrived = true
-                        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
-                        Behavior on opacity { NumberAnimation { duration: 120 } }
-
-                        Behavior on x {
-                            enabled: win.dragId !== "" && !slot.dragged
-                            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
-                        }
-
-                        // The app in use, and the icon under the pointer where nothing is magnified
-                        Rectangle {
-                            readonly property bool under: win.hot === slot.index && !config.magnify && !root.keys
-                            readonly property bool inUse: slot.windows.includes(root.activeWindow) || slot.modelData === "&start" && root.startOpen
-
-                            visible: !slot.separator && !slot.dragged && (under || inUse)
-                            x: -width / 2
-                            y: -slot.size - 4 - slot.bounce
-                            width: slot.size + 8
-                            height: slot.size + 8
-                            radius: 10 + slot.size * 0.06
-                            color: Qt.alpha(theme.text, under ? 0.14 : 0.08)
-                            border.width: 1
-                            border.color: Qt.alpha(theme.text, 0.1)
-                        }
-
-                        // The icon chosen from the keyboard, which may not be magnified
-                        Rectangle {
-                            visible: root.keys && win.hot === slot.index
-                            x: -width / 2
-                            y: -slot.size - 6 - slot.bounce
-                            width: slot.size + 12
-                            height: slot.size + 12
-                            radius: 12 + slot.size * 0.12
-                            color: Qt.alpha(theme.text, 0.16)
-                            border.width: 1.5
-                            border.color: Qt.alpha(theme.accent, 0.9)
-                        }
-
-                        Rectangle {
-                            visible: slot.separator
-                            x: -0.5
-                            y: -height
-                            width: 1
-                            height: win.icon
-                            color: Qt.alpha(theme.text, 0.3) // the line colour vanishes against a see-through dock
-                        }
-
-                        Image {
-                            id: iconImage
-
-                            visible: !slot.separator && !(slot.media && root.player?.trackArtUrl)
-                            x: -width / 2
-                            y: -height - slot.bounce
-                            width: slot.size
-                            height: slot.size
-                            transform: [ // upright on a dock turned onto its side
-                                Scale { origin.x: iconImage.width / 2; origin.y: iconImage.height / 2; yScale: win.flipped ? -1 : 1 },
-                                Rotation { origin.x: iconImage.width / 2; origin.y: iconImage.height / 2; angle: -win.turn }
-                            ]
-                            opacity: slot.hiddenApp ? 0.65 : 1
-                            // Rendered once at full size, so magnifying never re-rasterises
-                            sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
-                            source: slot.separator ? "" : root.iconOf(slot.modelData)
-                            fillMode: Image.PreserveAspectFit
-                            mipmap: true
-                            asynchronous: slot.modelData[0] === "%" // a photo takes a while
-                        }
-
-                        // A mark for each window, up to three, and a longer one for the one in use
-                        Row {
-                            visible: slot.windows.length > 0
-                            x: -width / 2
-                            y: 5
-                            spacing: 3
-
-                            Repeater {
-                                model: Math.min(3, slot.windows.length)
-
-                                Rectangle {
-                                    required property int index
-                                    // Windows after the third are counted with it
-                                    readonly property int used: Math.min(2, slot.windows.indexOf(root.activeWindow))
-
-                                    width: used === index ? 16 : 4
-                                    height: 4
-                                    radius: 2
-                                    color: slot.wanted ? theme.badge : used === index ? theme.accent : win.glass ? theme.text : theme.muted
-
-                                    Behavior on width { NumberAnimation { duration: 120 } }
-                                }
-                            }
-                        }
-
-                        // The icon's square, upright, for what goes on its corners
-                        Item {
-                            id: iconSquare
-
-                            x: -slot.size / 2
-                            y: -slot.size - slot.bounce
-                            width: slot.size
-                            height: slot.size
-                            transform: [
-                                Scale { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; yScale: win.flipped ? -1 : 1 },
-                                Rotation { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; angle: -win.turn }
-                            ]
-
-                            ClippingRectangle {
-                                visible: slot.media && !!root.player?.trackArtUrl
-                                anchors.fill: parent
-                                anchors.margins: parent.width * 0.06
-                                radius: width * 0.22
-                                color: theme.raised
-                                opacity: root.player?.isPlaying ? 1 : 0.6
-
-                                Image {
-                                    anchors.fill: parent
-                                    asynchronous: true
-                                    source: slot.media ? root.player?.trackArtUrl ?? "" : ""
-                                    sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
-                                    fillMode: Image.PreserveAspectCrop
-                                }
-                            }
-
-                            // How far a download, or the song, has got
-                            Rectangle {
-                                visible: slot.working
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                y: parent.height - height - 1
-                                width: parent.width * 0.84
-                                height: 6
-                                radius: 3
-                                color: Qt.alpha(theme.surface, 0.85)
-
-                                Rectangle {
-                                    x: 1
-                                    y: 1
-                                    width: Math.max(4, (parent.width - 2) * Math.max(0, Math.min(1, slot.progress)))
-                                    height: 4
-                                    radius: 2
-                                    color: theme.accent
-
-                                    Behavior on width { NumberAnimation { duration: 200 } }
-                                }
-                            }
-
-                            SoundMark {
-                                x: -5
-                                y: -4
-                                streams: config.sounds ? sounds.byApp[slot.modelData] ?? [] : []
-                                muted: sounds.muted(slot.modelData)
-                                active: win.visible
-                                calm: !win.engaged
-                                color: theme.raised
-                                ink: theme.text
-                            }
-
-                            Rectangle {
-                                visible: (slot.badge?.visible ?? false) && slot.badge.count > 0
-                                x: parent.width - width + 5
-                                y: -3
-                                width: Math.max(height, badgeText.implicitWidth + 10)
-                                height: 20
-                                radius: 10
-                                color: theme.badge
-
-                                Text {
-                                    id: badgeText
-
-                                    anchors.centerIn: parent
-                                    text: (slot.badge?.count ?? 0) > 99 ? "99+" : slot.badge?.count ?? ""
-                                    color: theme.onBadge
-                                    font.family: "Rubik"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                }
-                        }
-                        }
-
-                        SequentialAnimation {
-                            running: slot.wanted && win.visible
-                            loops: 4
-                            onStopped: slot.bounce = 0
-
-                            NumberAnimation { target: slot; property: "bounce"; to: 26; duration: 210; easing.type: Easing.OutQuad }
-                            NumberAnimation { target: slot; property: "bounce"; to: 0; duration: 210; easing.type: Easing.InQuad }
-                            PauseAnimation { duration: 120 }
-                        }
-
-                        SequentialAnimation {
-                            running: root.launching !== "" && root.launching === slot.modelData
-                            onStopped: slot.bounce = 0
-
-                            NumberAnimation { target: slot; property: "bounce"; to: 22; duration: 190; easing.type: Easing.OutQuad }
-                            NumberAnimation { target: slot; property: "bounce"; to: 0; duration: 190; easing.type: Easing.InQuad }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    id: label
-
-                    readonly property string appId: win.hot >= 0 ? root.slots[win.hot] ?? "" : ""
-
-                    visible: appId !== "" && !popup.visible && !win.dragId && !win.aboveShooting
-                    x: win.geometry.left + (win.geometry.centres[win.hot] ?? 0) - width / 2
-                    y: pill.y + pill.height - 14 - win.icon * (win.geometry.scales[win.hot] ?? 1) - height - 10
-                    // On a turned dock the background is laid out turned too, and the name turned back upright
-                    width: win.sideways ? 30 : labelText.implicitWidth + 24
-                    height: win.sideways ? labelText.implicitWidth + 24 : 30
-                    radius: 10
-                    color: win.glass ? "transparent" : Qt.alpha(Qt.tint(theme.raised, Qt.alpha(theme.text, 0.07)), 0.98)
-                    border.width: win.glass ? 0 : 1
-                    border.color: Qt.alpha(theme.text, 0.18)
-
-                    Glass {
-                        visible: win.glass
-                        backdrop: backdrop
-                        picture: scene
-                        watch: [label.x, label.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
-                        tint: theme.raised
-                        tintAmount: 0.6
-                    }
-
-                    Text {
-                        id: labelText
-
-                        anchors.centerIn: parent
-                        transform: [
-                            Scale { origin.x: labelText.width / 2; origin.y: labelText.height / 2; yScale: win.flipped ? -1 : 1 },
-                            Rotation { origin.x: labelText.width / 2; origin.y: labelText.height / 2; angle: -win.turn }
-                        ]
-                        text: root.nameOf(label.appId)
-                        textFormat: Text.PlainText
-                        color: theme.text
-                        font.family: "Rubik"
-                        font.pixelSize: 13
-                    }
-                }
-
-                // What is being typed
-                Rectangle {
-                    id: field
-
-                    readonly property real across: Math.max(170, fieldRow.width + 36)
-
-                    visible: root.keys && !popup.visible && !win.aboveShooting
-                    x: win.rowLeft + win.rowWidth / 2 - width / 2
-                    y: pill.y + pill.height - 14 - win.icon * win.maxScale - 40 - (win.sideways ? 180 : 14) - height
-                    width: win.sideways ? 38 : across
-                    height: win.sideways ? across : 38
-                    radius: 19
-                    color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.97)
-                    border.width: win.glass ? 0 : 1
-                    border.color: Qt.alpha(theme.line, 0.6)
-
-                    Glass {
-                        visible: win.glass
-                        backdrop: backdrop
-                        picture: scene
-                        watch: [field.x, field.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
-                        tint: theme.raised
-                        tintAmount: 0.66
-                        blur: 14
-                    }
-
-                    Row {
-                        id: fieldRow
-
-                        anchors.centerIn: parent
-                        spacing: 1
-                        transform: [
-                            Scale { origin.x: fieldRow.width / 2; origin.y: fieldRow.height / 2; yScale: win.flipped ? -1 : 1 },
-                            Rotation { origin.x: fieldRow.width / 2; origin.y: fieldRow.height / 2; angle: -win.turn }
-                        ]
-
-                        Text {
-                            text: finder.query
-                            textFormat: Text.PlainText
-                            color: theme.text
-                            font.family: "Rubik"
-                            font.pixelSize: 16
-                            font.weight: Font.Medium
-                        }
-
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 1.5
-                            height: 18
-                            color: theme.accent
-
-                            SequentialAnimation on opacity {
-                                running: field.visible
-                                loops: Animation.Infinite
-
-                                PauseAnimation { duration: 500 }
-                                NumberAnimation { to: 0; duration: 80 }
-                                PauseAnimation { duration: 400 }
-                                NumberAnimation { to: 1; duration: 80 }
-                            }
-                        }
-
-                        Text {
-                            visible: !finder.query
-                            leftPadding: 4
-                            text: "Type to search"
-                            color: theme.muted
-                            font.family: "Rubik"
-                            font.pixelSize: 15
-                        }
-                    }
-                }
-
-                // Icon being dragged off the dock
-                Item {
-                    id: dragIcon
-
-                    visible: win.dragOut
-                    x: win.dragPos.x
-                    y: win.dragPos.y
-                    transform: [
-                        Scale { origin.x: dragIcon.width / 2; origin.y: dragIcon.height / 2; yScale: win.flipped ? -1 : 1 },
-                        Rotation { origin.x: dragIcon.width / 2; origin.y: dragIcon.height / 2; angle: -win.turn }
-                    ]
-
-                    Image {
-                        anchors.centerIn: parent
-                        width: win.icon
-                        height: win.icon
-                        opacity: 0.8
-                        sourceSize: Qt.size(width, height)
-                        source: win.dragOut ? root.iconOf(win.dragId) : ""
-                        fillMode: Image.PreserveAspectFit
-                    }
-
-                    Rectangle {
-                        visible: config.pinned.includes(win.dragId)
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        y: -win.icon / 2 - height - 8
-                        width: removeText.implicitWidth + 24
-                        height: 30
-                        radius: 15
-                        color: Qt.alpha(theme.raised, 0.95)
-                        border.width: 1
-                        border.color: Qt.alpha(theme.line, 0.6)
-
-                        Text {
-                            id: removeText
-
-                            anchors.centerIn: parent
-                            text: "Remove"
-                            color: theme.text
-                            font.family: "Rubik"
-                            font.pixelSize: 13
-                        }
-                    }
-                }
-
-                // Right-click menu, a folder's contents, or an app's windows
-                Rectangle {
-                    id: popup
-
-                    readonly property bool stack: win.stackPath !== ""
-                    readonly property bool preview: !win.popupOpen && win.previewId !== ""
-
-                    visible: (win.popupOpen || preview) && !win.aboveShooting
-                    // Previews glide from app to app
-                    property bool settled: false
-
-                    onPreviewChanged: settled = false
-                    Behavior on x { enabled: popup.settled; NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
-                    Behavior on width { enabled: popup.settled; NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
-
-                    Timer {
-                        interval: 60
-                        running: popup.preview
-                        onTriggered: popup.settled = true
-                    }
-
-                    // Its size upright. On a turned dock the background is laid out turned, like the dock, and what
-                    // is on it turned back upright.
-                    readonly property real across: preview ? (win.previewGroup?.width ?? 0) + 12 : stack ? 412 : 264
-                    readonly property real tall: (preview ? win.previewGroup?.height ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
-
-                    x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
-                    y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
-                    width: win.sideways ? tall : across
-                    height: win.sideways ? across : tall
-                    radius: 14
-                    color: win.glass ? "transparent" : Qt.alpha(theme.raised, 0.97)
-                    border.width: win.glass ? 0 : 1
-                    border.color: Qt.alpha(theme.line, 0.6)
-
-                    Glass {
-                        visible: win.glass
-                        backdrop: backdrop
-                        picture: scene
-                        watch: [popup.x, popup.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
-                        tint: theme.raised
-                        tintAmount: 0.62
-                        blur: 14
-                    }
-
-                    HoverHandler {
-                        id: popupHover
-
-                        enabled: popup.visible
-                    }
-
-                    // Keep the dock underneath from following the pointer
-                    MouseArea {
-                        anchors.fill: parent
-                        enabled: popup.preview
-                        hoverEnabled: enabled
-                    }
-
-                    Item {
-                        id: popupBody
-
-                        anchors.centerIn: parent
-                        width: popup.across
-                        height: popup.tall
-                        transform: [
-                            Scale { origin.x: popupBody.width / 2; origin.y: popupBody.height / 2; yScale: win.flipped ? -1 : 1 },
-                            Rotation { origin.x: popupBody.width / 2; origin.y: popupBody.height / 2; angle: -win.turn }
-                        ]
-
-                        Item {
-                            visible: popup.preview
-                            x: 6
-                            y: 6
-                            width: parent.width - 12
-                            height: parent.height - 12
-                            clip: true
-
-                            MediaCard {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            z: current ? 1 : 0
-                            player: config.media ? root.player : null
-                            theme: theme
-                            current: win.previewId === "&media"
-                            showBars: config.visualizer
-                            node: current ? sounds.byApp[root.appOfPlayer(player)]?.[0] ?? null : null
-                            onCurrentChanged: if (current) win.previewGroup = this
-                            onRaised: root.raisePlayer()
-                        }
-
-                        // One row of cards per app, so the next app's can fade in over the last one's
-                            Repeater {
-                                model: ScriptModel {
-                                    values: win.picturing && config.previews ? Object.keys(root.windowsByApp) : []
-                                }
-
-                                Column {
-                                    id: group
-
-                                    required property string modelData
-
-                                    // As many as fit, shrinking to make room; the menu lists the rest
-                                    readonly property var windows: (root.windowsByApp[modelData] ?? []).slice(0, Math.floor(win.previewRoom / 176))
-                                    readonly property real cardWidth: Math.min(340, win.previewRoom / Math.max(1, windows.length) - 20)
-                                    readonly property bool current: win.previewId === modelData
-                                    readonly property var player: root.playerOf(modelData)
-
-                                    // A browser has no player for some seconds between two songs. What it played
-                                    // keeps its place, or the preview would shrink away from under the pointer.
-                                    property var song: ({})
-                                    readonly property bool plays: !!player || between.running
-
-                                    function hear(): void {
-                                        if (player?.trackTitle)
-                                            song = { title: player.trackTitle, artist: player.trackArtist ?? "", art: player.trackArtUrl ?? "" };
-                                    }
-
-                                    onPlayerChanged: {
-                                        hear();
-                                        if (player)
-                                            between.stop();
-                                        else if (song.title)
-                                            between.restart();
-                                    }
-
-                                    Connections {
-                                        target: group.player
-
-                                        function onPostTrackChanged(): void {
-                                            group.hear();
-                                        }
-
-                                        function onTrackTitleChanged(): void {
-                                            group.hear();
-                                        }
-
-                                        function onTrackArtUrlChanged(): void {
-                                            group.hear();
-                                        }
-                                    }
-
-                                    Timer {
-                                        id: between
-
-                                        interval: 5000
-                                        onTriggered: group.song = {}
-                                    }
-
-                                    function claim(): void {
-                                        if (current)
-                                            win.previewGroup = this;
-                                    }
-
-                                    Component.onCompleted: {
-                                        claim();
-                                        hear();
-                                    }
-                                    onCurrentChanged: claim()
-
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    z: current ? 1 : 0
-                                    visible: opacity > 0
-                                    opacity: current ? 1 : 0
-
-                                    Behavior on opacity { NumberAnimation { duration: group.current ? 120 : 200; easing.type: group.current ? Easing.OutQuad : Easing.InQuad } }
-
-                                    Row {
-                                        id: cards
-
-                                        anchors.horizontalCenter: parent.horizontalCenter
-
-                                        Repeater {
-                                            model: ScriptModel {
-                                                values: group.windows
-                                            }
-
-                                            PreviewCard {
-                                                app: group.modelData
-                                                enabled: group.current
-                                                live: group.visible
-                                                maxWidth: group.cardWidth
-                                            }
-                                        }
-                                    }
-
-                                    // What it plays, and the buttons for it. They are at the right, where they
-                                    // stay when it is paused, so that the same place starts it again.
-                                    Item {
-                                        id: playing
-
-                                        readonly property real from: art.visible ? 54 : 8
-
-                                        visible: group.plays
-                                        enabled: group.current
-                                        width: Math.max(300, cards.width)
-                                        height: 52
-
-                                        Rectangle {
-                                            x: 8
-                                            width: parent.width - 16
-                                            height: 1
-                                            color: Qt.alpha(theme.text, 0.08)
-                                        }
-
-                                        ClippingRectangle {
-                                            id: art
-
-                                            visible: cover.status === Image.Ready
-                                            x: 8
-                                            y: 9
-                                            width: 36
-                                            height: 36
-                                            radius: 6
-                                            color: "transparent"
-
-                                            Image {
-                                                id: cover
-
-                                                anchors.fill: parent
-                                                asynchronous: true
-                                                fillMode: Image.PreserveAspectCrop
-                                                sourceSize: Qt.size(72, 72)
-                                                source: group.song.art ?? ""
-                                            }
-                                        }
-
-                                        Column {
-                                            anchors.verticalCenter: art.verticalCenter
-                                            x: playing.from
-                                            width: (wave.visible ? wave.x : groupButtons.x) - x - 8
-                                            spacing: 1
-
-                                            Text {
-                                                width: parent.width
-                                                text: group.song.title ?? ""
-                                                textFormat: Text.PlainText
-                                                elide: Text.ElideRight
-                                                color: theme.text
-                                                font.family: "Rubik"
-                                                font.pixelSize: 13
-                                                font.weight: Font.DemiBold
-                                            }
-
-                                            Text {
-                                                visible: text !== ""
-                                                width: parent.width
-                                                text: group.song.artist ?? ""
-                                                textFormat: Text.PlainText
-                                                elide: Text.ElideRight
-                                                color: theme.muted
-                                                font.family: "Rubik"
-                                                font.pixelSize: 12
-                                            }
-                                        }
-
-                                        Bars {
-                                            id: wave
-
-                                            visible: config.visualizer && active
-                                            anchors.verticalCenter: art.verticalCenter
-                                            x: groupButtons.x - width - 8
-                                            width: 52
-                                            height: 20
-                                            active: group.current && config.visualizer && (group.player?.isPlaying ?? false)
-                                            node: sounds.byApp[group.modelData]?.[0] ?? null
-                                            ink: theme.accent
-                                        }
-
-                                        MediaButtons {
-                                            id: groupButtons
-
-                                            anchors.verticalCenter: art.verticalCenter
-                                            x: parent.width - width - 4
-                                            player: group.player
-                                            theme: theme
-                                            all: !group.player
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Column {
-                            id: menuColumn
-
-                            visible: win.menuOpen && !popup.stack
-                            x: 6
-                            y: 6
-                            width: parent.width - 12
-
-                            Repeater {
-                                model: win.menuRows
-
-                                MenuRow {
-                                    width: menuColumn.width
-                                }
-                            }
-                        }
-
-                        Column {
-                            id: stackView
-
-                            visible: popup.stack
-                            x: 6
-                            y: 6
-                            width: parent.width - 12
-
-                            Text {
-                                visible: !stackFiles.count
-                                width: parent.width
-                                height: 60
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                text: "Empty"
-                                color: theme.muted
-                                font.family: "Rubik"
-                                font.pixelSize: 13
-                            }
-
-                            GridView {
-                                id: stackGrid
-
-                                width: parent.width
-                                height: Math.min(4, Math.ceil(stackFiles.count / 4)) * cellHeight
-                                cellWidth: 100
-                                cellHeight: 104
-                                clip: true
-                                boundsBehavior: Flickable.StopAtBounds
-                                delegate: StackItem {}
-
-                                model: FolderListModel {
-                                    id: stackFiles
-
-                                    // Newest first
-                                    folder: popup.stack ? root.fileUrl(win.stackPath) : ""
-                                    sortField: FolderListModel.Time
-                                    showDirs: true
-                                    nameFilters: ["*"]
-                                }
-                            }
-
-                            MenuRow {
-                                width: parent.width
-                                index: -1
-                                modelData: ({ text: "Open in File Manager", run: () => root.openFolder(root.fileUrl(win.stackPath)) })
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    // The one dock, which goes from screen to screen, or with one on every screen the first of them
+    Dock {
+        id: mainDock
+
+        root: root
+        config: config
+        theme: theme
+        finder: finder
+        timers: timers
+        sounds: sounds
+        focusTimer: focusTimer
     }
 
-    LazyLoader {
-        id: statusLoader
+    Variants {
+        id: others
 
-        active: config.clock && root.open
+        model: config.everyScreen && mainDock.home ? Quickshell.screens.filter(s => s !== mainDock.home) : []
 
-        Status {
-            shell: root
-            config: config
-            theme: theme
-            dock: win
-            visible: true
+        Dock {
+            required property ShellScreen modelData
+
+            root: mainDock.root
+            config: mainDock.config
+            theme: mainDock.theme
+            finder: mainDock.finder
+            timers: mainDock.timers
+            sounds: mainDock.sounds
+            focusTimer: mainDock.focusTimer
+            screen: modelData
+            home: modelData
         }
     }
 
@@ -3383,280 +1804,4 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         }
     }
 
-    // A live picture of one window; click to go to it
-    component PreviewCard: Rectangle {
-        id: card
-
-        required property var modelData
-        property string app
-        property bool live
-        property real maxWidth
-        readonly property real maxHeight: Math.round(maxWidth * 0.5625)
-
-        // Fitted to the window's shape
-        readonly property real ratio: capture.ratio || 16 / 9
-        readonly property real thumbWidth: Math.min(maxWidth, maxHeight * ratio)
-
-        width: Math.max(150, thumbWidth) + 20
-        height: maxHeight + 44
-        radius: 11
-        color: Qt.alpha(theme.text, cardHover.hovered ? 0.1 : 0)
-
-        HoverHandler {
-            id: cardHover
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-            onClicked: mouse => mouse.button === Qt.MiddleButton ? card.modelData.close() : root.focusWindow(card.modelData)
-        }
-
-        ClippingRectangle {
-            id: thumb
-
-            x: (parent.width - width) / 2
-            y: 34 + (card.maxHeight - height) / 2
-            width: card.thumbWidth
-            height: width / card.ratio
-            radius: 8
-            color: theme.surface
-
-            Picture {
-                id: capture
-
-                desk: root.desk
-                source: card.modelData
-                live: card.live
-                // Drawn large and shrunk with mipmaps, as shrinking in one step leaves text jagged
-                limit: Qt.size(card.maxWidth / scale, card.maxHeight / scale)
-                width: thumb.width / scale
-                height: thumb.height / scale
-                scale: 0.5
-                transformOrigin: Item.TopLeft
-                layer.enabled: true
-                layer.mipmap: true
-                layer.smooth: true
-            }
-        }
-
-        // A window that has only just opened can't be pictured yet
-        Timer {
-            property int tries: 0
-
-            interval: 300
-            repeat: true
-            running: !capture.hasContent && tries < 8
-            onTriggered: {
-                tries++;
-                capture.retry();
-            }
-        }
-
-        Image {
-            visible: !capture.hasContent
-            anchors.centerIn: thumb
-            width: 48
-            height: 48
-            sourceSize: Qt.size(96, 96)
-            source: visible && card.app ? root.iconOf(card.app) : ""
-        }
-
-        // Its name above, with the button that closes it
-        Image {
-            id: sign
-
-            visible: status === Image.Ready
-            x: 11
-            y: 8
-            width: 18
-            height: 18
-            sourceSize: Qt.size(36, 36)
-            source: card.app ? root.iconOf(card.app) : ""
-        }
-
-        Text {
-            x: sign.visible ? 36 : 11
-            y: 17 - height / 2
-            width: parent.width - x - (cardHover.hovered ? 36 : 12)
-            text: card.modelData?.title || root.nameOf(card.app)
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            color: theme.text
-            font.family: "Rubik"
-            font.pixelSize: 13
-            font.weight: Font.Medium
-        }
-
-        Rectangle {
-            visible: cardHover.hovered
-            x: parent.width - 32
-            y: 6
-            width: 24
-            height: 22
-            radius: 7
-            color: closeMouse.containsMouse ? theme.badge : "transparent"
-
-            Text {
-                anchors.centerIn: parent
-                text: "\u2715"
-                color: closeMouse.containsMouse ? theme.onBadge : theme.text
-                font.pixelSize: 11
-            }
-
-            MouseArea {
-                id: closeMouse
-
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: card.modelData.close()
-            }
-        }
-    }
-
-    component StackItem: Rectangle {
-        id: item
-
-        required property string fileName
-        required property string filePath
-        required property string fileSuffix
-        required property bool fileIsDir
-
-        readonly property bool picture: !fileIsDir && root.isPicture(fileName)
-
-        function open(): void {
-            if (fileIsDir) {
-                root.openFolder(root.fileUrl(filePath));
-            } else {
-                Quickshell.execDetached(["xdg-open", filePath]);
-                root.hide();
-            }
-        }
-
-        width: 100
-        height: 104
-        radius: 10
-        color: Qt.alpha(theme.text, itemMouse.containsMouse || root.keys && GridView.isCurrentItem ? 0.12 : 0)
-
-        Image {
-            id: preview
-
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 8
-            width: 56
-            height: 56
-            asynchronous: true
-            sourceSize: Qt.size(112, 112)
-            source: item.picture ? root.fileUrl(item.filePath) : Quickshell.iconPath(item.fileIsDir ? "folder" : root.fileIcon(item.fileName), "text-x-generic")
-            fillMode: Image.PreserveAspectFit
-        }
-
-        Text {
-            y: 68
-            x: 6
-            width: parent.width - 12
-            horizontalAlignment: Text.AlignHCenter
-            text: item.fileName
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            elide: Text.ElideRight
-            color: theme.text
-            font.family: "Rubik"
-            font.pixelSize: 11
-        }
-
-        MouseArea {
-            id: itemMouse
-
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: item.open()
-        }
-    }
-
-    component MenuRow: Rectangle {
-        id: row
-
-        required property var modelData
-        required property int index
-        readonly property bool divider: !modelData.text
-
-        implicitHeight: divider ? 9 : rowText.lineCount > 1 ? 44 : 30
-        radius: 7
-        color: Qt.alpha(theme.text, !divider && (rowMouse.containsMouse || win.menuOpen && index >= 0 && win.menuIndex === index) ? 0.11 : 0)
-
-        Loader {
-            readonly property var signs: row.modelData.signs ?? root.signsOf(row.modelData.text)
-
-            active: !row.divider && !row.modelData.checked && signs.length > 0
-            anchors.verticalCenter: parent.verticalCenter
-            x: 10
-
-            sourceComponent: Sign {
-                names: row.modelData.signs ?? root.signsOf(row.modelData.text)
-                ink: Qt.alpha(theme.text, rowMouse.containsMouse ? 0.95 : 0.7)
-            }
-        }
-
-        Rectangle {
-            visible: row.divider
-            anchors.centerIn: parent
-            width: parent.width - 16
-            height: 1
-            color: Qt.alpha(theme.text, 0.1)
-        }
-
-        Text {
-            visible: row.modelData.checked ?? false
-            anchors.verticalCenter: parent.verticalCenter
-            x: 12
-            text: "\u2713"
-            color: theme.accent
-            font.pixelSize: 13
-        }
-
-        Rectangle {
-            visible: !!row.modelData.swatch
-            anchors.verticalCenter: parent.verticalCenter
-            x: parent.width - width - 10
-            width: 16
-            height: 16
-            radius: 8
-            color: row.modelData.swatch ?? "transparent"
-            border.width: 1
-            border.color: theme.muted
-        }
-
-        Text {
-            id: rowText
-
-            visible: !row.divider
-            anchors.verticalCenter: parent.verticalCenter
-            x: 36
-            width: parent.width - (row.modelData.swatch ? 72 : 46)
-            text: row.modelData.text ?? ""
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            // A window's long title gets a second line rather than being cut
-            wrapMode: Text.Wrap
-            maximumLineCount: 2
-            color: theme.text
-            font.family: "Rubik"
-            font.pixelSize: 13
-        }
-
-        MouseArea {
-            id: rowMouse
-
-            anchors.fill: parent
-            enabled: !row.divider
-            hoverEnabled: true
-            onClicked: {
-                const run = row.modelData.run;
-                if (!run())
-                    win.closePopup();
-            }
-        }
-    }
 }

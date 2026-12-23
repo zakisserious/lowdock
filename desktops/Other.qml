@@ -108,6 +108,11 @@ Scope {
                 }));
     }
 
+    // Whether a window is on a screen. Also if there is no telling, so that it is never missing
+    function isOn(window: var, screen: var): bool {
+        return !window.screens?.length || window.screens.includes(screen);
+    }
+
     function covered(screen: var): bool {
         return false;
     }
