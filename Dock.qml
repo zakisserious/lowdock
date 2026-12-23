@@ -400,8 +400,11 @@ PanelWindow {
     property var menuRows: []
     property real popupX: 0
     property string stackPath: "" // folder whose contents are showing
+    property string groupId: "" // app folder on the dock whose apps are showing
+    property bool groupRename: false // focus its name when it opens
+    property bool groupDragging: false // an app is being dragged out of that folder
     property string tool: "" // tool whose popup is open; see Tools.qml
-    readonly property bool popupOpen: menuOpen || stackPath !== "" || tool !== ""
+    readonly property bool popupOpen: menuOpen || stackPath !== "" || groupId !== "" || tool !== ""
     property string previewId: "" // app whose windows are showing
     property Item previewGroup: null // the cards for that app
 
@@ -439,6 +442,8 @@ PanelWindow {
     function closePopup(): void {
         menuOpen = false;
         stackPath = "";
+        groupId = "";
+        groupRename = false;
         tool = "";
         previewId = "";
     }
@@ -459,6 +464,17 @@ PanelWindow {
         popupX = geometry.left + (geometry.centres[hot] ?? 0);
         stackPath = path;
         stackGrid.currentIndex = 0;
+    }
+
+    function openGroup(id: string, rename: bool): void {
+        const i = win.slots.indexOf(id);
+        const at = i >= 0 ? i : hot;
+        popupX = geometry.left + (geometry.centres[at] ?? 0);
+        menuOpen = false;
+        stackPath = "";
+        tool = "";
+        groupId = id;
+        groupRename = rename;
     }
 
     // ---- Keyboard ----
@@ -822,7 +838,7 @@ PanelWindow {
     // Only the dock itself takes clicks; everything around it still reaches the app below.
     // While an icon or divider is held it takes the whole window, as Hyprland ends a drag that
     // leaves this region.
-    readonly property bool holding: pressedId !== "" || dragId !== "" || resizeFrom !== null
+    readonly property bool holding: pressedId !== "" || dragId !== "" || resizeFrom !== null || groupDragging
 
     mask: Region {
         readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
@@ -928,7 +944,7 @@ PanelWindow {
                 const id = win.slots[win.slotAt(win.cursor)] ?? "";
                 if (root.isDivider(id))
                     win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                else if (id && !/^[@&=?!%^]/.test(id))
+                else if (id && !/^[@&=?!%^/]/.test(id))
                     win.pressedId = id;
                 win.pressedAt = mouse.x;
                 win.pressedY = mouse.y;
@@ -1117,6 +1133,7 @@ PanelWindow {
                     readonly property real progress: timing ? timers.left / timers.length : media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
                     readonly property bool wanted: root.wanting.includes(modelData)
                     readonly property bool separator: root.isDivider(modelData)
+                    readonly property bool group: root.isGroup(modelData)
                     readonly property var windows: win.windowsByApp[modelData] ?? []
                     readonly property real size: win.icon * (win.geometry.scales[index] ?? 1)
                     readonly property bool hiddenApp: windows.length > 0 && windows.every(root.isHidden)
@@ -1175,6 +1192,19 @@ PanelWindow {
                         border.color: Qt.alpha(theme.accent, 0.22)
                     }
 
+                    // It would go into a folder with this one
+                    Rectangle {
+                        visible: root.dragOnto === slot.modelData
+                        x: -width / 2
+                        y: -slot.size - 4 - slot.up
+                        width: slot.size + 8
+                        height: slot.size + 8
+                        radius: 10 + slot.size * 0.06
+                        color: Qt.alpha(theme.accent, 0.22)
+                        border.width: 1.5
+                        border.color: theme.accent
+                    }
+
                     // Where files can be dropped to have them at hand
                     Rectangle {
                         visible: slot.modelData === "&shelf" && fileDrop.containsDrag
@@ -1219,7 +1249,7 @@ PanelWindow {
                     Image {
                         id: iconImage
 
-                        visible: !slot.separator && !slot.marked && !(slot.media && root.player?.trackArtUrl) && !faceLoader.active && !slot.shape
+                        visible: !slot.separator && !slot.marked && !slot.group && !(slot.media && root.player?.trackArtUrl) && !faceLoader.active && !slot.shape
                         x: -width / 2
                         y: -height - slot.up
                         width: slot.size
@@ -1298,6 +1328,16 @@ PanelWindow {
                                 // Glass takes the colour of what is behind it, so there they are nearer to the text's
                                 ink: Qt.tint(theme.accent, Qt.alpha(theme.text, win.glass ? 0.45 : 0))
                                 ink2: Qt.tint(theme.accent2, Qt.alpha(theme.text, win.glass ? 0.3 : 0))
+                            }
+                        }
+
+                        Loader {
+                            anchors.fill: parent
+                            active: slot.group
+                            sourceComponent: DockGroupIcon {
+                                shell: root
+                                theme: win.theme
+                                groupId: slot.modelData
                             }
                         }
 
@@ -1723,8 +1763,8 @@ PanelWindow {
 
                 // Its size upright. On a turned dock the background is laid out turned, like the dock, and what
                 // is on it turned back upright.
-                readonly property real across: preview ? (win.previewGroup?.width ?? 0) + 12 : tool ? (toolView.item?.implicitWidth ?? 0) + 12 : stack ? 412 : 264
-                readonly property real tall: (preview ? win.previewGroup?.height ?? 0 : tool ? toolView.item?.implicitHeight ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
+                readonly property real across: groupId !== "" ? (groupView.item?.implicitWidth ?? 264) + 12 : preview ? (win.previewGroup?.width ?? 0) + 12 : tool ? (toolView.item?.implicitWidth ?? 0) + 12 : stack ? 412 : 264
+                readonly property real tall: (groupId !== "" ? groupView.item?.implicitHeight ?? 0 : preview ? win.previewGroup?.height ?? 0 : tool ? toolView.item?.implicitHeight ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
 
                 x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
                 y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
@@ -2007,10 +2047,28 @@ PanelWindow {
                         }
                     }
 
+                    Loader {
+                        id: groupView
+
+                        active: win.groupId !== ""
+                        visible: active
+                        x: 6
+                        y: 6
+                        width: parent.width - 12
+                        height: parent.height - 12
+
+                        sourceComponent: DockFolder {
+                            win: win
+                            shell: root
+                            theme: win.theme
+                            groupId: win.groupId
+                        }
+                    }
+
                     Column {
                         id: menuColumn
 
-                        visible: win.menuOpen && !popup.stack
+                        visible: win.menuOpen && !popup.stack && win.groupId === ""
                         x: 6
                         y: 6
                         width: parent.width - 12
