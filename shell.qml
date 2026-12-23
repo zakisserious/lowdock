@@ -344,7 +344,7 @@ ShellRoot {
         if (id === "&start")
             return Qt.resolvedUrl("start.svg").toString();
         if (id === "&media")
-            return player?.trackArtUrl || Quickshell.iconPath(DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.icon ?? "multimedia-player", "audio-x-generic");
+            return player?.trackArtUrl || Quickshell.iconPath(entryOfPlayer(player)?.icon ?? "multimedia-player", "audio-x-generic");
         if (id[0] === "=")
             return Quickshell.iconPath("accessories-calculator", "application-x-executable");
         if (id[0] === "?")
@@ -591,8 +591,18 @@ ShellRoot {
     }
     onPlayerChanged: if (player?.isPlaying) lastPlayer = player
 
+    // A browser started by another app can say it is that app, so its own name counts for more
+    function entryOfPlayer(p: var): DesktopEntry {
+        const find = name => name ? DesktopEntries.heuristicLookup(name) : null;
+        const name = (p?.identity ?? "").toLowerCase();
+        const said = find(p?.desktopEntry);
+        if (said?.name.toLowerCase() === name)
+            return said;
+        return DesktopEntries.applications.values.find(e => name && e.name.toLowerCase() === name) ?? said ?? find(name);
+    }
+
     function appOfPlayer(p: var): string {
-        return DesktopEntries.heuristicLookup(p?.desktopEntry || p?.identity || "")?.id ?? "";
+        return entryOfPlayer(p)?.id ?? "";
     }
 
     // What an app plays, or has paused. A browser can have more than one.
