@@ -232,6 +232,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `colors` | Your own colours; see below |
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
 | `glass` | The liquid glass look |
+| `effects` | `"full"`, `"light"` for slow computers, or `"auto"`, which finds out by itself. Light is without bent glass and glow, at 30 updates a second |
 | `updates` | Ask GitHub once a day whether there is a newer version, and say so in the menu |
 
 ## Colours

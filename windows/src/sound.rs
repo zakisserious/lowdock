@@ -27,12 +27,14 @@ pub enum Ask {
     /// Everything
     Master(f32),
     MuteAll,
+    /// Nothing; it is of interest again
+    Wake,
 }
 
 pub struct Sounds {
     /// Program, in lower case -> how loud, and whether it is muted
     pub now: Arc<Mutex<HashMap<String, (f32, bool)>>>,
-    pub active: Arc<AtomicBool>,
+    active: Arc<AtomicBool>,
     /// How loud everything is, and whether it is muted
     pub master: Arc<Mutex<(f32, bool)>>,
     /// The program that was last made louder or softer by itself, how loud it is now, and when that was
@@ -96,18 +98,19 @@ impl Sounds {
             let mut heard = false;
             loop {
                 let busy = on.load(Ordering::Relaxed);
-                let wait = Duration::from_millis(if busy && heard { 60 } else if busy { 200 } else { 400 });
-                let asked = match asked.recv_timeout(wait) {
-                    Ok(a) => Some(a),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                    Err(_) => return,
-                };
-                if !busy && asked.is_none() {
-                    all.clear();
-                    listed = None;
+                let asked = if busy {
+                    match asked.recv_timeout(Duration::from_millis(if heard { 60 } else { 200 })) {
+                        Ok(a) => Some(a),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(_) => return,
+                    }
+                } else {
+                    // Sleeps until there is something to do
+                    (all, listed) = (Vec::new(), None);
                     out.lock().unwrap().clear();
-                    continue;
-                }
+                    let Ok(a) = asked.recv() else { return };
+                    Some(a)
+                };
                 if listed.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
                     all = streams(&devices).unwrap_or_default();
                     whole = unsafe { devices.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| d.Activate(CLSCTX_ALL, None)) }.ok();
@@ -168,6 +171,13 @@ impl Sounds {
             }
         });
         Self { now, active, master, turned, ask }
+    }
+
+    /// Whether anything of this is shown
+    pub fn listen(&self, yes: bool) {
+        if self.active.swap(yes, Ordering::Relaxed) != yes && yes {
+            self.ask(Ask::Wake);
+        }
     }
 
     pub fn ask(&self, a: Ask) {

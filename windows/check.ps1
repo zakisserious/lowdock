@@ -75,6 +75,7 @@ $settings = "$env:APPDATA/lowdock/dock.json"
     folders = @($files)
     askedLogin = $true # the question has a part of its own below
     updates = $false # a newer version would add a row to the menus
+    effects = "full" # by itself it would choose light on some of GitHub's machines
     # The terminal this runs in, so that icons are where they are expected
     ignored = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path } | ForEach-Object { $_.Path.ToLower() } | Select-Object -Unique)
 } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
@@ -494,6 +495,56 @@ foreach ($a in "0", "4", "5") {
 }
 Get-Process lowdock -ErrorAction SilentlyContinue | Stop-Process
 Expect "the taskbar is back after all that" (Taskbar-Shown)
+
+# What it takes, beside what it may take. This only tells, as these machines aren't all as fast. "Held" is on one core
+# and at a low priority, which is the nearest there is here to a slow computer, and still not one.
+function Cost($what, $most, $seconds = 15) {
+    $dock.Refresh(); $was = $dock.TotalProcessorTime.TotalMilliseconds; $t = [Diagnostics.Stopwatch]::StartNew()
+    Wait-A $seconds; $dock.Refresh()
+    $part = ($dock.TotalProcessorTime.TotalMilliseconds - $was) / $t.Elapsed.TotalMilliseconds * 100
+    "limit: {0}: {1:N2}% of one core, at most {2}%: {3}" -f $what, $part, $most, $(if ($part -le $most) { "met" } else { "NOT MET" })
+}
+function Private-Memory($what, $most) {
+    $m = (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($dock.Id)").WorkingSetPrivate / 1MB
+    "limit: memory {0}: {1:N1} MB, at most {2}: {3}" -f $what, $m, $most, $(if ($m -le $most) { "met" } else { "NOT MET" })
+}
+function Start-With($more) {
+    $j = Get-Content $settings | ConvertFrom-Json
+    $j | Add-Member -Force position "bottom"; $j | Add-Member -Force autoHide $false; $j | Add-Member -Force dance $true; $j | Add-Member -Force musicColors $true
+    $more.Keys | ForEach-Object { $j | Add-Member -Force $_ $more[$_] }
+    $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
+    $t = [Diagnostics.Stopwatch]::StartNew(); $script:dock = Start-Process target/release/lowdock.exe -PassThru
+    while ($t.Elapsed.TotalSeconds -lt 10 -and -not [W]::IsWindowVisible([W]::FindWindow("lowdock", "lowdock"))) { Start-Sleep -Milliseconds 5 }
+    $script:took = $t.ElapsedMilliseconds
+}
+function Hold { $dock.ProcessorAffinity = 1; $dock.PriorityClass = "BelowNormal" }
+Away
+Start-With @{ effects = "auto" }; Wait-A 4; "effects chosen here: $((Box).Line -replace '.*effects ' -replace ' \| in front.*')"; Stop-Process $dock; Wait-A 1.5
+foreach ($how in "full", "light") {
+    Start-With @{ effects = $how }
+    "limit: on the screen after $took ms, $how, at most 1000: $(if ($took -le 1000) { "met" } else { "NOT MET" })"
+    Wait-A 12; Picture "l-rest-$how"
+    Private-Memory "at rest, $how" 20
+    Cost "at rest, $how" 0.3
+    $p = Spot 0; At $p[0] $p[1]; Wait-A 1; [W]::Click($true); Wait-A 1; [W]::Key(0x1B); Away; Wait-A 5
+    Private-Memory "after a menu, $how" 20
+    Stop-Process $dock; Wait-A 1.5
+    $env:LOWDOCK_DANCE = "1"; Start-With @{ effects = $how }; Remove-Item Env:LOWDOCK_DANCE; Wait-A 3; Picture "l-dance-$how"
+    Cost "dancing, $how" $(if ($how -eq "full") { 12 } else { 5 })
+    Hold; Cost "dancing, $how, held" $(if ($how -eq "full") { 12 } else { 5 })
+    Private-Memory "dancing, $how" 20
+    Stop-Process $dock; Wait-A 1.5
+}
+Start-With @{ autoHide = $true; showOnEmpty = $false }; Wait-A 10; Cost "hidden" 0.3; Stop-Process $dock; Wait-A 1.5
+$env:LOWDOCK_DANCE = "1"; Start-With @{}; Remove-Item Env:LOWDOCK_DANCE; Wait-A 3
+$film = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; StartPosition = "Manual"; Bounds = $b; BackColor = "DarkGreen"; TopMost = $true; Text = "game" }
+$film.Show(); $film.Activate(); Wait-A 5; Cost "during a fullscreen game, with music" 0.05 20
+$film.Close(); $film.Dispose(); Wait-A 1; "after the game the dock is there: $([W]::IsWindowVisible([W]::FindWindow("lowdock", "lowdock")))"; Stop-Process $dock; Wait-A 1.5
+function Times { (cargo test --release --locked say_times -- --ignored --nocapture 2>$null | Select-String "times: .*").Matches.Value }
+Times
+$me = Get-Process -Id $PID; $cores = $me.ProcessorAffinity; $me.ProcessorAffinity = 1; $me.PriorityClass = "BelowNormal"
+"held:"; Times
+$me.ProcessorAffinity = $cores; $me.PriorityClass = "Normal"
 $tray.Dispose()
 Stop-Transcript | Out-Null
 if ($script:bad) { throw "Wrong: $($script:bad -join '; ')" }

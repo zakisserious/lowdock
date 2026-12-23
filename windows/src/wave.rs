@@ -59,6 +59,21 @@ fn bars(sound: &[f32]) -> [f32; BARS] {
 #[cfg(windows)]
 pub use listen::Wave;
 
+/// To try the dance where nothing can play, as on a computer without a sound device
+pub fn pretend() -> bool {
+    static YES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *YES.get_or_init(|| std::env::var("LOWDOCK_DANCE").is_ok())
+}
+
+/// A drum twice a second with some notes over it, from `at` in samples
+fn tune(at: usize, out: &mut [f32]) {
+    for (i, v) in out.iter_mut().enumerate() {
+        let t = (at + i) as f32 / RATE;
+        let note = |hz: f32, loud: f32| (2.0 * PI * hz * t).sin() * loud;
+        *v = note(70.0, 0.6 * (1.0 - (t * 2.0).fract() * 3.0).max(0.0)) + note([440.0, 660.0, 550.0, 880.0][(t * 4.0) as usize % 4], 0.1) + note(5000.0, 0.03 * (1.0 - (t * 8.0).fract()));
+    }
+}
+
 #[cfg(windows)]
 mod listen {
     use super::*;
@@ -142,6 +157,16 @@ mod listen {
     }
 
     fn follow(pid: Option<u32>, stop: &AtomicBool, out: &Mutex<[f32; BARS]>) -> Result<()> {
+        if pretend() {
+            let (mut sound, mut at) = (vec![0.0; SIZE], 0);
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(30));
+                at += (RATE * 0.03) as usize;
+                tune(at, &mut sound);
+                *out.lock().unwrap() = bars(&sound);
+            }
+            return Ok(());
+        }
         let one = pid.ok_or_else(Error::empty).and_then(of_process).and_then(begin);
         let (client, sound) = one.or_else(|_| of_everything().and_then(begin))?;
         let mut last = [0.0f32; SIZE];

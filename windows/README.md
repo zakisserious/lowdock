@@ -104,6 +104,14 @@ once, and keeps it in `%APPDATA%\lowdock\sites`. Typing also finds the pages of 
   There is a fully live setting too, but Windows then leaves the dock out of screen sharing, recordings and screenshots.
 - `colors.json` beside `dock.json` works as on Linux, but there is no Caelestia or pywal to take colours from.
 
+### Slow computers
+
+**Effects** in the settings (`effects` in `dock.json`) is on Automatic. That leaves out the bent glass and the glow, and
+moves at 30 updates a second instead of 60, on a computer with few cores or little memory, on battery saver, in a remote
+session, when animations are switched off in Windows, and when drawing turns out to take long. **Full** and **Light**
+choose for yourself. While something fills the screen, such as a game, the dock only looks twice a second where the
+pointer is.
+
 ### What it uses
 
 On a PC with two screens: about 17 MB of memory, 19 with the Start menu open, and 2 more for the small helper that brings

@@ -65,6 +65,8 @@ pub struct Config {
     /// screen sharing, recordings and screenshots as well.
     #[serde(alias = "live_glass")]
     pub live_glass: bool,
+    /// How much there is to see: "full", "light" for slow computers, or "auto", which finds out
+    pub effects: String,
     /// Puts the Windows taskbar away while the dock runs
     pub replace_taskbar: bool,
     /// The clock and the system tray, in place of the taskbar's
@@ -118,6 +120,7 @@ impl Default for Config {
             opacity: None,
             glass: true,
             live_glass: false,
+            effects: "auto".into(),
             replace_taskbar: true,
             clock: true,
             type_over: true,

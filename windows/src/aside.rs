@@ -17,6 +17,20 @@ static BIN_CHANGED: AtomicBool = AtomicBool::new(false);
 static FILES: Mutex<Option<[String; 2]>> = Mutex::new(None);
 static THREAD: OnceLock<Thread> = OnceLock::new();
 
+static RESTING: AtomicBool = AtomicBool::new(false);
+
+/// During a game that fills the screen, nobody needs to know any of this
+pub fn rest(yes: bool) {
+    RESTING.store(yes, Ordering::Relaxed);
+    if !yes && let Some(t) = THREAD.get() {
+        t.unpark();
+    }
+}
+
+pub fn resting() -> bool {
+    RESTING.load(Ordering::Relaxed)
+}
+
 fn start() {
     static START: Once = Once::new();
     START.call_once(|| {
@@ -32,7 +46,7 @@ fn start() {
                 let read = |name: &str| std::fs::read_to_string(desktop::config_dir().join(name)).unwrap_or_default();
                 let files = [read(config::FILE), read(config::COLOURS)];
                 *FILES.lock().unwrap() = Some(files);
-                thread::park_timeout(Duration::from_secs(1));
+                thread::park_timeout(Duration::from_secs(if resting() { 30 } else { 1 }));
             }
         });
         let _ = THREAD.set(t.thread().clone());

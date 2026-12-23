@@ -25,11 +25,13 @@ pub struct Dance {
     pub glow: f32,
     /// How much of it shows: it comes up and settles gently
     pub amount: f32,
+    /// As last drawn: how high it was, and the glow
+    drawn: ([f32; PLACES], f32),
 }
 
 impl Default for Dance {
     fn default() -> Self {
-        Self { levels: [0.0; PLACES], speeds: [0.0; PLACES], heard: [0.0; PARTS], low: [0.0; PARTS], high: [0.3; PARTS], bass: 0.0, since: 0.0, glow: 0.0, amount: 0.0 }
+        Self { levels: [0.0; PLACES], speeds: [0.0; PLACES], heard: [0.0; PARTS], low: [0.0; PARTS], high: [0.3; PARTS], bass: 0.0, since: 0.0, glow: 0.0, amount: 0.0, drawn: ([0.0; PLACES], 0.0) }
     }
 }
 
@@ -76,6 +78,19 @@ impl Dance {
         self.glow *= (-time * 5.0).exp();
     }
 
+    /// Whether it looks different from when this last said so, where the highest is so many pixels. In quiet parts
+    /// that isn't every frame.
+    pub fn moved(&mut self, high: f32) -> bool {
+        let now = (self.levels.map(|v| v * self.amount), self.glow * self.amount);
+        let far = now.0.iter().zip(self.drawn.0).any(|(a, b)| (a - b).abs() * high > 0.2);
+        // The last time it has to become quite flat
+        let yes = far || (now.1 - self.drawn.1).abs() > 0.015 || self.amount < 1.0;
+        if yes {
+            self.drawn = now;
+        }
+        yes
+    }
+
     /// How high it is at a part of the way along the edge, smoothed over the places
     pub fn at(&self, part: f32) -> f32 {
         let at = part * (PLACES + 1) as f32 - 1.0;
@@ -118,6 +133,21 @@ mod tests {
         assert!(d.at(0.5) > 0.3, "{}", d.at(0.5));
         assert!(d.at(0.5) > d.at(0.1) && d.glow > 0.3, "{} {}", d.at(0.1), d.glow);
         assert!((d.at(0.3) - d.at(0.7)).abs() < 0.001);
+    }
+
+    #[test]
+    fn it_is_drawn_when_it_moves() {
+        let mut d = after(4.1, drum);
+        assert!(d.moved(40.0) && !d.moved(40.0));
+        d.go(0.03);
+        assert!(d.moved(40.0));
+        // All the way down
+        d.amount = 0.0;
+        assert!(d.moved(40.0));
+        let mut d = after(8.0, |_| [0.0; BARS]);
+        d.moved(40.0);
+        d.go(0.1);
+        assert!(!d.moved(40.0));
     }
 
     #[test]

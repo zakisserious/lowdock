@@ -307,6 +307,42 @@ fn over(p: [u8; 4], c: [f32; 4], keep: f32) -> [u8; 4] {
     std::array::from_fn(|i| unsafe { (p[i] as f32 * keep + c[i] + 0.5).max(0.0).min(255.0).to_int_unchecked::<i32>() as u8 })
 }
 
+/// One premultiplied pixel over another
+#[inline(always)]
+fn lay_one(to: &mut [u8; 4], c: [u8; 4]) {
+    match c[3] {
+        0 => {}
+        255 => *to = c,
+        a => {
+            let k = 255 - a as u32;
+            (0..4).for_each(|i| to[i] = (c[i] as u32 + (to[i] as u32 * k + 127) / 255).min(255) as u8);
+        }
+    }
+}
+
+/// Two pixels, with `k` of 256 of the second, two of their parts at a time
+#[inline(always)]
+fn mixed(a: u32, b: u32, k: u32) -> u32 {
+    const HALF: u32 = 0x00ff_00ff;
+    let j = 256 - k;
+    let even = ((a & HALF) * j + (b & HALF) * k + 0x0080_0080) >> 8;
+    let odd = ((a >> 8) & HALF) * j + ((b >> 8) & HALF) * k + 0x0080_0080;
+    (even & HALF) | (odd & !HALF)
+}
+
+/// A line of the slab from the edge that dances to the other
+struct Column {
+    /// How high the wave is here
+    up: f32,
+    /// How much less deep things are in the picture than on the stretched slab
+    stretch: f32,
+    /// How far into the round part at either end; below 0 between those
+    corner: f32,
+    /// How much light, of 256, and its colour
+    light: f32,
+    glow: u32,
+}
+
 /// The part of a row where a rounded rectangle has only its straight edge above or below, so that all of it is
 /// as far outside: from and to where, and how far
 fn straight(r: &Rect, radius: f32, y: f32) -> (f32, f32, f32) {
@@ -436,62 +472,123 @@ impl<'a> Canvas<'a> {
         for y in y0..y1 {
             let from = &p.px[(y - top) as usize * p.w + (x0 - left) as usize..][..(x1 - x0) as usize];
             let to = &mut self.px[y as usize * self.w + x0 as usize..][..(x1 - x0) as usize];
-            for (t, f) in to.iter_mut().zip(from) {
-                match f[3] {
-                    0 => {}
-                    255 => *t = *f,
-                    a => {
-                        let k = 255 - a as u32;
-                        (0..4).for_each(|i| t[i] = (f[i] as u32 + (t[i] as u32 * k + 127) / 255).min(255) as u8);
-                    }
-                }
-            }
+            to.iter_mut().zip(from).for_each(|(t, f)| lay_one(t, *f));
         }
     }
 
     /// As `lay`, for a picture of the slab `r`, but with the half of that away from the edge of the screen
-    /// stretched so that it reaches a wave, and light along it
+    /// stretched so that it reaches a wave, and light along it. This is every frame of a dock that dances, so
+    /// all that is the same down a column is worked out once, and what depends on how deep it is comes from a table.
     pub fn lay_wave(&mut self, p: &Picture, left: i32, top: i32, r: Rect, radius: f32, wave: &Wave) {
-        let (l, t, w, h) = (left as f32, top as f32, p.w as f32, p.h as f32);
-        let most = wave.most.ceil();
-        // Which way the wave is
+        // Which way the wave is: to the right, to the left or up
         let side = match wave.position {
             "left" => 0,
             "right" => 1,
             _ => 2,
         };
-        let all = [Rect::new(l, t, w + most, h), Rect::new(l - most, t, w + most, h), Rect::new(l, t - most, w, h + most)][side];
-        let (x0, y0, x1, y1) = self.area(&all);
-        let (from, to, start, long, half) = if side == 2 { (x0, x1, r.x, r.w, r.h / 2.0) } else { (y0, y1, r.y, r.h, r.w / 2.0) };
-        let high: Vec<f32> = (from..to).map(|i| (wave.high)((i as f32 + 0.5 - start) / long).clamp(-half / 2.0, wave.most)).collect();
+        let (l, t, s) = (left as f32, top as f32, wave.scale);
+        // Along the edge that dances, and from there into the slab
+        let (start, long, half, wide, deep) = if side == 2 { (r.x - l, r.w, r.h / 2.0, p.w, p.h) } else { (r.y - t, r.h, r.w / 2.0, p.h, p.w) };
+        let radius = radius.min(r.w / 2.0).min(r.h / 2.0);
         let (a, b) = (wave.glow, wave.glow2);
-        let tones: Vec<[f32; 4]> = (from..to)
+        let columns: Vec<Column> = (0..wide)
             .map(|i| {
-                let k = smooth(0.1, 0.95, ((i as f32 + 0.5 - start) / long * 2.0 - 1.0).abs());
-                [a.2 + (b.2 - a.2) * k, a.1 + (b.1 - a.1) * k, a.0 + (b.0 - a.0) * k, 1.0].map(|v| v * 255.0)
+                let along = i as f32 + 0.5 - start;
+                let up = (wave.high)(along / long).clamp(-half / 2.0, wave.most);
+                let k = smooth(0.1, 0.95, (along / long * 2.0 - 1.0).abs());
+                Column {
+                    up,
+                    stretch: half / (half + up),
+                    corner: (along - long / 2.0).abs() - long / 2.0 + radius,
+                    light: a.3 * (0.35 + 0.65 * (up / wave.most.max(1.0) * 1.6).clamp(0.0, 1.0)) * 256.0,
+                    glow: u32::from_ne_bytes([a.2 + (b.2 - a.2) * k, a.1 + (b.1 - a.1) * k, a.0 + (b.0 - a.0) * k, 1.0].map(|v| (v * 255.0 + 0.5) as u8)),
+                }
             })
             .collect();
-        let s = wave.scale;
+        // Only as far out as it is now, which is mostly much less than it can be
+        let rise = columns.iter().fold(0.0, |m: f32, c| m.max(c.up)).ceil();
+        let (w, h) = (p.w as f32, p.h as f32);
+        let all = [Rect::new(l, t, w + rise, h), Rect::new(l - rise, t, w + rise, h), Rect::new(l, t - rise, w, h + rise)][side];
+        let (x0, y0, x1, y1) = self.area(&all);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+
+        const FINE: f32 = 64.0; // steps to a pixel
+        let table = |far: f32, f: fn(f32) -> f32| (0..=(far * FINE) as usize + 1).map(|i| f(i as f32 / FINE)).collect::<Vec<f32>>();
+        let lit = a.3 > 0.0;
+        let inside = table(if lit { half / s } else { 0.0 }, |d: f32| 0.42 * (-d / 7.0).exp() + 0.5 * (-d / 1.3).exp());
+        let outside = table(if lit { 9.0 } else { 0.0 }, |d: f32| 0.42 * (-d / 3.0).exp() * smooth(9.0, 4.0, d));
+        // How much light there is, of 256, this deep in the slab as it was before it was stretched
+        let light = |c: &Column, e: f32| {
+            let down = radius - e;
+            let (d, out) = if c.corner <= 0.0 {
+                // Further in than from the side, whose edge has no light
+                if c.corner > down {
+                    return 0;
+                }
+                (-e, 1.0)
+            } else if down <= 0.0 {
+                return 0;
+            } else {
+                let far = (c.corner * c.corner + down * down).sqrt();
+                (far - radius, down / far)
+            };
+            let from = if d < 0.0 { &inside } else { &outside };
+            let near = from.get((d.abs() / s * FINE + 0.5) as usize).copied().unwrap_or(0.0);
+            (c.light * out * near + 0.5) as u32
+        };
+
+        // How far apart pixels are in the picture, going in and along
+        let (inwards, along) = if side == 2 { (p.w, 1) } else { (1, p.w) };
+        let from = [r.x + r.w - l, r.x - l, r.y - t][side] - 0.5;
+        let at = |n: i32, i: usize| if (0..deep as i32).contains(&n) { u32::from_ne_bytes(p.px[n as usize * inwards + i * along]) } else { 0 };
+        let one = |to: &mut [u8; 4], i: usize, d: f32| {
+            let c = &columns[i];
+            let e = if d < -c.up { d + c.up } else { half - (half - d) * c.stretch };
+            let v = if side == 0 { from - e } else { from + e };
+            let n = whole(v);
+            let (a, b) = (at(n, i), at(n + 1, i));
+            let k = if lit { light(c, e) } else { 0 };
+            if a | b == 0 && k == 0 {
+                return;
+            }
+            let mut now = mixed(a, b, ((v - n as f32) * 256.0 + 0.5) as u32);
+            if k > 0 {
+                now = mixed(now, c.glow, k);
+            }
+            lay_one(to, now.to_ne_bytes());
+        };
+
         for y in y0..y1 {
-            for x in x0..x1 {
-                let along = if side == 2 { x } else { y } - from;
-                let up = high[along];
-                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                // How deep in the slab it is, and what of the picture is there
-                let d = [r.x + r.w - fx, fx - r.x, fy - r.y][side];
-                let e = if d < -up { d + up } else if d < half { half - (half - d) * half / (half + up) } else { d };
-                let (u, v) = [(r.x + r.w - e, fy), (r.x + e, fy), (fx, r.y + e)][side];
-                let mut c = p.between(u - l - 0.5, v - t - 0.5);
-                if wave.glow.3 > 0.0 && e < half {
-                    let (d, nx, ny) = edge(&r, radius, u, v);
-                    let out = [nx, -nx, -ny][side].max(0.0);
-                    let near = if d < 0.0 { 0.42 * (d / (7.0 * s)).exp() + 0.5 * (d / (1.3 * s)).exp() } else { 0.42 * (-d / (3.0 * s)).exp() * smooth(9.0, 4.0, d / s) };
-                    let light = wave.glow.3 * out * near * (0.35 + 0.65 * (up / wave.most.max(1.0) * 1.6).clamp(0.0, 1.0));
-                    c = std::array::from_fn(|i| c[i] * (1.0 - light) + tones[along][i] * light);
+            let to = &mut self.px[y * self.w + x0..y * self.w + x1];
+            let row = y as i32 - top;
+            let middle = y as f32 + 0.5;
+            let first = (x0 as i32 - left) as usize; // for the dock at the bottom, where nothing is left of it
+            if side == 2 {
+                let d = middle - r.y;
+                if d >= half {
+                    // From here on it never moves
+                    let from = &p.px[row as usize * p.w + first..][..to.len()];
+                    to.iter_mut().zip(from).for_each(|(t, f)| lay_one(t, *f));
+                } else {
+                    to.iter_mut().enumerate().for_each(|(i, t)| one(t, first + i, d));
                 }
-                if c[3] >= 0.5 {
-                    self.over(x, y, c);
-                }
+                continue;
+            }
+            let i = row as usize;
+            // Where the half that never moves begins, or ends
+            let split = if side == 0 { whole(r.x + r.w - half - 0.5) + 1 } else { (r.x + half - 0.5).ceil() as i32 };
+            let split = (split.max(0) as usize).clamp(x0, x1);
+            let (a, b) = to.split_at_mut(split - x0);
+            let (still, moving, still_at, moving_at) = if side == 0 { (a, b, x0, split) } else { (b, a, split, x0) };
+            if !still.is_empty() {
+                let from = &p.px[i * p.w + (still_at as i32 - left) as usize..][..still.len()];
+                still.iter_mut().zip(from).for_each(|(t, f)| lay_one(t, *f));
+            }
+            for (n, t) in moving.iter_mut().enumerate() {
+                let x = (moving_at + n) as f32 + 0.5;
+                one(t, i, if side == 0 { r.x + r.w - x } else { x - r.x });
             }
         }
     }
@@ -715,6 +812,55 @@ impl<'a> Canvas<'a> {
 }
 
 #[cfg(test)]
+impl Canvas<'_> {
+    /// What `lay_wave` has to look like: the same, worked out anew for each pixel
+    pub fn lay_wave_plainly(&mut self, p: &Picture, left: i32, top: i32, r: Rect, radius: f32, wave: &Wave) {
+        let (l, t, w, h) = (left as f32, top as f32, p.w as f32, p.h as f32);
+        let most = wave.most.ceil();
+        // Which way the wave is
+        let side = match wave.position {
+            "left" => 0,
+            "right" => 1,
+            _ => 2,
+        };
+        let all = [Rect::new(l, t, w + most, h), Rect::new(l - most, t, w + most, h), Rect::new(l, t - most, w, h + most)][side];
+        let (x0, y0, x1, y1) = self.area(&all);
+        let (from, to, start, long, half) = if side == 2 { (x0, x1, r.x, r.w, r.h / 2.0) } else { (y0, y1, r.y, r.h, r.w / 2.0) };
+        let high: Vec<f32> = (from..to).map(|i| (wave.high)((i as f32 + 0.5 - start) / long).clamp(-half / 2.0, wave.most)).collect();
+        let (a, b) = (wave.glow, wave.glow2);
+        let tones: Vec<[f32; 4]> = (from..to)
+            .map(|i| {
+                let k = smooth(0.1, 0.95, ((i as f32 + 0.5 - start) / long * 2.0 - 1.0).abs());
+                [a.2 + (b.2 - a.2) * k, a.1 + (b.1 - a.1) * k, a.0 + (b.0 - a.0) * k, 1.0].map(|v| v * 255.0)
+            })
+            .collect();
+        let s = wave.scale;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let along = if side == 2 { x } else { y } - from;
+                let up = high[along];
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                // How deep in the slab it is, and what of the picture is there
+                let d = [r.x + r.w - fx, fx - r.x, fy - r.y][side];
+                let e = if d < -up { d + up } else if d < half { half - (half - d) * half / (half + up) } else { d };
+                let (u, v) = [(r.x + r.w - e, fy), (r.x + e, fy), (fx, r.y + e)][side];
+                let mut c = p.between(u - l - 0.5, v - t - 0.5);
+                if wave.glow.3 > 0.0 && e < half {
+                    let (d, nx, ny) = edge(&r, radius, u, v);
+                    let out = [nx, -nx, -ny][side].max(0.0);
+                    let near = if d < 0.0 { 0.42 * (d / (7.0 * s)).exp() + 0.5 * (d / (1.3 * s)).exp() } else { 0.42 * (-d / (3.0 * s)).exp() * smooth(9.0, 4.0, d / s) };
+                    let light = wave.glow.3 * out * near * (0.35 + 0.65 * (up / wave.most.max(1.0) * 1.6).clamp(0.0, 1.0));
+                    c = std::array::from_fn(|i| c[i] * (1.0 - light) + tones[along][i] * light);
+                }
+                if c[3] >= 0.5 {
+                    self.over(x, y, c);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -842,6 +988,40 @@ mod tests {
             let tone = |along: i32| lit[((my + oy * 22 + ox.abs() * along) * 240 + mx + ox * 22 + oy.abs() * along) as usize];
             assert!(tone(0)[1] > 0 && tone(0)[2] == 0, "{position}: {:?}", tone(0));
             assert!([-44, 44].iter().all(|a| tone(*a)[2] > tone(*a)[1]), "{position}: {:?}", tone(44));
+        }
+    }
+
+    #[test]
+    fn a_quick_wave_looks_like_a_plain_one() {
+        for (position, r) in [("bottom", Rect::new(48.3, 50.6, 420.0, 76.0)), ("left", Rect::new(40.3, 48.0, 76.0, 420.0)), ("right", Rect::new(90.0, 47.7, 76.4, 420.0))] {
+            for scale in [1.0f32, 1.5] {
+                // Something under it, light and shadow around it, and stripes on it to see where each part of it went
+                let (w, h) = if position == "bottom" { (520, 200) } else { (220, 520) };
+                let mut look = Picture::new(w, h);
+                let mut c = Canvas::new(w, h, &mut look.px, UNUSED);
+                c.shadow(r, 22.0, 20.0);
+                c.round(r, 22.0, Colour::hex(0x3366cc).alpha(0.7));
+                (0..9).for_each(|i| c.round(Rect::new(r.x + r.w * i as f32 / 9.0, r.y + 20.0, r.w / 30.0, r.h - 40.0), 3.0, Colour::hex(0xffcc88)));
+                c.outline(r, 22.0, 1.0, Colour::hex(0xffffff).alpha(0.5));
+                for (strong, glow) in [(0.0, 0.0), (0.0, 1.0), (35.0, 0.8), (-16.0, 0.5)] {
+                    let high = |part: f32| strong * (part * 7.0).sin().abs();
+                    let wave = Wave { position, high: &high, most: 40.0, glow: Colour(0.3, 1.0, 0.8, glow), glow2: Colour(1.0, 0.2, 0.5, 1.0), scale };
+                    // Partly outside, on each side once
+                    for (left, top) in [(-7, -9), (150, 130)] {
+                        let at = Rect::new(r.x + left as f32, r.y + top as f32, r.w, r.h);
+                        let draw = |plain: bool| {
+                            let mut px = vec![[20u8, 40, 30, 120]; 640 * 640];
+                            let mut c = Canvas::new(640, 640, &mut px, UNUSED);
+                            if plain { c.lay_wave_plainly(&look, left, top, at, 22.0, &wave) } else { c.lay_wave(&look, left, top, at, 22.0, &wave) }
+                            px
+                        };
+                        let off: Vec<u8> = draw(true).iter().zip(&draw(false)).map(|(a, b)| (0..4).map(|i| a[i].abs_diff(b[i])).max().unwrap()).collect();
+                        // A pixel right on the edge may fall on either side of it
+                        let far = off.iter().filter(|d| **d > 4).count();
+                        assert!(far < 20, "{position} {scale} {strong} {glow} {left}: {far}, up to {:?}", off.iter().max());
+                    }
+                }
+            }
         }
     }
 

@@ -14,6 +14,7 @@ use crate::{
     icons, lyrics,
     media::{self, Media, Playing},
     mirror::Mirror,
+    pictures::{Pictures, What},
     search,
     sound::{self, Sounds},
     status::Status,
@@ -296,6 +297,17 @@ pub struct Dock {
     /// Where the bars are, and what is behind them
     pub bars_at: Option<(Rect, (usize, usize, Picture), Colour)>,
     pub dance: crate::dance::Dance,
+    pub effects: crate::effects::Effects,
+    /// How long the docks on other screens took this time
+    spent: Duration,
+    /// Every screen, as of a moment ago
+    screens: Vec<(RECT, RECT, f32)>,
+    /// Something fills a screen: a game, or a film
+    pub filled: bool,
+    /// That, and there is no dock to be seen
+    asleep: bool,
+    /// Icons that are being looked up
+    pictures: Pictures,
     /// All that plays, while it dances
     music: Option<crate::wave::Wave>,
     pub scale: f32,
@@ -625,7 +637,9 @@ impl Dock {
 
     /// Listens while something plays and the dock is in sight. Without that it settles.
     fn follow_music(&mut self, step: f32) {
-        let on = self.config.dance && (self.open || self.mirrors.iter().any(|m| m.shown)) && self.playing().is_some_and(|p| p.playing);
+        // Lightly the other screens stand still, and nobody looks at it during a game
+        let seen = self.open || !self.effects.light && self.mirrors.iter().any(|m| m.shown);
+        let on = self.config.dance && seen && !self.filled && (self.playing().is_some_and(|p| p.playing) || crate::wave::pretend());
         if on != self.music.is_some() {
             if on && self.dance.amount <= 0.0 {
                 self.dance = Default::default();
@@ -644,8 +658,15 @@ impl Dock {
         self.dance.hear(&now);
         self.dance.go(step.max(0.001));
         // Also the last time, to draw it flat
-        self.dirty |= self.slide > 0.0;
-        self.dance_mirrors();
+        let high = self.leap();
+        if self.dance.moved(high) {
+            self.dirty |= self.slide > 0.0;
+            if !self.effects.light {
+                let since = Instant::now();
+                self.dance_mirrors();
+                self.spent = since.elapsed();
+            }
+        }
     }
 
     pub fn playing(&self) -> Option<Playing> {
@@ -722,7 +743,34 @@ impl Dock {
     // ---- Where it goes ----
 
     fn live(&self) -> bool {
-        self.config.glass && self.config.live_glass && self.can_hide
+        self.glassy() && self.config.live_glass && self.can_hide
+    }
+
+    /// Whether what is behind shows bent. Lightly the dock is only see-through, for which no pictures are taken.
+    pub fn glassy(&self) -> bool {
+        self.config.glass && !self.effects.light
+    }
+
+    fn effects_changed(&mut self) {
+        (self.behind, self.status.behind, self.capture, self.capture_status) = (None, None, None, None);
+        (self.behind_all, self.missed, self.misses) = (false, false, 0);
+        self.hide_from_pictures(self.live());
+        self.kept.take();
+        self.forget_mirror_glass();
+        self.status.beside = (f32::NAN, 0.0, 0.0);
+        (self.stale, self.dirty) = (true, true);
+    }
+
+    /// Something happened to a window, so a game may have ended
+    fn wake(&mut self) {
+        if std::mem::take(&mut self.asleep) {
+            aside::rest(false);
+            self.media.ask(media::Ask::Wake);
+            self.looked = self.looked.checked_sub(Duration::from_secs(5)).unwrap_or(self.looked);
+            unsafe {
+                SetTimer(Some(self.hwnd), TICK, 15, None);
+            }
+        }
     }
 
     fn hide_from_pictures(&self, yes: bool) {
@@ -737,6 +785,7 @@ impl Dock {
     pub fn place(&mut self, screen: Option<RECT>) {
         self.hide_from_pictures(self.live());
         let wanted = screen.unwrap_or(self.screen);
+        self.screens = desktop::screens();
         let find = || {
             let all = desktop::screens();
             all.iter().find(|s| s.0 == wanted).or(all.first()).copied()
@@ -973,24 +1022,45 @@ impl Dock {
         if let Some(p) = self.icons.get(&sized) {
             return p.clone();
         }
-        let full = self.bin_full;
-        let site = if item.kind == Kind::App { crate::sites::address(&key) } else { None };
-        if let Some(address) = site {
-            match crate::sites::known(&address) {
-                crate::sites::Known::Icon(p) => {
-                    let p = Some(Rc::new(p.fitted(size)));
-                    self.icons.insert(sized, p.clone());
-                    return p;
-                }
-                // Once, while the dock runs. Until it's there, and if there is none, it's the browser's.
-                crate::sites::Known::No if self.sites_asked.insert(address.clone()) => crate::sites::ask(&address),
-                _ => {}
-            }
+        let what = if item.kind == Kind::Bin { What::Bin(self.bin_full) } else { What::App(key.clone(), item.app.program.clone()) };
+        self.pictures.ask(&key, size, what);
+        self.pictures.before(&key)
+    }
+
+    /// Icons and the like that have been found
+    fn take_pictures(&mut self) {
+        let all = self.pictures.come();
+        if all.is_empty() {
+            return;
         }
-        let raw = if item.kind == Kind::Bin { desktop::bin(full) } else { desktop::icon(&key, 256).or_else(|| desktop::icon(&item.app.program, 256)) };
-        let p = raw.map(|p| Rc::new(p.trimmed().fitted(size)));
-        self.icons.insert(sized, p.clone());
-        p
+        for f in all {
+            // Once, while the dock runs. Until it's there, and if there is none, it's the browser's.
+            if let Some(address) = f.site.filter(|a| self.sites_asked.insert(a.clone())) {
+                crate::sites::ask(&address);
+            }
+            if let Some(path) = f.key.strip_prefix("|file") {
+                self.thumbs.insert(path.into(), f.picture);
+                continue;
+            }
+            // Other screens can have another size
+            let sized = format!("{}\n{}", f.key, f.size);
+            self.share_with_mirrors(&sized, &f.picture);
+            self.icons.insert(sized, f.picture);
+        }
+        self.dirty = true;
+        if !self.pictures.waits() {
+            self.pictures.tidy();
+            self.redo_mirrors();
+        }
+    }
+
+    /// The small picture of a file, once it has been found
+    pub fn thumb(&mut self, path: &str) -> Option<Rc<Picture>> {
+        if let Some(p) = self.thumbs.get(path) {
+            return p.clone();
+        }
+        self.pictures.ask(&format!("|file{path}"), (56.0 * self.scale) as usize * 2, What::File(path.into()));
+        None
     }
 
     fn save_pins(&mut self) {
@@ -1078,6 +1148,9 @@ impl Dock {
     /// What has changed on the desktop, a few times a second
     fn look(&mut self) {
         self.looked = Instant::now();
+        if self.effects.look(&self.config.effects, self.looked, crate::effects::Computer::now) {
+            self.effects_changed();
+        }
         let front = unsafe { GetForegroundWindow() }.0 as isize;
         // With the keyboard, the dock is in front itself; keep to the window before it
         if front != self.hwnd.0 as isize && self.panel.as_ref().is_none_or(|p| p.hwnd.0 as isize != front) && front != self.front {
@@ -1201,7 +1274,9 @@ impl Dock {
             return;
         }
         let ours = self.has_start() && self.config.start_menu && self.config.start_key;
-        start::listen_for_key(ours && !screens.iter().any(|s| self.blocked(s).1));
+        self.filled = screens.iter().any(|s| self.blocked(s).1);
+        self.screens = screens.clone();
+        start::listen_for_key(ours && !self.filled);
         let rooms = self.which_mirrors();
         self.look_at_mirrors(&screens);
         if rooms != self.which_mirrors() {
@@ -1254,7 +1329,14 @@ impl Dock {
                 }
             }
         }
-        self.sounds.active.store((self.config.sounds || self.config.clock) && self.open, Ordering::Relaxed);
+        self.sounds.listen((self.config.sounds || self.config.clock) && self.open);
+        let asleep = self.filled && !self.open && self.slide <= 0.0 && !self.mirrors.iter().any(|m| m.shown);
+        if !asleep {
+            self.wake();
+        } else if !self.asleep {
+            self.asleep = true;
+            aside::rest(true);
+        }
         self.note(covered, resting);
     }
 
@@ -1284,10 +1366,10 @@ impl Dock {
         let c = &self.config;
         let r = self.to_window(self.resting());
         let now = format!(
-            "{} hiding={} open={} resting={resting} covered={covered} using={} | screen {},{} to {},{} work to {},{} at {:.0}% | dock {:.0}x{:.0} at {:.0},{:.0}, icons {:.0}, visible {}, glass taken again {} | in front: {}",
+            "{} hiding={} open={} resting={resting} covered={covered} using={} | screen {},{} to {},{} work to {},{} at {:.0}% | dock {:.0}x{:.0} at {:.0},{:.0}, icons {:.0}, visible {}, glass taken again {}, effects {} | in front: {}",
             c.position, c.auto_hide, self.open, self.hovering || self.over_popup || self.keys,
             self.screen.left, self.screen.top, self.screen.right, self.screen.bottom, self.work.right, self.work.bottom, self.scale * 100.0,
-            r.w, r.h, self.at.x as f32 + r.x, self.at.y as f32 + r.y, self.icon(), unsafe { IsWindowVisible(self.hwnd).as_bool() }, SEEN_ITSELF.load(Ordering::Relaxed),
+            r.w, r.h, self.at.x as f32 + r.x, self.at.y as f32 + r.y, self.icon(), unsafe { IsWindowVisible(self.hwnd).as_bool() }, SEEN_ITSELF.load(Ordering::Relaxed), self.effects.why.map_or("full".into(), |w| format!("light, as {w}")),
             desktop::describe(HWND(self.front as *mut _)),
         );
         if now == self.log.0 || self.log.1 > 400 {
@@ -1389,7 +1471,7 @@ impl Dock {
     /// Reaching the edge of any screen brings the dock out there, after a short rest
     fn reach_edge(&mut self, p: POINT) {
         let r = self.resting();
-        let found = desktop::screens().into_iter().find(|(s, w, scale)| {
+        let found = self.screens.iter().copied().find(|(s, w, scale)| {
             let half = (r.w * scale / self.scale / 2.0) as i32;
             let (mx, my) = ((w.left + w.right) / 2, (w.top + w.bottom) / 2);
             let on = p.x >= s.left && p.x < s.right && p.y >= s.top && p.y < s.bottom;
@@ -1477,6 +1559,7 @@ impl Dock {
         // It may have been busy when they left
         self.files_over &= crate::drop::OVER.load(Ordering::Relaxed);
         self.follow_pointer();
+        self.take_pictures();
         if PLUGGED.swap(false, Ordering::Relaxed) {
             self.refresh_items();
             self.dirty = true;
@@ -1494,7 +1577,7 @@ impl Dock {
         // More of its pictures
         self.dirty |= std::mem::take(&mut self.start_waits);
         self.dirty |= self.resting_on.as_ref().is_some_and(|r| !r.2 && r.1.elapsed() >= start::TIP);
-        if self.looked.elapsed() > Duration::from_millis(if self.open { 250 } else { 180 }) {
+        if self.looked.elapsed() > Duration::from_millis(if self.asleep { 990 } else if self.open { 250 } else { 180 }) {
             let since = Instant::now();
             self.look();
             aside::tell_slow("looking at the desktop", since);
@@ -1543,7 +1626,7 @@ impl Dock {
             let moving = self.wanting.is_empty() && self.wanted_at.elapsed() < Duration::from_secs(2) || !self.wanting.is_empty() && self.wanted_at.elapsed() < Duration::from_secs(2);
             if moving {
                 self.dirty = true;
-            } else if self.moved.elapsed() > Duration::from_millis(80) {
+            } else if self.moved.elapsed() > Duration::from_millis(if self.effects.light { 250 } else { 80 }) {
                 self.moved = Instant::now();
                 // Only when a mark would look different: something plays most of the time
                 let marks = self.marks();
@@ -1561,7 +1644,7 @@ impl Dock {
             }
             // Where that takes long or never works, it mostly leaves it be, as the dock stands still meanwhile
             let wait = if self.live() || (self.behind.is_none() || bigger) && !self.missed { Duration::from_millis(33) } else { aside::glass_wait(self.misses, self.glass_took) };
-            if self.config.glass && self.pictured.elapsed() > wait && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
+            if self.glassy() && self.pictured.elapsed() > wait && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
                 let since = Instant::now();
                 self.look_behind();
                 self.glass_took = since.elapsed();
@@ -1571,6 +1654,7 @@ impl Dock {
             if self.dirty {
                 let since = Instant::now();
                 self.draw();
+                self.effects.pace.took(since.elapsed() + std::mem::take(&mut self.spent), Instant::now());
                 aside::tell_slow("drawing", since);
                 if self.views.place(self.at) && self.live() {
                     self.hide_from_pictures(true);
@@ -1585,7 +1669,7 @@ impl Dock {
                     self.behind_new = false;
                     self.draw_status();
                 }
-                if !self.config.glass {
+                if !self.glassy() {
                     self.pictured = Instant::now();
                 }
             }
@@ -1603,7 +1687,14 @@ impl Dock {
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
         let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open;
         // Nothing to follow closely while it only sits there
-        let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() { 15 } else { 50 };
+        let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
+            self.effects.between()
+        } else if self.asleep {
+            // Often enough to hold the pointer at the edge for the dock
+            500
+        } else {
+            50
+        };
         unsafe {
             SetTimer(Some(self.hwnd), TICK, next, None);
         }
@@ -1634,7 +1725,7 @@ impl Dock {
     /// So now and then this looks at a line next to it, less often while that keeps changing.
     pub fn glance(&mut self) {
         let wait = Duration::from_millis(500 << self.restless.min(2));
-        if !self.config.glass || self.live() || !self.can_hide || self.stale || self.seen.1.elapsed() < wait {
+        if !self.glassy() || self.live() || !self.can_hide || self.stale || self.filled || self.seen.1.elapsed() < wait {
             return;
         }
         // And all the same after a while, for what changed only behind the glass
@@ -2418,6 +2509,10 @@ impl Dock {
                 self.place(None);
                 self.changed();
             }
+            Do::Effects(e) => {
+                self.config.effects = e.into();
+                self.changed();
+            }
             Do::Theme => {
                 self.config.colors.clear();
                 self.changed();
@@ -3016,9 +3111,12 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             }
         }
         m if m == SHELL.with(|s| *s) => {
-            if w.0 == FLASH {
-                with(|d| d.flashed(l.0));
-            }
+            with(|d| {
+                d.wake();
+                if w.0 == FLASH {
+                    d.flashed(l.0);
+                }
+            });
         }
         _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
     }
@@ -3156,7 +3254,7 @@ pub fn run() -> Result<()> {
                     *known.lock().unwrap() = now;
                     PLUGGED.store(true, Ordering::Relaxed);
                 }
-                std::thread::sleep(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_secs(if aside::resting() { 10 } else { 2 }));
             }
         });
 
@@ -3179,6 +3277,12 @@ pub fn run() -> Result<()> {
             bars: Default::default(),
             bars_at: None,
             dance: Default::default(),
+            effects: Default::default(),
+            spent: Duration::ZERO,
+            screens: Vec::new(),
+            filled: false,
+            asleep: false,
+            pictures: Default::default(),
             music: None,
             scale: 1.0,
             screen: RECT::default(),

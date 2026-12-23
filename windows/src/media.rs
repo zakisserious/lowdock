@@ -166,7 +166,7 @@ impl Media {
                 let close = near.load(Ordering::Relaxed);
                 let found = if close { sessions(&manager).iter().filter_map(|s| read(s, None).ok()).collect() } else { Vec::new() };
                 *each.lock().unwrap() = found;
-                match asked.recv_timeout(Duration::from_millis(if close { 350 } else { 700 })) {
+                match asked.recv_timeout(Duration::from_millis(if crate::aside::resting() { 10_000 } else if close { 350 } else { 700 })) {
                     Ok((_, Ask::Wake)) => {}
                     Ok((app, a)) => {
                         // A browser can have more than one. What plays is what is meant, and a paused one if nothing does.

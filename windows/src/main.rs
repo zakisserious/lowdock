@@ -16,6 +16,7 @@ mod desktop;
 mod dock;
 #[cfg(windows)]
 mod drop;
+mod effects;
 #[cfg(windows)]
 mod icons;
 mod links;
@@ -23,6 +24,8 @@ mod lyrics;
 #[cfg(windows)]
 mod media;
 mod mirror;
+#[cfg(windows)]
+mod pictures;
 #[cfg(windows)]
 mod sound;
 #[cfg(windows)]
@@ -41,6 +44,8 @@ mod search;
 mod settings;
 mod sites;
 mod thumbs;
+#[cfg(all(test, windows))]
+mod times;
 
 fn main() {
     #[cfg(windows)]

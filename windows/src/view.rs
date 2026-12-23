@@ -7,7 +7,6 @@ use crate::{
     dock::{Dock, Item, Kind, Popup, present},
     search, tray,
 };
-use std::rc::Rc;
 
 /// Glass as it was drawn, for as long as it stays the same
 pub struct Layer {
@@ -48,6 +47,7 @@ pub enum Do {
     Slide(Slide),
     Look(usize),
     Position(&'static str),
+    Effects(&'static str),
     Theme,
     Preset(usize),
     Allow(String),
@@ -133,7 +133,7 @@ impl Dock {
     }
 
     fn slab_as(&self, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32, lay: impl FnOnce(&Picture, (i32, i32))) {
-        let glass = self.config.glass && self.behind.is_some();
+        let glass = self.glassy() && self.behind.is_some();
         let key = [r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32];
         let mut kept = self.kept.borrow_mut();
         if !kept.iter().any(|k| k.key == key) {
@@ -155,7 +155,7 @@ impl Dock {
     fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32) {
         let s = self.scale;
         match &self.behind {
-            Some((sharp, soft, from)) if self.config.glass => c.glass(r, radius * s, sharp, soft, (from.0 - corner.0, from.1 - corner.1), tint, amount, s),
+            Some((sharp, soft, from)) if self.glassy() => c.glass(r, radius * s, sharp, soft, (from.0 - corner.0, from.1 - corner.1), tint, amount, s),
             _ => {
                 let t = self.theme();
                 c.shadow(r, radius * s, 18.0 * s);
@@ -268,7 +268,7 @@ impl Dock {
         let r = self.to_window(pill);
         self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
         if self.dance.amount > 0.0 {
-            let glow = t.glow.alpha(self.dance.amount * (0.3 + 0.7 * self.dance.glow));
+            let glow = t.glow.alpha(if self.effects.light { 0.0 } else { self.dance.amount * (0.3 + 0.7 * self.dance.glow) });
             let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, glow2: t.glow2, scale: s };
             self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
         } else {
@@ -842,6 +842,12 @@ impl Dock {
         }
         y += 38.0 * s;
         slide!("Transparency", (0.95 - cf.alpha()) / 0.95, format!("{:.0}%", (1.0 - cf.alpha()) * 100.0), cf.look() > 0, Slide::Clear);
+        self.say(c, "Effects", x, y + 14.0 * s, 13.0, 400, t.text, 90.0 * s, Side::Left);
+        for (i, (name, key)) in [("Automatic", "auto"), ("Full", "full"), ("Light", "light")].into_iter().enumerate() {
+            let wide = (w - 116.0 * s) / 3.0;
+            button!(Rect::new(x + 100.0 * s + i as f32 * (wide + 8.0 * s), y, wide, 28.0 * s), name, cf.effects == key, Do::Effects(key));
+        }
+        y += 38.0 * s;
         if cf.glass && self.can_hide {
             toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass));
         }
@@ -885,16 +891,6 @@ impl Dock {
         self.panel_hits = hits;
         self.pointer = pointer;
         y + 16.0 * s + self.scrolled
-    }
-
-    pub fn thumb(&mut self, path: &str) -> Option<Rc<Picture>> {
-        if let Some(p) = self.thumbs.get(path) {
-            return p.clone();
-        }
-        let size = (56.0 * self.scale) as usize;
-        let p = crate::desktop::thumbnail(path, 112).or_else(|| crate::desktop::icon(path, 112)).map(|p| Rc::new(p.fitted(size * 2)));
-        self.thumbs.insert(path.into(), p.clone());
-        p
     }
 }
 

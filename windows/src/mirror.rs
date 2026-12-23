@@ -88,6 +88,19 @@ impl Dock {
         self.mirrors.iter_mut().for_each(|m| m.icons.clear());
     }
 
+    /// Has their glass looked at anew, or left out
+    pub fn forget_mirror_glass(&mut self) {
+        for m in &mut self.mirrors {
+            (m.behind, m.status.behind, m.key) = (None, None, 0);
+        }
+    }
+
+    pub fn share_with_mirrors(&mut self, name: &str, p: &Option<Rc<Picture>>) {
+        self.mirrors.iter_mut().filter(|m| m.scale != self.scale).for_each(|m| {
+            m.icons.insert(name.into(), p.clone());
+        });
+    }
+
     pub fn every(&self) -> bool {
         self.config.every_screen
     }
@@ -122,7 +135,13 @@ impl Dock {
         let was = (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new);
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer) = (false, false, false, false, true, 1.0, 0.0, (-1.0, -1.0));
         self.wanted_at = Instant::now() - Duration::from_secs(5);
+        // Lightly only the dock itself dances
+        let dances = self.dance.amount;
+        if self.effects.light {
+            self.dance.amount = 0.0;
+        }
         f(self);
+        self.dance.amount = dances;
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new) = was;
         (self.drag, self.press, self.launching) = (drag, press, launching);
         (self.popup_rect, self.hits, self.bars_at, self.query) = (rect, hits, bars_at, query);
@@ -216,7 +235,7 @@ impl Dock {
             } else if !m.shown || m.key != state && m.looked.elapsed() > Duration::from_millis(500) {
                 self.draw_mirror(m, s, true);
                 m.key = state;
-            } else {
+            } else if self.glassy() && !self.filled {
                 // Something may have changed behind it, and then only its glass is drawn again
                 let mut changed = m.looked.elapsed() > Duration::from_secs(5);
                 let looked = m.looked;
@@ -280,7 +299,7 @@ impl Dock {
                 d.behind = None;
             }
             d.refresh_items();
-            if d.config.glass && (look || d.behind.is_none()) {
+            if d.glassy() && (look || d.behind.is_none()) {
                 d.look_behind();
             }
             d.draw();
