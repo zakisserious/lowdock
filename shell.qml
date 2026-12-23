@@ -35,7 +35,8 @@ ShellRoot {
     property bool keys: false // being used from the keyboard, after `lowdock keys`
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
-    property string dragOnto: "" // app or folder it would go into a folder with
+    property string dragNear: "" // app or folder it is over
+    property string dragOnto: "" // that, once it is held there for a moment: it would go into a folder with it
     property var badges: ({}) // app id -> unread count
     // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
     // active, so keep to the last one meanwhile.
@@ -1534,14 +1535,16 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     }
 
     // Move the dragged app to the slot under `cursor`. A running app dragged in among the pinned
-    // ones becomes pinned, unless it is dragged back out before being dropped. Held over the middle
-    // of another pinned app or folder, letting go puts it in a folder with it.
+    // ones becomes pinned, unless it is dragged back out before being dropped. Held still over another
+    // pinned app or folder, letting go puts it in a folder with it.
     // Dragged up and away (`out`), it leaves the dock.
     function dragTo(id: string, cursor: real, out: bool): void {
         const order = dragOrder ?? slots.filter(p => config.pinned.includes(p) || isGroup(p));
         const others = order.filter(p => p !== id);
-        dragOnto = "";
+        const near = dragNear;
+        dragNear = "";
         if (out) {
+            dragOnto = "";
             if (others.join() !== order.join() || !dragOrder)
                 dragOrder = others;
             return;
@@ -1550,11 +1553,16 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         const over = order[index] ?? "";
         const beside = cursor - (index + (config.start ? 1 : 0) + 0.5) * win.cell;
         if (over && over !== id && Math.abs(beside) < win.cell * 0.27 && config.pinned.includes(id) && (config.pinned.includes(over) || isGroup(over))) {
-            dragOnto = over;
+            dragNear = over;
+            if (near !== over) {
+                dragOnto = "";
+                holdOn.restart();
+            }
             if (!dragOrder)
                 dragOrder = order;
             return;
         }
+        dragOnto = "";
         if (over === id) {
             if (!dragOrder)
                 dragOrder = order;
@@ -1569,8 +1577,20 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             dragOrder = others;
     }
 
+    Timer {
+        id: holdOn
+
+        interval: 450
+        onTriggered: root.dragOnto = root.dragNear
+    }
+
     function endDrag(save: bool): void {
         const id = win.dragId;
+        if (dragNear && !dragOnto && dragOrder) { // only passing by, so it takes that place
+            const others = dragOrder.filter(p => p !== id);
+            others.splice(dragOrder.indexOf(dragNear), 0, id);
+            dragOrder = others;
+        }
         if (save && dragOnto && id)
             joinGroup(id, dragOnto);
         else if (save && dragOrder) {
@@ -1586,7 +1606,9 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             set("pinned", [...flat, ...unseen]);
         }
         dragOrder = null;
+        dragNear = "";
         dragOnto = "";
+        holdOn.stop();
         win.dragId = "";
         win.dragOut = false;
     }
