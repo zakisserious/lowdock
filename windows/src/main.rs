@@ -7,6 +7,7 @@ mod apps;
 #[cfg(windows)]
 mod aside;
 mod canvas;
+mod clips;
 mod dance;
 #[cfg(windows)]
 mod config;
@@ -33,6 +34,8 @@ mod status;
 #[cfg(windows)]
 mod taskbar;
 mod tasks;
+#[cfg(windows)]
+mod tools;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]

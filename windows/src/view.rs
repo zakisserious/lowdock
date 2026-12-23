@@ -51,6 +51,7 @@ pub enum Do {
     Theme,
     Preset(usize),
     Allow(String),
+    Tool(crate::tools::Action),
     Dismiss,
 }
 
@@ -357,6 +358,7 @@ impl Dock {
                 let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
                 c.ink(&ink, at.x + (size - ink.w as f32) / 2.0, at.y + (size - ink.h as f32) / 2.0, on);
             }
+            Kind::Tool(tool) => self.tool_icon(c, at, *tool, &t),
             Kind::Media => {
                 let r = at.grown(-size * 0.06);
                 match playing.as_ref().and_then(|p| p.art.clone()) {
@@ -428,6 +430,23 @@ impl Dock {
                 let r = self.to_window(Rect::new(along, foot + 6.0 * s, wide, 4.0 * s));
                 c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
                 along += wide + 3.0 * s;
+            }
+        }
+    }
+
+    fn tool_icon(&self, c: &mut Canvas, r: Rect, tool: crate::tools::Tool, t: &Theme) {
+        let s = self.scale;
+        let tile = r.grown(-3.0 * s);
+        c.round(tile, r.w * 0.24, t.accent.alpha(0.16));
+        match tool {
+            crate::tools::Tool::Clipboard => {
+                let board = Rect::new(r.x + r.w * 0.28, r.y + r.h * 0.26, r.w * 0.44, r.h * 0.54);
+                c.outline(board, board.w * 0.16, 2.4 * s, t.accent);
+                c.round(Rect::new(board.x + board.w * 0.28, board.y - r.h * 0.06, board.w * 0.44, r.h * 0.13), 1.8 * s, t.accent);
+                for i in 0..2 {
+                    let y = board.y + board.h * (0.38 + i as f32 * 0.28);
+                    c.round(Rect::new(board.x + board.w * 0.2, y, board.w * 0.6, 1.8 * s), 0.9 * s, t.accent.alpha(0.85));
+                }
             }
         }
     }
@@ -555,6 +574,7 @@ impl Dock {
                 r
             }
             Popup::Start(m) => self.draw_start(c, m, foot, t, &mut hits),
+            Popup::Tool { id, along, chosen, first } => self.draw_tool(c, foot, t, &mut hits, *id, *along, *chosen, *first),
             Popup::Preview { key, along } if key == "&media" => self.draw_media(c, foot, *along, t, &mut hits),
             Popup::Preview { key, along } => {
                 let windows: Vec<Window> = self.items.iter().find(|i| i.key() == *key).map(|i| i.windows.clone()).unwrap_or_default();
@@ -649,6 +669,88 @@ impl Dock {
         self.popup = popup;
         self.popup_rect = Some(r);
         self.hits = hits;
+    }
+
+    fn draw_tool(
+        &mut self,
+        c: &mut Canvas,
+        foot: f32,
+        t: &Theme,
+        hits: &mut Hits,
+        id: crate::tools::Tool,
+        along: f32,
+        chosen: usize,
+        first: usize,
+    ) -> Rect {
+        let s = self.scale;
+        match id {
+            crate::tools::Tool::Clipboard => {
+                let paused = self.config.clipboard_paused;
+                let total = self.tools.clips.items.len();
+                let hint = if paused { Some("Paused. Nothing is kept") } else if total == 0 { Some("What you copy will be here") } else { None };
+                let visible = total.saturating_sub(first).min(10);
+                let list_h = if hint.is_some() { 0.0 } else { visible as f32 * 44.0 * s };
+                let tall = 38.0 * s + if hint.is_some() { 44.0 * s } else { 0.0 } + list_h;
+                let r = self.popup_at(340.0 * s, tall, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                self.say(c, "Clipboard", r.x + 10.0 * s, r.y + 19.0 * s, 13.0, 600, t.text, 160.0 * s, Side::Left);
+                let mut to = r.x + r.w - 6.0 * s;
+                // Clear first, then Pause, both at the right of the title
+                if total > 0 {
+                    let ink = self.words.get("Clear", 12.0 * s, 400);
+                    let bw = ink.w as f32 + 20.0 * s;
+                    let at = Rect::new(to - bw, r.y + 7.0 * s, bw, 24.0 * s);
+                    let over = self.over(&at);
+                    c.round(at, 12.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                    self.say(c, "Clear", at.x + at.w / 2.0, at.y + at.h / 2.0, 12.0, 400, t.text, at.w - 8.0 * s, Side::Middle);
+                    hits.push((at, Do::Tool(crate::tools::Action::ClearClips)));
+                    to = at.x - 6.0 * s;
+                }
+                {
+                    let label = if paused { "Paused" } else { "Pause" };
+                    let ink = self.words.get(label, 12.0 * s, 400);
+                    let bw = ink.w as f32 + 20.0 * s;
+                    let at = Rect::new(to - bw, r.y + 7.0 * s, bw, 24.0 * s);
+                    let over = self.over(&at);
+                    c.round(at, 12.0 * s, if paused { t.accent.alpha(0.85) } else if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                    self.say(c, label, at.x + at.w / 2.0, at.y + at.h / 2.0, 12.0, 400, if paused { t.surface } else { t.text }, at.w - 8.0 * s, Side::Middle);
+                    hits.push((at, Do::Tool(crate::tools::Action::PauseClips)));
+                }
+                if let Some(hint) = hint {
+                    self.say(c, hint, r.x + r.w / 2.0, r.y + 60.0 * s, 12.0, 400, t.muted, r.w - 20.0 * s, Side::Middle);
+                } else {
+                    let mut y = r.y + 38.0 * s;
+                    let end = (first + visible).min(total);
+                    let items: Vec<(usize, String)> = (first..end).map(|i| (i, self.tools.clips.items[i].clone())).collect();
+                    for (i, text) in items {
+                        let at = Rect::new(r.x + 4.0 * s, y, r.w - 8.0 * s, 44.0 * s);
+                        let over = self.over(&at);
+                        if over || i == chosen && self.keys {
+                            c.round(at, 8.0 * s, t.text.alpha(0.11));
+                        }
+                        let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let shown: String = flat.chars().take(200).collect();
+                        let (one, two) = self.two_lines(&shown, at.w - 44.0 * s);
+                        self.say(c, &one, at.x + 10.0 * s, y + 15.0 * s, 12.5, 400, t.text, at.w - 44.0 * s, Side::Left);
+                        if !two.is_empty() {
+                            self.say(c, &two, at.x + 10.0 * s, y + 30.0 * s, 11.0, 400, t.muted, at.w - 44.0 * s, Side::Left);
+                        }
+                        hits.push((at, Do::Tool(crate::tools::Action::Clip(i))));
+                        let b = Rect::new(at.x + at.w - 30.0 * s, y + 11.0 * s, 22.0 * s, 22.0 * s);
+                        if over {
+                            let bon = self.over(&b);
+                            if bon {
+                                c.round(b, 7.0 * s, t.text.alpha(0.18));
+                            }
+                            cross(c, b, 4.0 * s, 1.5 * s, t.text);
+                        }
+                        hits.push((b, Do::Tool(crate::tools::Action::RemoveClip(i))));
+                        y += 44.0 * s;
+                    }
+                }
+                r
+            }
+        }
     }
 
     fn draw_media(&mut self, c: &mut Canvas, foot: f32, along: f32, t: &Theme, hits: &mut Hits) -> Rect {
@@ -830,6 +932,8 @@ impl Dock {
         toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
         toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));
+        toggle!("Keep a clipboard history (memory only)", cf.clipboard, true, Do::Flip(|c| &mut c.clipboard));
+        toggle!("Pause the clipboard", cf.clipboard_paused, cf.clipboard, Do::Flip(|c| &mut c.clipboard_paused));
         toggle!("Show the Recycle Bin", cf.trash, true, Do::Flip(|c| &mut c.trash));
         toggle!("Replace the Windows taskbar while it runs", cf.replace_taskbar, true, Do::Flip(|c| &mut c.replace_taskbar));
         toggle!("Show the clock and system tray", cf.clock, cf.replace_taskbar, Do::Flip(|c| &mut c.clock));

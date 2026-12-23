@@ -86,6 +86,13 @@ that opens on what's playing, line by line as they are sung. When you open that 
 title, an artist and a length of 30 seconds to 20 minutes it doesn't ask. The words of the last twelve songs are kept in memory
 and never written to the disk.
 
+### Clipboard
+
+**Keep a clipboard history** in the settings (`clipboard` in `dock.json`, off to begin with) keeps the last 50 texts you
+copied (up to 512 KB in all), in memory only, and forgets them when the dock stops or you sign out. It leaves out what password managers mark
+as private (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or the Windows history flags set to
+zero). Images are left out. **Pause the clipboard** (`clipboardPaused`) keeps nothing for now.
+
 ### Colours
 
 Every set of colours has a second accent (`accent2` in `colors` and `colors.json`), for the light at both ends of the dock's

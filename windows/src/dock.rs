@@ -8,6 +8,7 @@ pub mod start;
 
 use crate::{
     aside,
+    tools::{Action, Tool},
     canvas::{Canvas, Colour, Picture, Rect, UNUSED},
     config::{self, Config, PRESETS, Pin},
     desktop::{self, App, File, Sheet, Window, Words},
@@ -68,6 +69,8 @@ pub enum Kind {
     Do(usize),
     /// One of settings::PAGES
     Setting(usize),
+    /// One of the everyday tools
+    Tool(Tool),
 }
 
 #[derive(Clone, Copy)]
@@ -97,7 +100,11 @@ impl Item {
     }
 
     pub fn key(&self) -> String {
-        if self.kind == Kind::Media { "&media".into() } else { self.app.program.clone() }
+        match &self.kind {
+            Kind::Media => "&media".into(),
+            Kind::Tool(t) => t.key().into(),
+            _ => self.app.program.clone(),
+        }
     }
 
     pub fn hidden(&self) -> bool {
@@ -172,6 +179,7 @@ pub enum Popup {
     Stack { path: String, files: Vec<File>, along: f32, chosen: usize, first: usize },
     Preview { key: String, along: f32 },
     Start(Box<start::StartMenu>),
+    Tool { id: Tool, along: f32, chosen: usize, first: usize },
 }
 
 #[derive(Clone)]
@@ -220,6 +228,7 @@ enum Act {
     Eject(String),
     Minute,
     Update,
+    Tool(Action),
 }
 
 /// Room on a screen that windows are kept off: how much, on which edge and of which screen
@@ -435,6 +444,7 @@ pub struct Dock {
     /// What the pointer rests on in a popup, whose name is cut short: that, since when, and whether it was shown
     pub resting_on: Option<(String, Instant, bool)>,
     pub updates: Updates,
+    pub tools: crate::tools::Tools,
     /// Escape comes here
     escape: bool,
     /// What was beside the glass when it was last looked at, and how many times in a row that had changed
@@ -731,6 +741,7 @@ impl Dock {
     pub fn name_of(&self, i: usize) -> String {
         match &self.items[i].kind {
             Kind::Media => self.playing().map(|p| p.title).unwrap_or_default(),
+            Kind::Tool(t) => self.tools.name_of(*t, &self.config),
             Kind::Countdown => self.countdown.map_or(String::new(), |c| if c.left() > 0.0 { format!("{} left", search::clock(c.left().ceil() as u32)) } else { "Time's up".into() }),
             Kind::Do(n) if self.sure == Some(*n) => format!("Press Enter again to {}", search::ACTIONS[*n].0.to_lowercase()),
             _ => match self.turned(&self.items[i]) {
@@ -917,6 +928,10 @@ impl Dock {
         }
         if self.config.media && self.playing().is_some() {
             places.push(Item::plain(Kind::Media, ""));
+        }
+        for tool in crate::tools::Tools::ids(&self.config) {
+            let name = self.tools.name_of(tool, &self.config);
+            places.push(Item::plain(Kind::Tool(tool), &name));
         }
         for f in &self.config.folders {
             let name = f.trim_end_matches('\\').rsplit('\\').next().unwrap_or(f);
@@ -1433,7 +1448,7 @@ impl Dock {
                 *chosen = Some(i);
             }
         }
-        let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)); // while choosing from a menu
+        let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }); // while choosing from a menu
         if over && !still && (moved || !self.keys) {
             let cursor = x - self.row_left();
             if (cursor - self.cursor).abs() > 0.4 {
@@ -1592,7 +1607,7 @@ impl Dock {
             }
         }
         // A menu doesn't take the keyboard, so without this Escape would go to the app behind it
-        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. });
+        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Tool { .. });
         if menu != self.escape {
             self.escape = menu;
             unsafe {
@@ -1864,6 +1879,7 @@ impl Dock {
                 desktop::power(*n);
             }
             Kind::Setting(n) => desktop::open(&crate::settings::path(*n)),
+            Kind::Tool(t) => self.open_tool(*t, i),
             Kind::Drive => desktop::open(&item.app.path),
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
@@ -1949,6 +1965,16 @@ impl Dock {
     }
 
     fn scroll(&mut self, by: isize) {
+        if let Popup::Tool { id, first, .. } = &mut self.popup {
+            match id {
+                Tool::Clipboard => {
+                    let last = self.tools.clips.items.len().saturating_sub(10);
+                    *first = (*first as isize + by * 3).clamp(0, last as isize) as usize;
+                }
+            }
+            self.dirty = true;
+            return;
+        }
         if matches!(self.popup, Popup::Start(_)) {
             return self.start_scrolled(by);
         }
@@ -2071,6 +2097,14 @@ impl Dock {
             return m;
         };
         match &item.kind {
+            Kind::Tool(Tool::Clipboard) => {
+                let mut m = vec![row("Open", Act::Activate(i.unwrap_or(0))), Row { checked: c.clipboard_paused, ..row("Pause", Act::Flip(|c| &mut c.clipboard_paused)) }];
+                if !self.tools.clips.items.is_empty() {
+                    m.push(row("Clear", Act::Tool(Action::ClearClips)));
+                }
+                m.extend([gap(), row("Remove from Dock", Act::Flip(|c| &mut c.clipboard))]);
+                m
+            }
             Kind::Bin => {
                 let mut m = vec![row("Open", Act::OpenBin)];
                 if self.bin_full {
@@ -2245,6 +2279,7 @@ impl Dock {
             Act::Notifications => taskbar::windows_key(Some(VK_N)),
             Act::OpenBin => desktop::open("shell:RecycleBinFolder"),
             Act::Update => self.updates.go(),
+            Act::Tool(a) => self.do_tool(a),
             Act::Empty => aside::empty_bin(),
             Act::OpenFolder(p) => desktop::open(&p),
             // Can take a while, and says it itself if it can't
@@ -2320,6 +2355,63 @@ impl Dock {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
             _ => {}
+        }
+    }
+
+    fn open_tool(&mut self, tool: Tool, i: usize) {
+        self.close_popup();
+        let along = self.middle(i);
+        self.popup = Popup::Tool { id: tool, along, chosen: 0, first: 0 };
+        self.dirty = true;
+    }
+
+    fn do_tool(&mut self, action: Action) {
+        match action {
+            Action::Clip(i) => {
+                if let Some(text) = self.tools.clips.items.get(i).cloned() {
+                    desktop::copy(self.hwnd, &text);
+                    self.tools.clips.seen = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+                    self.hide();
+                }
+            }
+            Action::RemoveClip(i) => {
+                self.tools.clips.remove(i);
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    *chosen = (*chosen).min(self.tools.clips.items.len().saturating_sub(1));
+                    *first = (*first).min(self.tools.clips.items.len().saturating_sub(10));
+                }
+                self.dirty = true;
+            }
+            Action::ClearClips => {
+                self.tools.clips.clear();
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    *chosen = 0;
+                    *first = 0;
+                }
+                self.dirty = true;
+            }
+            Action::PauseClips => {
+                self.config.clipboard_paused = !self.config.clipboard_paused;
+                self.changed();
+            }
+        }
+    }
+
+    /// Windows says when the clipboard changes
+    pub fn clipboard_changed(&mut self) {
+        let seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+        if seq == self.tools.clips.seen {
+            return;
+        }
+        self.tools.clips.seen = seq;
+        if !self.config.clipboard || self.config.clipboard_paused {
+            return;
+        }
+        if let Some(text) = crate::clips::capture(self.hwnd) {
+            self.tools.clips.add(text);
+            if matches!(self.popup, Popup::Tool { id: Tool::Clipboard, .. }) {
+                self.dirty = true;
+            }
         }
     }
 
@@ -2525,6 +2617,7 @@ impl Dock {
                 self.config.ignored.retain(|i| *i != p);
                 self.changed();
             }
+            Do::Tool(a) => self.do_tool(a),
             _ => {}
         }
         self.draw_panel();
@@ -2578,6 +2671,7 @@ impl Dock {
                 }
                 self.hide();
             }
+            Do::Tool(a) => self.do_tool(a),
             _ => {}
         }
         self.dirty = true;
@@ -2600,7 +2694,7 @@ impl Dock {
         if !self.hovering {
             self.hovered = Instant::now();
         }
-        let resting = self.hovering && self.hovered.elapsed() > Duration::from_millis(150) && !matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_));
+        let resting = self.hovering && self.hovered.elapsed() > Duration::from_millis(150) && !matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. });
         let want = self.config.type_over && (resting && !self.keys || self.keys && !self.focused);
         unsafe {
             if want && self.hook.is_none() {
@@ -2718,6 +2812,39 @@ impl Dock {
         if matches!(self.popup, Popup::Start(_)) {
             return self.start_key(k, shift);
         }
+        if let Popup::Tool { id, chosen, first, .. } = &mut self.popup {
+            match id {
+                Tool::Clipboard => {
+                    let n = self.tools.clips.items.len();
+                    let to = match k {
+                        VK_UP => chosen.checked_sub(1),
+                        VK_DOWN => Some((*chosen + 1).min(n.saturating_sub(1))),
+                        VK_RETURN => {
+                            let i = *chosen;
+                            if i < n {
+                                return self.do_tool(Action::Clip(i));
+                            }
+                            return;
+                        }
+                        VK_DELETE if *chosen < n => {
+                            let i = *chosen;
+                            return self.do_tool(Action::RemoveClip(i));
+                        }
+                        VK_ESCAPE => return self.close_popup(),
+                        _ => return,
+                    };
+                    if let Some(to) = to {
+                        *chosen = to;
+                        if to < *first {
+                            *first = to;
+                        } else if to >= *first + 10 {
+                            *first = to - 9;
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         match &mut self.popup {
             Popup::Stack { files, chosen, first, .. } => {
                 let n = files.len();
@@ -2796,7 +2923,7 @@ impl Dock {
 
     fn pressed(&mut self) {
         self.handled = false;
-        if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+        if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }) {
             return;
         }
         let at = self.laid(self.pointer);
@@ -2823,7 +2950,7 @@ impl Dock {
         } else if self.handled {
         } else if self.over_popup {
             self.click_popup();
-        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }) {
             if matches!(self.popup, Popup::Start(_)) { self.hide() } else { self.close_popup() }
         } else if let Some(i) = press.and_then(|p| p.0).filter(|i| self.hot() == Some(*i)) {
             self.activate(i, false);
@@ -2980,6 +3107,9 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
         WM_TIMER => {
             with(Dock::tick);
         }
+        WM_CLIPBOARDUPDATE => {
+            with(Dock::clipboard_changed);
+        }
         WM_LBUTTONDOWN => {
             let _ = unsafe { SetCapture(hwnd) };
             // It may have come here faster than the dock looks where it is
@@ -3014,7 +3144,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                     if let Some(i) = d.start_at_pointer() {
                         d.menu_from_start(i);
                     }
-                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }) {
                     d.close_popup();
                 } else {
                     d.open_menu(d.slot_at(d.laid(d.pointer).0 - d.row_left()));
@@ -3106,6 +3236,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                 crate::icons::wait_held(Duration::from_secs(3));
             });
             unsafe {
+                let _ = windows::Win32::System::DataExchange::RemoveClipboardFormatListener(hwnd);
                 let _ = RevokeDragDrop(hwnd);
                 PostQuitMessage(0);
             }
@@ -3233,6 +3364,7 @@ pub fn run() -> Result<()> {
         let _ = RegisterShellHookWindow(hwnd);
         let target: IDropTarget = crate::drop::Target.into();
         let _ = RegisterDragDrop(hwnd, &target);
+        let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
 
         // The Start menu can take seconds to read
         let (send, finding) = channel();
@@ -3383,6 +3515,7 @@ pub fn run() -> Result<()> {
             start_face: None,
             resting_on: None,
             updates: Updates::default(),
+            tools: Default::default(),
             escape: false,
             seen: (Default::default(), Instant::now()),
             restless: 0,
