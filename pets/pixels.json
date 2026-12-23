@@ -1,6 +1,5 @@
 {
     "signs": {"heart": {"color": "#ff5d7a", "rows": [".a.a.", "aaaaa", "aaaaa", ".aaa.", "..a.."]}, "note": {"color": "#8fd3ff", "rows": ["..aa.", "..a.a", "..a..", "aaa..", "aaa.."]}, "sleep": {"color": "#c9d6ff", "rows": ["aaaa.", "..a..", ".a...", "aaaa.", "....."]}},
-    "pets": {
     "cat": {
         "colors": {"a": "#f5a552", "h": "#ffc887", "d": "#cf7a30", "b": "#c0641f", "c": "#fff2df", "e": "#2a1c18", "p": "#ff8f9e"},
         "lift": [0, 1, 0, 1],
@@ -594,6 +593,5 @@
             ".daaaapaaaaapaa.",
             ".dddddddddddddd."
         ]
-    }
     }
 }

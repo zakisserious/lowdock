@@ -742,6 +742,14 @@ PanelWindow {
                     onPicked: to => panel.shell.set("petKind", to)
                 }
 
+                Choice {
+                    visible: panel.config.pet
+                    label: "Drawn"
+                    options: [["Smooth", false], ["Pixels", true]]
+                    now: panel.config.petPixels
+                    onPicked: to => panel.shell.set("petPixels", to)
+                }
+
                 Toggle {
                     label: "Weather on the dock"
                     note: "Rain, snow or sunlight, from the weather in Tools"

@@ -1521,6 +1521,7 @@ PanelWindow {
                 sourceComponent: Pet {
                     dock: win
                     kind: config.petKind
+                    pixels: config.petPixels
                     playing: root.player?.isPlaying ?? false
                     still: root.still.wanted
                     calm: root.light
