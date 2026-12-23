@@ -803,7 +803,9 @@ ShellRoot {
     // Signs for menu rows that are always the same. The icon theme may not have the first
     function signsOf(text: string): var {
         const t = (text ?? "").replace("\u2026", "").replace(/^Update to lowdock .*/, "Update");
-        return ({
+        // Breeze has other names for these, and fills in a coloured icon for the usual ones, which is a plain square in one colour
+        const breeze = desk.name === "plasma" && { "Colors": ["color-management-symbolic"] }[t] || [];
+        return [...breeze, ...(({
                 "Open": ["document-open-symbolic"],
                 "New Window": ["window-new-symbolic", "list-add-symbolic"],
                 "Add an App": ["list-add-symbolic"],
@@ -829,7 +831,7 @@ ShellRoot {
                 "Pause": ["media-playback-pause-symbolic"],
                 "Next": ["media-skip-forward-symbolic"],
                 "Previous": ["media-skip-backward-symbolic"]
-            })[t] ?? (/^Quit \(\d+ windows\)$/.test(t) ? ["window-close-symbolic", "application-exit-symbolic"] : []);
+            })[t] ?? (/^Quit \(\d+ windows\)$/.test(t) ? ["window-close-symbolic", "application-exit-symbolic"] : []))];
     }
 
     // Menu rows: { text, run, checked?, swatch? }, or {} for a divider. `run` returns true to keep the menu
@@ -842,7 +844,7 @@ ShellRoot {
         const place = e => known.includes(e.id) ? known.indexOf(e.id) : known.length;
         return all.sort((a, b) => place(a) - place(b)).slice(0, 3).map(e => ({
                     text: e.name,
-                    signs: ["utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-statistics-symbolic"],
+                    signs: [...(desk.name === "plasma" ? ["view-statistics-symbolic"] : []), "utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-statistics-symbolic"],
                     run: () => {
                         launch(e.id);
                         hide();
