@@ -11,6 +11,7 @@ Item {
     property string within: "" // the folder these are in
     property int across: 5
     property real tall: 90
+    property bool fixed: false // only to open them
 
     property string held: ""
     property string onto: "" // what it would go into a folder with
@@ -75,7 +76,7 @@ Item {
             app: modelData
             at: index
             within: pins.within
-            movable: true
+            movable: !pins.fixed
             cut: name.truncated ? name.text : ""
             opacity: held ? 0.3 : 1
             x: index % pins.across * width

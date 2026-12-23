@@ -28,6 +28,8 @@ ShellRoot {
     readonly property string version: "1.7.3"
     property bool settingsOpen: false
     property bool startOpen: false
+    property bool startThere: false // also while it goes back into its button
+    onStartOpenChanged: if (startOpen) startThere = true
     readonly property bool panelOpen: settingsOpen || startOpen
     readonly property var used: finder.used // app id -> times opened, for the Start menu
     property bool keys: false // being used from the keyboard, after `lowdock keys`
@@ -101,7 +103,7 @@ ShellRoot {
     Binding {
         target: root.desk
         property: "watching"
-        value: root.shown && config.glass && !root.light || !config.autoHide || config.showOnEmpty
+        value: root.shown && root.glassy || !config.autoHide || config.showOnEmpty
     }
 
     Binding {
@@ -429,13 +431,14 @@ ShellRoot {
     }
 
     readonly property bool light: effects.light
+    readonly property bool glassy: config.glass && !light
     readonly property bool shaders: Quickshell.env("QT_QUICK_BACKEND") !== "software"
 
     Effects {
         id: effects
 
         wanted: config.effects
-        moving: root.beat.active || win.sliding
+        moving: root.beat.active || win.slide > 0 && win.slide < 1
         busy: loginTimer.running
     }
 
@@ -1650,6 +1653,8 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool start: false // a button for the Start menu, before the apps
             property string startIcon: "dock" // or one of the others in Mark.qml, or the path of a picture
             property list<string> startPinned: [] // on its first page; those on the dock if there are none
+            property var startFolders: ({}) // the apps in each of its folders. "/Name" in startPinned is where one is
+            property bool startRecent: true // the files opened last, on its first page
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
             property bool visualizer: true // bars that move with the sound, in the preview of what plays it
@@ -1975,9 +1980,10 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     }
 
     LazyLoader {
-        active: root.startOpen
+        active: root.startThere
 
         Start {
+            open: root.startOpen
             shell: root
             config: config
             theme: theme
@@ -1985,6 +1991,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             screen: win.screen
             visible: true
             onDismissed: root.startOpen = false
+            onGone: if (!root.startOpen) root.startThere = false
         }
     }
 

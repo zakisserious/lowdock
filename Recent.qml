@@ -54,7 +54,7 @@ QtObject {
                             printf '%s\\t%s\\n' "$1" "$p"
                         fi
                         shift 2
-                    done`, "sh", String(recent.most), ...all.flatMap(f => [f.path, f.small])];
+                    done`, "sh", String(recent.most), ...[].concat(...all.map(f => [f.path, f.small]))];
                 looking.running = all.length > 0;
             }
         }

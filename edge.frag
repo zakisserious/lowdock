@@ -24,6 +24,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 drop;        // a drop that comes out of the dock: its middle, from that of the dock, and half its size
     float goo;        // how much they pull at each other, or 0 without one
     vec4 rim;         // the first colour of its rim, which has glow2 at the other end
+    vec2 room;        // from it to the edge of the window: at the sides and above, and below
     vec2 spot;        // where the pointer is, from the middle, and how much it shines
     float margin;     // space around the slab, for its shadow
 };
@@ -43,6 +44,14 @@ vec2 part(vec4 high, vec4 t)
 vec3 pure(vec4 c)
 {
     return c.rgb / max(c.a, 0.001);
+}
+
+// How much of its shadow is left at a place, as it has to be gone before the edge of the window. A shadow that is cut
+// off there shows as a black line on KDE
+float kept(vec2 p, vec2 halfSize, vec2 room)
+{
+    vec2 left = vec2(room.x - max(abs(p.x) - halfSize.x, -p.y - halfSize.y), room.y - (p.y - halfSize.y));
+    return clamp((min(left.x, left.y) - 2.5) / 5.0, 0.0, 1.0);
 }
 
 // Light that follows the pointer, and how much of it is here
@@ -111,7 +120,7 @@ void main()
     float shine = inside * smoothstep(-2.6, -1.6, d) * smoothstep(-0.6, -1.4, d) * mix(up * (1.0 - wet), 0.6, wet) * mix(0.14, 0.75, pale) * fill.a;
     colour = colour * (1.0 - shine) + vec4(shine);
     float far = clamp(1.0 - max(d, 0.0) / max(margin, 1.0), 0.0, 1.0);
-    colour.a += 0.26 * far * far * far * (1.0 - inside) * fill.a * (0.75 + 0.25 * level);
+    colour.a += 0.26 * far * far * far * (1.0 - inside) * fill.a * (0.75 + 0.25 * level) * kept(flat_, halfSize, room);
 
     // Light at the crest, fading into the dock and a little way out of it
     float crest = glow.a * up * (1.0 - wet) * (0.35 + 0.65 * clamp(high / max(peak, 1.0) * 1.6, 0.0, 1.0));

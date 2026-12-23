@@ -23,7 +23,7 @@ Item {
         id: plain
 
         anchors.fill: parent
-        visible: false
+        visible: GraphicsInfo.api === GraphicsInfo.Software // which has no shaders
         source: sign.path
         sourceSize: Qt.size(sign.width * 2, sign.height * 2)
         fillMode: Image.PreserveAspectFit

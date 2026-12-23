@@ -140,7 +140,7 @@ Scope {
 
                 width: win.width
                 height: win.height
-                visible: floater.config.glass
+                visible: floater.shell.glassy
 
                 Rectangle {
                     anchors.fill: parent
@@ -155,7 +155,7 @@ Scope {
                 Image {
                     anchors.fill: parent
                     asynchronous: true
-                    source: floater.config.glass ? floater.player?.trackArtUrl ?? "" : ""
+                    source: floater.shell.glassy ? floater.player?.trackArtUrl ?? "" : ""
                     sourceSize: Qt.size(128, 128)
                     fillMode: Image.PreserveAspectCrop
                 }
@@ -167,7 +167,7 @@ Scope {
                 width: behind.width
                 height: behind.height
                 visible: false
-                sourceItem: floater.config.glass ? behind : null
+                sourceItem: floater.shell.glassy ? behind : null
                 hideSource: true
                 mipmap: true
             }
@@ -180,8 +180,8 @@ Scope {
                 width: floater.size.width
                 height: floater.size.height
                 radius: 22
-                color: floater.config.glass ? "transparent" : Qt.alpha(floater.theme.raised, 0.97)
-                border.width: floater.config.glass ? 0 : 1
+                color: floater.shell.glassy ? "transparent" : Qt.alpha(floater.theme.raised, 0.97)
+                border.width: floater.shell.glassy ? 0 : 1
                 border.color: Qt.alpha(floater.theme.line, 0.6)
                 // Smaller when it would go into the dock
                 scale: floater.returning ? 0.7 : 1
@@ -191,7 +191,7 @@ Scope {
                 Behavior on opacity { NumberAnimation { duration: 150 } }
 
                 Glass {
-                    visible: floater.config.glass
+                    visible: floater.shell.glassy
                     backdrop: backdrop
                     picture: behind
                     tint: floater.theme.raised

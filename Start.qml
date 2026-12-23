@@ -6,7 +6,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
 
-// The Start menu: pinned apps, all of them by letter or by kind, a search, and the way out. Only there while it is open.
+// The Start menu: a first page, all apps by letter or by kind, a search, and the way out. Only there while it is open.
 PanelWindow {
     id: menu
 
@@ -15,13 +15,23 @@ PanelWindow {
     required property var theme
     required property var dock // the dock's window, which it opens beside
 
-    signal dismissed
+    property bool open: true // false while it goes back into the button
 
-    property string page: "pinned" // or "all", or one of the groups
+    signal dismissed
+    signal gone // back in the button
+
+    property string page: "home" // or "all", or one of the groups
+    property string folder: "" // the one that is open on the first page: "/" and its name
     property int chosen: 0 // in `order`
+    property int act: 0 // what to do with the best answer
+    property int footAt: -1 // on the row at the bottom, or -1 if the choice isn't there
+    property bool ways: false // the row with sleep and the like is out
+    property bool byKey: false // chosen with the arrow keys last
     property var dirs: [] // Documents, Downloads and Pictures
     property string sure: "" // asked for once; restarting and the like want a second click
     readonly property bool searching: field.text.trim() !== ""
+    readonly property bool calm: shell.light || shell.still.wanted
+    readonly property Item body: content
     readonly property int across: 5
 
     readonly property var groups: [
@@ -48,19 +58,154 @@ PanelWindow {
         return map;
     }
 
-    readonly property var pinned: (config.startPinned.length ? config.startPinned : config.pinned).filter(id => shell.entryFor(id))
+    readonly property var pinned: (config.startPinned.length ? config.startPinned : config.pinned).filter(id => id[0] === "/" ? inFolder(id).length : shell.entryFor(id))
+    readonly property var files: latest.item?.files ?? []
+    readonly property bool playing: (shell.player?.trackTitle ?? "") !== ""
+
+    LazyLoader {
+        id: latest
+
+        active: menu.config.startRecent
+
+        Recent { shell: menu.shell }
+    }
+
+    // ---- Colours that can be read on this theme ----
+
+    readonly property color strong: readable(theme.accent, 3.2)
+    readonly property color quiet: readable(theme.muted, 4.5)
+
+    function light(c: color): real {
+        const [r, g, b] = [c.r, c.g, c.b].map(v => v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    // The colour, with as much of the text's in it as it takes
+    function readable(c: color, least: real): color {
+        const under = light(theme.raised);
+        for (let mix = 0; mix < 1; mix += 0.1) {
+            const now = Qt.tint(c, Qt.alpha(theme.text, mix)), over = light(now);
+            if ((Math.max(under, over) + 0.05) / (Math.min(under, over) + 0.05) >= least)
+                return now;
+        }
+        return theme.text;
+    }
+
+    // ---- Folders ----
+
+    function inFolder(app: string): var {
+        return (config.startFolders[app.slice(1)] ?? []).filter(id => shell.entryFor(id));
+    }
+
+    function keep(list: var, folders: var): void {
+        shell.set("startFolders", folders);
+        shell.set("startPinned", list);
+    }
+
+    function setOrder(ids: var, within: string): void {
+        if (within)
+            keep(pinned, Object.assign({}, config.startFolders, { [within.slice(1)]: ids }));
+        else
+            keep(ids, config.startFolders);
+    }
+
+    // One app was dropped on another, or on a folder
+    function join(id: string, onto: string): void {
+        const folders = Object.assign({}, config.startFolders);
+        let to = onto;
+        if (onto[0] === "/") {
+            folders[onto.slice(1)] = [...inFolder(onto), id];
+        } else {
+            to = "/" + freeName(Object.keys(kinds).find(k => k !== "Other" && kinds[k].includes(onto) && kinds[k].includes(id)) ?? "Folder");
+            folders[to.slice(1)] = [onto, id];
+        }
+        keep(pinned.filter(i => i !== id).map(i => i === onto ? to : i), folders);
+    }
+
+    function freeName(name: string): string {
+        let free = name;
+        for (let i = 2; pinned.includes("/" + free); i++)
+            free = `${name} ${i}`;
+        return free;
+    }
+
+    // Out of its folder and beside it. One app left alone in there comes out too
+    function takeOut(id: string, within: string): void {
+        const folders = Object.assign({}, config.startFolders);
+        const left = inFolder(within).filter(i => i !== id);
+        if (left.length > 1)
+            folders[within.slice(1)] = left;
+        else
+            delete folders[within.slice(1)];
+        const list = [].concat(...pinned.map(i => i !== within ? [i] : left.length > 1 ? [i, id] : [...left, id]));
+        closeFolder();
+        keep(list, folders);
+    }
+
+    function rename(app: string, to: string): void {
+        const name = to.trim();
+        if (!name || "/" + name === app || !pinned.includes(app))
+            return;
+        const folders = Object.assign({}, config.startFolders), free = freeName(name), was = inFolder(app);
+        delete folders[app.slice(1)];
+        folders[free] = was;
+        const open = folder === app;
+        keep(pinned.map(i => i === app ? "/" + free : i), folders);
+        if (open)
+            folder = "/" + free;
+    }
+
+    function closeFolder(): void {
+        const at = pinned.indexOf(folder);
+        folder = "";
+        chosen = Math.max(0, at);
+        listen();
+    }
+
+    function listen(): void {
+        field.forceActiveFocus();
+    }
+
+    // What is being dragged follows the pointer
+    function carrying(app: string, x: real, y: real): void {
+        ghost.app = app;
+        ghost.x = x - ghost.width / 2;
+        ghost.y = y - ghost.height / 2;
+    }
 
     // What is used most from here and from the dock, then what is open
     readonly property var recommended: {
         const used = Object.keys(finder.used).filter(id => shell.entryFor(id)).sort((a, b) => finder.used[b] - finder.used[a]);
         const open = Object.keys(shell.windowsByApp).filter(id => shell.entryFor(id));
-        return [...new Set([...used, ...open])].filter(id => !pinned.includes(id)).slice(0, 6);
+        return [...new Set([...used, ...open])].filter(id => !pinned.includes(id)).slice(0, across);
     }
 
     // What the arrow keys go through, in the order it is on the page
-    readonly property var order: searching ? finder.results : page === "pinned" ? [...pinned, ...recommended] : page === "all" ? apps.map(e => e.id) : kinds[page] ?? []
+    readonly property var order: searching ? finder.results : folder ? inFolder(folder) : page === "home" ? [...pinned, ...recommended, ...files.map(f => "%" + f.path), ...playing ? ["&media"] : []] : page === "all" ? apps.map(e => e.id) : kinds[page] ?? []
 
-    onOrderChanged: chosen = 0
+    // The same by lines, for up and down
+    readonly property var lines: {
+        const by = (from, count, wide) => Array.from({ length: Math.ceil(count / wide) }, (_, i) => ({ from: from + i * wide, count: Math.min(wide, count - i * wide), wide }));
+        if (searching || page === "all" && !folder)
+            return by(0, order.length, 1);
+        if (folder)
+            return by(0, order.length, 4);
+        if (page !== "home")
+            return by(0, order.length, across);
+        const used = pinned.length, latest = used + recommended.length;
+        return [...by(0, used, across), ...by(used, recommended.length, across), ...by(latest, files.length, 2), ...playing ? by(latest + files.length, 1, 1) : []];
+    }
+
+    onOrderChanged: {
+        chosen = searching ? 0 : Math.max(0, Math.min(chosen, order.length - 1));
+        act = 0;
+    }
+    onSearchingChanged: {
+        folder = "";
+        chosen = 0;
+        footAt = -1;
+        ways = false;
+    }
     onPageChanged: {
         chosen = 0;
         sure = "";
@@ -73,25 +218,42 @@ PanelWindow {
     }
 
     function nameOf(id: string): string {
-        return id[0] === "!" ? finder.sayAction(id) : id[0] === "?" ? `Search the web for \u201c${id.slice(1)}\u201d` : id[0] === "=" ? id.slice(1) : shell.nameOf(id);
+        return id[0] === "/" ? id.slice(1) : id[0] === "!" ? finder.sayAction(id) : id[0] === "?" ? `Search the web for \u201c${id.slice(1)}\u201d` : id[0] === "=" ? id.slice(1) : shell.nameOf(id);
     }
 
     function noteOf(id: string): string {
         if (id[0] === "%")
             return id.split("/").slice(-2, -1)[0] ?? "";
         const window = searching ? finder.titled(id) : null;
-        return ({ "=": "Copy", "?": "", "!": "" })[id[0]] ?? window?.title ?? (shell.windowsByApp[id] ? "Open now" : page === "pinned" && finder.used[id] ? "Used often" : searching ? "App" : "");
+        return ({ "=": "Answer", "?": "Web", "!": "" })[id[0]] ?? window?.title ?? (shell.windowsByApp[id] ? "Open now" : searching ? "App" : "");
     }
 
-    function open(id: string): void {
+    function groupOf(id: string): string {
+        return ({ "=": "Answers", "?": "Web", "!": "Do", "%": "Files" })[id[0]] ?? "Apps";
+    }
+
+    function ago(when: real): string {
+        return latest.item?.ago(when) ?? "";
+    }
+
+    function open(id: string, fresh: bool): void {
         if (!id)
             return;
+        if (id[0] === "/") {
+            folder = id;
+            chosen = 0;
+            return;
+        }
+        if (id === "&media") {
+            shell.activate(id, false);
+            return;
+        }
         if (id[0] === "!") {
             if (finder.act(id))
                 dismissed();
             return;
         }
-        const window = searching && shell.entryFor(id) ? finder.titled(id) : null;
+        const window = searching && !fresh && shell.entryFor(id) ? finder.titled(id) : null;
         dismissed();
         if (window) {
             shell.focusWindow(window);
@@ -100,8 +262,34 @@ PanelWindow {
             shell.launch(id);
             shell.hide();
         } else {
-            shell.activate(id, false);
+            shell.activate(id, fresh);
         }
+    }
+
+    // What can be done with the best answer
+    readonly property var acts: {
+        const id = searching ? order[0] ?? "" : "";
+        const first = (text, signs) => ({ text, signs, run: () => menu.open(id, false) });
+        const go = ["go-next-symbolic", "arrow-right-symbolic"];
+        if (!id)
+            return [];
+        if (id[0] === "%")
+            return [first("Open", go), { text: "Show in its folder", signs: ["folder-open-symbolic", "folder-symbolic"], run: () => menu.open(id, true) }];
+        if (!shell.entryFor(id))
+            return [first(id[0] === "=" ? "Copy" : id[0] === "?" ? "Search" : "Do it", id[0] === "=" ? ["edit-copy-symbolic"] : go)];
+        const list = [first(finder.titled(id) || shell.windowsByApp[id] ? "Go to it" : "Open", go)];
+        if (shell.windowsByApp[id])
+            list[0].run = () => {
+                const window = finder.titled(id) ?? shell.windowsByApp[id][0];
+                menu.dismissed();
+                menu.shell.focusWindow(window);
+            }, list.push({ text: "New window", signs: ["window-new-symbolic", "list-add-symbolic"], run: () => menu.open(id, true) });
+        list.push({ text: pinned.includes(id) ? "Unpin from Start" : "Pin to Start", signs: ["view-pin-symbolic", "pin-symbolic", "starred-symbolic"], run: () => pin(id) });
+        return list;
+    }
+
+    function pin(id: string): void {
+        keep(pinned.includes(id) ? pinned.filter(p => p !== id) : [...pinned, id], config.startFolders);
     }
 
     function doIt(name: string): void {
@@ -115,59 +303,120 @@ PanelWindow {
         Quickshell.execDetached(a.run);
     }
 
+    function choose(at: int): void {
+        byKey = false;
+        footAt = -1;
+        chosen = at;
+    }
+
+    // Something became the choice. It is brought in view, but not from under the pointer
+    function arrived(item: Item): void {
+        if (byKey)
+            (folder ? inside.item : view.item)?.reveal?.(item);
+    }
+
+    function tell(item: Item, words: string): void {
+        tip.tell(item, words);
+    }
+
+    function hush(item: Item): void {
+        tip.done(item);
+    }
+
+    function openRows(app: string, within: string, at: point): void {
+        rows.at = at;
+        rows.within = within;
+        rows.app = rowsFor(app, within).length ? app : "";
+    }
+
     // The rows a click with the right button on an app gives, as the dock's menus have them
-    function rowsFor(id: string): var {
+    function rowsFor(id: string, within: string): var {
+        if (id[0] === "/")
+            return [
+                { text: "Open", run: () => menu.open(id, false) },
+                { text: "Rename", run: () => {
+                    menu.open(id, false);
+                    inside.item.rename();
+                } },
+                { text: "Take all out", run: () => {
+                    const folders = Object.assign({}, config.startFolders), all = inFolder(id), list = [].concat(...pinned.map(i => i === id ? all : [i]));
+                    delete folders[id.slice(1)];
+                    keep(list, folders);
+                } }
+            ];
+        if (id[0] === "%")
+            return [
+                { text: "Open", run: () => menu.open(id, false) },
+                { text: "Show in its folder", run: () => menu.open(id, true) }
+            ];
         const entry = shell.entryFor(id);
-        const flip = (key, list) => shell.set(key, list.includes(id) ? list.filter(p => p !== id) : [...list, id]);
+        if (!entry)
+            return [];
         return [
-            { text: "Open", run: () => menu.open(id) },
+            { text: "Open", run: () => menu.open(id, false) },
             ...entry.actions.map(a => ({
                         text: a.name,
                         run: () => {
-                            a.execute();
+                            menu.shell.execute(a);
                             menu.dismissed();
                             menu.shell.hide();
                         }
                     })),
             {},
-            { text: pinned.includes(id) ? "Unpin from Start" : "Pin to Start", run: () => flip("startPinned", pinned) },
+            within ? { text: "Take out of the folder", run: () => takeOut(id, within) } : { text: pinned.includes(id) ? "Unpin from Start" : "Pin to Start", run: () => pin(id) },
             { text: config.pinned.includes(id) ? "Remove from Dock" : "Keep in Dock", run: () => shell.togglePin(id) }
         ];
     }
 
-    function step(by: int): void {
-        chosen = Math.max(0, Math.min(order.length - 1, chosen + by));
+    // To the line above or below, at about the same place across
+    function move(by: int): void {
+        const at = lines.findIndex(l => chosen < l.from + l.count);
+        const from = lines[at], to = lines[at + by];
+        if (!to) {
+            if (by > 0)
+                footAt = foot.last;
+            return;
+        }
+        chosen = to.from + Math.min(to.count - 1, Math.floor((chosen - from.from + 0.5) / from.wide * to.wide));
     }
 
     function key(event: var): void {
         const k = event.key;
-        const grid = !searching && page !== "all";
-        // Below the pinned apps are the others, two to a row
-        const low = page === "pinned" && chosen >= pinned.length;
+        const grid = !searching && (page !== "all" || folder !== "");
         event.accepted = true;
+        byKey = true;
         if (k === Qt.Key_Escape)
-            rows.app ? rows.app = "" : searching ? field.text = "" : dismissed();
+            rows.app ? rows.app = "" : ways ? ways = false : searching ? field.text = "" : folder ? closeFolder() : dismissed();
+        else if (footAt >= 0 && (k === Qt.Key_Left || k === Qt.Key_Right))
+            footAt = Math.max(0, Math.min(foot.last, footAt + (k === Qt.Key_Right ? 1 : -1)));
+        else if (footAt >= 0 && k === Qt.Key_Up)
+            footAt = -1;
+        else if (footAt >= 0 && (k === Qt.Key_Return || k === Qt.Key_Enter))
+            foot.press(footAt);
         else if (k === Qt.Key_Down)
-            step(!grid ? 1 : low ? 2 : page === "pinned" && chosen + across >= pinned.length ? pinned.length - chosen : across);
+            footAt < 0 && move(1);
         else if (k === Qt.Key_Up)
-            step(!grid ? -1 : low ? (chosen - pinned.length < 2 ? pinned.length - 1 - chosen : -2) : -across);
+            move(-1);
         else if (k === Qt.Key_Return || k === Qt.Key_Enter)
-            open(order[chosen]);
+            searching && chosen === 0 ? acts[act]?.run() : open(order[chosen], (event.modifiers & Qt.ShiftModifier) !== 0);
         else if (k === Qt.Key_Tab || k === Qt.Key_Backtab) {
-            const all = ["pinned", "all", ...groups.map(g => g.name).filter(g => kinds[g])];
-            field.text = "";
-            page = all[(all.indexOf(page) + (k === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier) ? 1 : -1) + all.length) % all.length];
-        } else if (grid && k === Qt.Key_Left)
-            step(-1);
-        else if (grid && k === Qt.Key_Right)
-            step(1);
+            const by = k === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier) ? 1 : -1;
+            if (searching) {
+                chosen = 0;
+                act = (act + by + acts.length) % Math.max(1, acts.length);
+                return;
+            }
+            const all = ["home", "all", ...groups.map(g => g.name).filter(g => kinds[g])];
+            go(all[(all.indexOf(page) + by + all.length) % all.length]);
+        } else if (grid && (k === Qt.Key_Left || k === Qt.Key_Right))
+            chosen = Math.max(0, Math.min(order.length - 1, chosen + (k === Qt.Key_Right ? 1 : -1)));
         else
             event.accepted = false;
     }
 
     color: "transparent"
     implicitWidth: 714
-    implicitHeight: Math.min(596, (screen?.height ?? 1080) - 40)
+    implicitHeight: Math.min(690, (screen?.height ?? 1080) - 40)
     exclusionMode: ExclusionMode.Ignore
     // Over the dock's Start button, or beside a dock on the side
     readonly property var reserved: shell.reservedOn(screen)
@@ -180,12 +429,44 @@ PanelWindow {
     margins.right: config.position === "right" ? away : 0
     WlrLayershell.namespace: "quickshell-dock-start"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    mask: Region {
+        item: menu.open ? sheet : null
+    }
+
+    // ---- Out of the button, and back ----
+
+    readonly property bool out: open && ready
+    property real grown: 0
+    // Where the button is, in this window
+    readonly property point from: config.position === "bottom" ? Qt.point(Math.max(30, reserved[0] + dock.rowLeft + dock.cell / 2 - margins.left), height) : Qt.point(config.position === "left" ? 0 : width, height / 2)
+
+    onOutChanged: {
+        grow.stop();
+        if (calm) {
+            grown = out ? 1 : 0;
+            if (!open)
+                gone();
+            return;
+        }
+        grow.to = out ? 1 : 0;
+        grow.duration = out ? 260 : 150;
+        grow.easing.type = out ? Easing.OutQuint : Easing.InCubic;
+        grow.start();
+    }
+
+    NumberAnimation {
+        id: grow
+
+        target: menu
+        property: "grown"
+        onFinished: if (!menu.open) menu.gone()
+    }
 
     // The screen as it is before the menu shows, for the glass to bend. The menu waits for it, but not for long
-    property bool ready: !config.glass
+    property bool ready: !shell.glassy
 
-    Component.onCompleted: if (config.glass) shot.source = screen
+    Component.onCompleted: if (shell.glassy) shot.source = screen
 
     Timer {
         interval: 250
@@ -201,7 +482,7 @@ PanelWindow {
         y: menu.config.position === "bottom" ? menu.height + menu.margins.bottom - height : (menu.height - height) / 2
         width: menu.screen?.width ?? 0
         height: menu.screen?.height ?? 0
-        visible: menu.config.glass
+        visible: menu.shell.glassy
 
         Picture {
             id: shot
@@ -229,7 +510,7 @@ PanelWindow {
 
     // Clicking anywhere else closes it
     Grab {
-        active: menu.visible
+        active: menu.open
         onCleared: menu.dismissed()
     }
 
@@ -261,10 +542,24 @@ PanelWindow {
     Rectangle {
         id: sheet
 
-        readonly property bool glass: menu.config.glass && shot.hasContent
+        readonly property bool glass: menu.shell.glassy && shot.hasContent
 
-        anchors.fill: parent
-        opacity: menu.ready ? 1 : 0
+        // As tall as the first page needs, and the same for the others
+        property real tall: Math.min(menu.height, Math.max(side.y + side.height + foot.height + 14, 70 + homeTall + 10 + foot.height))
+        property real homeTall: 0
+        readonly property real full: menu.config.position === "bottom" ? menu.height - tall : (menu.height - tall) / 2
+
+        Behavior on tall {
+            enabled: menu.grown === 1 && !menu.calm
+
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        }
+
+        x: menu.from.x * (1 - menu.grown)
+        y: menu.from.y + (full - menu.from.y) * menu.grown
+        width: Math.max(1, menu.width * menu.grown)
+        height: Math.max(1, tall * menu.grown)
+        opacity: Math.min(1, menu.grown * 5)
         radius: 20
         color: glass ? "transparent" : Qt.alpha(menu.theme.raised, 0.98)
         border.width: glass ? 0 : 1
@@ -275,11 +570,22 @@ PanelWindow {
             visible: sheet.glass
             backdrop: backdrop
             picture: scene
-            watch: [menu.width, menu.height, scene.x, scene.y]
+            watch: [sheet.x, sheet.y, sheet.width, sheet.height, scene.x, scene.y]
             tint: menu.theme.raised
             tintAmount: 0.82
             blur: 18
+            room: Qt.vector2d(0, 0)
         }
+
+        // All that is on it stays where it will be, and shows once there is room for it
+        Item {
+        id: content
+
+        x: -sheet.x
+        y: sheet.full - sheet.y
+        width: menu.width
+        height: sheet.tall
+        opacity: Math.max(0, menu.grown * 2 - 1)
 
         // Anything not on something of its own
         MouseArea {
@@ -305,7 +611,7 @@ PanelWindow {
                 x: 14
                 anchors.verticalCenter: parent.verticalCenter
                 names: ["system-search-symbolic", "edit-find-symbolic"]
-                ink: menu.theme.muted
+                ink: menu.quiet
             }
 
             TextInput {
@@ -330,7 +636,7 @@ PanelWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 x: 44
                 text: "Search apps, files and the web"
-                color: menu.theme.muted
+                color: menu.quiet
                 font.pixelSize: 15
             }
         }
@@ -346,10 +652,10 @@ PanelWindow {
             spacing: 1
 
             PageRow {
-                name: "Pinned"
-                signs: ["view-pin-symbolic", "pin-symbolic", "starred-symbolic"]
-                current: !menu.searching && menu.page === "pinned"
-                onClicked: menu.go("pinned")
+                name: "Home"
+                signs: ["go-home-symbolic", "user-home-symbolic"]
+                current: !menu.searching && menu.page === "home"
+                onClicked: menu.go("home")
             }
 
             PageRow {
@@ -416,7 +722,19 @@ PanelWindow {
             y: 70
             width: parent.width - x - 14
             height: foot.y - y - 8
-            sourceComponent: menu.searching ? foundPage : menu.page === "pinned" ? pinnedPage : menu.page === "all" ? allPage : groupPage
+            sourceComponent: menu.searching ? foundPage : menu.page === "home" ? homePage : menu.page === "all" ? allPage : groupPage
+        }
+
+        Loader {
+            id: inside
+
+            anchors.fill: view
+            active: menu.folder !== ""
+
+            sourceComponent: StartFolder {
+                menu: menu
+                app: menu.folder
+            }
         }
 
         // ---- The person, and the way out ----
@@ -468,31 +786,44 @@ PanelWindow {
                 font.weight: Font.DemiBold
             }
 
+            readonly property var keys: menu.ways ? ["lock", "sleep", "logout", "restart", "off", "back"] : ["settings", "ways"]
+            readonly property int last: keys.length - 1
+
+            function press(at: int): void {
+                const key = keys[at];
+                if (key === "settings") {
+                    menu.dismissed();
+                    menu.shell.openSettings();
+                } else if (key === "ways" || key === "back") {
+                    menu.sure = "";
+                    menu.ways = key === "ways";
+                    if (menu.footAt >= 0)
+                        menu.footAt = menu.ways ? 0 : 1;
+                } else {
+                    menu.doIt(key);
+                }
+            }
+
             Row {
                 anchors.right: parent.right
                 anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
 
-                Way {
-                    name: "Dock settings"
-                    signs: ["preferences-system-symbolic", "emblem-system-symbolic", "configure-symbolic"]
-                    onClicked: {
-                        menu.dismissed();
-                        menu.shell.openSettings();
-                    }
-                }
-
                 Repeater {
-                    model: ["lock", "sleep", "logout", "restart", "off"]
+                    model: foot.keys
 
                     Way {
                         required property string modelData
+                        required property int index
+                        readonly property var does: finder.actions[modelData] ?? null
 
-                        name: finder.actions[modelData].name
-                        signs: [finder.actions[modelData].icon + "-symbolic", finder.actions[modelData].icon]
+                        name: does?.name ?? ({ settings: "Dock settings", ways: "Power", back: "Back" })[modelData]
+                        named: does !== null
+                        signs: does ? [does.icon + "-symbolic", does.icon] : ({ settings: ["preferences-system-symbolic", "emblem-system-symbolic", "configure-symbolic"], ways: ["system-shutdown-symbolic", "system-shutdown"], back: ["window-close-symbolic", "go-next-symbolic"] })[modelData]
                         asking: menu.sure === modelData
-                        onClicked: menu.doIt(modelData)
+                        on: menu.footAt === index
+                        onClicked: foot.press(index)
                     }
                 }
             }
@@ -504,6 +835,7 @@ PanelWindow {
             id: rows
 
             property string app: ""
+            property string within: ""
             property point at
 
             visible: app !== ""
@@ -524,7 +856,7 @@ PanelWindow {
                 width: parent.width - 12
 
                 Repeater {
-                    model: rows.app ? menu.rowsFor(rows.app) : []
+                    model: rows.app ? menu.rowsFor(rows.app, rows.within) : []
 
                     Rectangle {
                         id: row
@@ -590,7 +922,7 @@ PanelWindow {
             }
 
             property bool shown: false
-            readonly property point at: over ? over.mapToItem(sheet, over.width / 2, over.height) : Qt.point(0, 0)
+            readonly property point at: over ? over.mapToItem(content, over.width / 2, over.height) : Qt.point(0, 0)
 
             visible: shown && over !== null && !rows.visible
             x: Math.max(8, Math.min(parent.width - width - 8, at.x - width / 2))
@@ -618,10 +950,30 @@ PanelWindow {
                 onTriggered: tip.shown = true
             }
         }
+
+        // What is dragged
+        Item {
+            id: ghost
+
+            property string app: ""
+
+            visible: app !== ""
+            width: 48
+            height: 48
+
+            StartIcon {
+                size: 48
+                menu: menu
+                app: ghost.app[0] === "/" ? menu.inFolder(ghost.app)[0] ?? "" : ghost.app
+            }
+        }
+        }
     }
 
     function go(to: string): void {
         rows.app = "";
+        folder = "";
+        footAt = -1;
         field.text = "";
         page = to;
     }
@@ -629,85 +981,12 @@ PanelWindow {
     // ---- What is on each page ----
 
     Component {
-        id: pinnedPage
+        id: homePage
 
-        Flickable {
-            contentHeight: both.height
-            boundsBehavior: Flickable.StopAtBounds
-            clip: true
-
-            Column {
-                id: both
-
-                width: parent.width
-
-                Heading { text: "Pinned" }
-
-                Tiles { ids: menu.pinned }
-
-                Words {
-                    visible: !menu.pinned.length
-                    x: 8
-                    height: 50
-                    verticalAlignment: Text.AlignVCenter
-                    color: menu.theme.muted
-                    text: "Right-click an app to pin it here."
-                }
-
-                Heading {
-                    visible: menu.recommended.length > 0
-                    text: "Recommended"
-                }
-
-                Grid {
-                    id: pairs
-
-                    width: parent.width
-                    columns: 2
-
-                    Repeater {
-                        model: menu.recommended
-
-                        Spot {
-                            id: pair
-
-                            required property string modelData
-                            required property int index
-
-                            app: modelData
-                            at: menu.pinned.length + index
-                            width: pairs.width / 2
-                            height: 52
-                            cut: pairName.truncated
-
-                            Icon {
-                                x: 8
-                                anchors.verticalCenter: parent.verticalCenter
-                                size: 32
-                                app: pair.modelData
-                            }
-
-                            Words {
-                                id: pairName
-
-                                x: 52
-                                y: 9
-                                width: parent.width - 60
-                                elide: Text.ElideRight
-                                text: menu.nameOf(pair.modelData)
-                            }
-
-                            Words {
-                                x: 52
-                                y: 27
-                                color: menu.theme.muted
-                                font.pixelSize: 11
-                                text: menu.noteOf(pair.modelData)
-                            }
-                        }
-                    }
-                }
-            }
+        StartHome {
+            menu: menu
+            onTallChanged: sheet.homeTall = tall
+            Component.onCompleted: sheet.homeTall = tall
         }
     }
 
@@ -718,21 +997,30 @@ PanelWindow {
             id: groupView
 
             readonly property var ids: menu.kinds[menu.page] ?? []
-            readonly property real wanted: 36 + Math.floor(menu.chosen / menu.across) * 98
 
-            contentHeight: 36 + Math.ceil(ids.length / menu.across) * 98
+            function reveal(item: Item): void {
+                const y = item.mapToItem(contentItem, 0, 0).y;
+                contentY = Math.max(0, Math.min(y < 60 ? 0 : y, Math.max(contentY, y + item.height - height)));
+            }
+
+            contentHeight: 36 + group.height
             boundsBehavior: Flickable.StopAtBounds
             clip: true
-            onWantedChanged: contentY = Math.max(0, Math.min(wanted, Math.max(contentY, wanted + 98 - height)))
 
             Heading {
                 text: menu.page
                 note: `${groupView.ids.length} app${groupView.ids.length === 1 ? "" : "s"}`
             }
 
-            Tiles {
+            StartPins {
+                id: group
+
                 y: 36
+                width: parent.width
+                menu: menu
                 ids: groupView.ids
+                across: menu.across
+                fixed: true
             }
         }
     }
@@ -764,7 +1052,17 @@ PanelWindow {
                 highlightMoveDuration: 0
                 model: menu.apps.map(e => e.id)
 
-                delegate: Line {}
+                reuseItems: true
+
+                delegate: StartLine {
+                    required property string modelData
+                    required property int index
+
+                    width: ListView.view?.width ?? 0
+                    menu: menu
+                    app: modelData
+                    at: index
+                }
             }
 
             Column {
@@ -785,7 +1083,7 @@ PanelWindow {
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
-                        color: all.here === modelData ? menu.theme.accent : over.containsMouse ? menu.theme.text : menu.theme.muted
+                        color: all.here === modelData ? menu.strong : over.containsMouse ? menu.theme.text : menu.quiet
                         text: modelData
 
                         MouseArea {
@@ -804,35 +1102,7 @@ PanelWindow {
     Component {
         id: foundPage
 
-        ListView {
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            currentIndex: menu.chosen
-            highlightMoveDuration: 0
-            model: finder.results
-
-            delegate: Column {
-                id: result
-
-                required property string modelData
-                required property int index
-
-                width: ListView.view.width
-
-                Heading {
-                    visible: result.index < 2
-                    text: result.index ? "More" : "Best match"
-                }
-
-                Line {
-                    modelData: result.modelData
-                    index: result.index
-                    width: parent.width
-                    height: index ? 38 : 68
-                    size: index ? 24 : 40
-                }
-            }
-        }
+        StartFound { menu: menu }
     }
 
     // ---- Pieces ----
@@ -865,157 +1135,8 @@ PanelWindow {
             anchors.right: parent.right
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            color: menu.theme.muted
+            color: menu.quiet
             font.pixelSize: 11
-        }
-    }
-
-    component Icon: Image {
-        property string app
-        property real size: 40
-
-        width: size
-        height: size
-        asynchronous: true
-        sourceSize: Qt.size(size * 2, size * 2)
-        source: app[0] === "!" ? Quickshell.iconPath(finder.actionIcon(app), "preferences-system") : menu.shell.iconOf(app)
-        fillMode: Image.PreserveAspectFit
-        mipmap: true
-    }
-
-    // Something that opens an app. The pointer and the arrow keys share one choice
-    component Spot: Rectangle {
-        id: spot
-
-        property string app
-        property int at
-        property bool cut: false
-        readonly property bool on: menu.chosen === at
-
-        radius: 10
-        color: Qt.alpha(menu.theme.text, on ? 0.1 : 0)
-        border.width: on ? 1 : 0
-        border.color: Qt.alpha(menu.theme.text, 0.12)
-
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            // Not on entering, as a list that scrolls under a resting pointer would take the choice
-            onPositionChanged: menu.chosen = spot.at
-            onContainsMouseChanged: containsMouse && spot.cut ? tip.tell(spot, menu.nameOf(spot.app)) : tip.done(spot)
-            onClicked: mouse => {
-                if (mouse.button === Qt.LeftButton) {
-                    menu.open(spot.app);
-                } else if (menu.shell.entryFor(spot.app)) {
-                    rows.at = mapToItem(sheet, mouse.x, mouse.y);
-                    rows.app = spot.app;
-                }
-            }
-        }
-    }
-
-    component Tiles: Grid {
-        id: tiles
-
-        property var ids: []
-
-        width: parent?.width ?? 0
-        columns: menu.across
-
-        Repeater {
-            model: tiles.ids
-
-            Spot {
-                id: tile
-
-                required property string modelData
-                required property int index
-
-                app: modelData
-                at: index
-                width: tiles.width / menu.across
-                height: 98
-                cut: tileName.truncated
-
-                Icon {
-                    x: (parent.width - width) / 2
-                    y: 10
-                    app: tile.modelData
-                }
-
-                // Open now
-                Rectangle {
-                    visible: (menu.shell.windowsByApp[tile.modelData]?.length ?? 0) > 0
-                    x: (parent.width - width) / 2
-                    y: 53
-                    width: 14
-                    height: 3
-                    radius: 1.5
-                    color: menu.theme.accent
-                }
-
-                Words {
-                    id: tileName
-
-                    x: 4
-                    y: 60
-                    width: parent.width - 8
-                    height: 32
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    font.pixelSize: 12
-                    text: menu.nameOf(tile.modelData)
-                }
-            }
-        }
-    }
-
-    component Line: Spot {
-        id: line
-
-        required property string modelData
-        required property int index
-        property real size: 24
-
-        app: modelData
-        at: index
-        width: ListView.view?.width ?? 0
-        height: 38
-        cut: lineName.truncated
-
-        Icon {
-            x: 10
-            anchors.verticalCenter: parent.verticalCenter
-            size: line.size
-            app: line.modelData
-        }
-
-        Words {
-            id: lineName
-
-            x: line.size + 24
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - x - lineNote.width - 24
-            elide: Text.ElideRight
-            font.pixelSize: line.size > 30 ? 16 : 13
-            font.weight: line.size > 30 ? Font.DemiBold : Font.Normal
-            text: menu.nameOf(line.modelData)
-        }
-
-        Words {
-            id: lineNote
-
-            anchors.right: parent.right
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, 170)
-            elide: Text.ElideRight
-            color: menu.theme.muted
-            font.pixelSize: 11
-            text: menu.noteOf(line.modelData)
         }
     }
 
@@ -1031,7 +1152,19 @@ PanelWindow {
         width: parent?.width ?? 0
         height: 34
         radius: 8
-        color: current ? Qt.alpha(menu.theme.accent, 0.2) : Qt.alpha(menu.theme.text, pageMouse.containsMouse ? 0.08 : 0)
+        color: Qt.alpha(menu.theme.text, !current && pageMouse.containsMouse ? 0.08 : 0)
+
+        Rectangle {
+            anchors.fill: parent
+            visible: pageRow.current
+            radius: parent.radius
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+
+                GradientStop { position: 0; color: Qt.alpha(menu.theme.accent, 0.28) }
+                GradientStop { position: 1; color: Qt.alpha(menu.theme.accent2, 0.12) }
+            }
+        }
 
         Rectangle {
             visible: pageRow.current
@@ -1039,14 +1172,14 @@ PanelWindow {
             width: 3
             height: 16
             radius: 1.5
-            color: menu.theme.accent
+            color: menu.strong
         }
 
         Sign {
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             names: pageRow.signs
-            ink: pageRow.current ? menu.theme.accent : menu.theme.text
+            ink: pageRow.current ? menu.strong : menu.theme.text
         }
 
         Words {
@@ -1071,19 +1204,31 @@ PanelWindow {
         property string name
         property var signs: []
         property bool asking: false
+        property bool named: false
+        property bool on: false // chosen with the keys
 
         signal clicked
 
-        width: asking ? sureText.implicitWidth + 24 : 36
+        width: asking ? sureText.implicitWidth + 24 : named ? wayName.implicitWidth + 44 : 36
         height: 34
         radius: asking ? 17 : 8
-        color: asking ? menu.theme.badge : Qt.alpha(menu.theme.text, wayMouse.containsMouse ? 0.12 : 0)
+        color: asking ? menu.theme.badge : Qt.alpha(menu.theme.text, on || wayMouse.containsMouse ? 0.12 : 0)
 
         Sign {
             visible: !way.asking
-            anchors.centerIn: parent
+            x: 10
+            anchors.verticalCenter: parent.verticalCenter
             names: way.signs
             ink: menu.theme.text
+        }
+
+        Words {
+            id: wayName
+
+            visible: way.named && !way.asking
+            x: 33
+            anchors.verticalCenter: parent.verticalCenter
+            text: way.name
         }
 
         Words {
@@ -1102,7 +1247,7 @@ PanelWindow {
             anchors.fill: parent
             hoverEnabled: true
             onContainsMouseChanged: {
-                if (containsMouse) {
+                if (containsMouse && !way.named) {
                     tip.tell(way, way.name);
                 } else {
                     tip.done(way);

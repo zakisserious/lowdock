@@ -24,6 +24,7 @@ ShaderEffect {
     property vector4d drop: Qt.vector4d(0, 0, 0, 0)
     property real goo: 0
     property color rim: "transparent"
+    property vector2d room: Qt.vector2d(1000, 1000) // from it to the edge of its window: at the sides and above, and below
     property vector2d spot: Qt.vector2d(0, 0) // where the pointer is, from the middle, and its light
 
     readonly property real margin: 22

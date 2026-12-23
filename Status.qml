@@ -167,13 +167,13 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
     // As for the dock: a picture of the screen without it, taken together with the dock's own, and the
     // windows behind it as they are now.
 
-    readonly property bool glass: config.glass && shot.hasContent
+    readonly property bool glass: shell.glassy && shot.hasContent
     readonly property Item picture: scene
     readonly property var behind: backdrop
     property bool shooting: false
 
     function shoot(): void {
-        if (!config.glass)
+        if (!shell.glassy)
             return;
         shooting = true;
         shot.source = null;
@@ -225,7 +225,7 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
         y: bar.height - height
         width: bar.screen?.width ?? 0
         height: bar.screen?.height ?? 0
-        visible: bar.config.glass
+        visible: bar.shell.glassy
 
         Picture {
             id: shot
@@ -287,7 +287,7 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
         height: scene.height
         textureSize: Qt.size(Math.max(1, width / 2), Math.max(1, height / 2))
         visible: false
-        sourceItem: bar.config.glass ? scene : null
+        sourceItem: bar.shell.glassy ? scene : null
         hideSource: true
         mipmap: true
     }
@@ -311,7 +311,7 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
             height: Math.max(48, Math.min(68, bar.dock.pillHeight)) // as high as the dock, so that they are a pair
             radius: 22
             tint: bar.theme.surface
-            solid: bar.config.glass ? 0.8 : bar.theme.alpha
+            solid: bar.config.glass ? 0.9 : bar.theme.alpha
             tintAmount: bar.config.opacity ?? 0.3
             blur: 7
 
@@ -833,6 +833,7 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
         border.color: Qt.alpha(bar.theme.text, 0.13)
 
         Glass {
+            room: Qt.vector2d(Math.min(slab.x, slab.parent.width - slab.x - slab.width), slab.parent.height - slab.y - slab.height)
             visible: bar.glass
             backdrop: bar.behind
             picture: bar.picture

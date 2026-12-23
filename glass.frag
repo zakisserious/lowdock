@@ -32,6 +32,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 drop;        // a drop that comes out of the dock: its middle, from that of the dock, and half its size
     float goo;        // how much they pull at each other, or 0 without one
     vec4 rim;         // the first colour of its rim, which has glow2 at the other end
+    vec2 room;        // from it to the edge of the window: at the sides and above, and below
     vec2 spot;        // where the pointer is, from the middle, and how much it shines
 };
 
@@ -63,6 +64,14 @@ vec2 part(vec4 high, vec4 t)
 vec3 pure(vec4 c)
 {
     return c.rgb / max(c.a, 0.001);
+}
+
+// How much of its shadow is left at a place, as it has to be gone before the edge of the window. A shadow that is cut
+// off there shows as a black line on KDE
+float kept(vec2 p, vec2 halfSize, vec2 room)
+{
+    vec2 left = vec2(room.x - max(abs(p.x) - halfSize.x, -p.y - halfSize.y), room.y - (p.y - halfSize.y));
+    return clamp((min(left.x, left.y) - 2.5) / 5.0, 0.0, 1.0);
 }
 
 // Light that follows the pointer, and how much of it is here
@@ -150,7 +159,7 @@ void main()
     float lamp = shone(flat_, halfSize.y);
     colour = mix(colour, edged, min(1.0, rim.a * 0.35 * smoothstep(-2.6, -1.0, d) + lamp * (0.16 + 0.6 * smoothstep(-2.6, -1.0, d))));
     float far = max(d - 1.0, 0.0) / max(margin, 1.0);
-    float shadow = 0.30 * pow(max(0.0, 1.0 - far), 3.0) * (1.0 - inside);
+    float shadow = 0.30 * pow(max(0.0, 1.0 - far), 3.0) * (1.0 - inside) * kept(flat_, halfSize, room);
     float halo = crest * (1.0 - inside) * 0.42 * exp(-max(d, 0.0) / 3.0);
     fragColor = vec4(clamp(colour, 0.0, 1.0) * inside + light * halo, inside + max(shadow, halo)) * qt_Opacity;
 }

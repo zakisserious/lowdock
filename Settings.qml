@@ -247,6 +247,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Show recent files on the Start menu"
+                    on: panel.config.startRecent
+                    onToggled: panel.shell.set("startRecent", !on)
+                }
+
+                Toggle {
                     label: "Show the search button"
                     on: panel.config.search
                     onToggled: panel.shell.set("search", !on)

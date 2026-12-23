@@ -51,7 +51,7 @@ PanelWindow {
     function arrive(): void {
         shoot();
         settleShot.restart();
-        if (config.glass)
+        if (root.glassy)
             root.desk.refresh();
     }
 
@@ -69,14 +69,14 @@ PanelWindow {
 
     // Liquid glass bends a picture of the screen taken just before the dock slides in. The dock
     // waits for it, but not for long.
-    readonly property bool glass: config.glass && shot.hasContent
+    readonly property bool glass: root.glassy && shot.hasContent
     property bool shooting: false
 
     // Whether windows are kept off it, as a bar does. Otherwise it floats over them.
     readonly property bool reserves: !config.autoHide && config.makeRoom
 
     function shoot(): void {
-        if (!config.glass)
+        if (!root.glassy)
             return;
         shooting = true;
         shot.source = null;
@@ -148,7 +148,7 @@ PanelWindow {
     property bool aboveShooting: false
 
     onEngagedChanged: {
-        if (!engaged || !win.reserves || !config.glass)
+        if (!engaged || !win.reserves || !root.glassy)
             return;
         aboveShooting = true;
         aboveShot.source = null;
@@ -241,7 +241,7 @@ PanelWindow {
         // Space other bars reserve on the dock's edge; an always-shown dock sits inside it
         readonly property real beyond: !win.reserves ? 0 : reserved[win.edge] - win.exclusiveZone
 
-        visible: config.glass
+        visible: root.glassy
         // Lined up with the screen
         x: config.position === "left" ? -beyond : config.position === "right" ? win.width - width + beyond : -reserved[0]
         y: win.sideways ? -reserved[1] : win.height - height + beyond
@@ -331,7 +331,7 @@ PanelWindow {
         width: scene.width
         height: scene.height
         visible: false
-        sourceItem: config.glass && win.visible ? scene : null
+        sourceItem: root.glassy && win.visible ? scene : null
         hideSource: true
         mipmap: true
     }
@@ -1026,7 +1026,7 @@ PanelWindow {
                 y: parent.height - win.margin - height
                 width: win.geometry.width + win.pad * 2
                 height: win.pillHeight
-                readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
+                readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.9 : theme.alpha)
                 readonly property color line: Qt.alpha(theme.text, 0.13)
                 readonly property matrix4x4 waves: Qt.matrix4x4(...win.wave.map((_, i) => win.wave[i % 4 * 4 + (i >> 2)])) // by columns
                 readonly property color glow: Qt.alpha(theme.glow, win.dancing * (0.3 + 0.7 * win.root.beat.glow))
@@ -1038,6 +1038,7 @@ PanelWindow {
                 readonly property color rim: Qt.alpha(theme.accent, 0.5)
                 property real lamp: win.mag
                 readonly property vector2d spot: Qt.vector2d(win.rowLeft + win.cursor - x - width / 2, lamp)
+                readonly property vector2d room: Qt.vector2d(1000, win.margin + (win.slide - 1) * (win.pillHeight + win.margin + 2))
                 readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software
 
                 radius: Math.min(28, height * 0.38)
@@ -1055,6 +1056,7 @@ PanelWindow {
                     readonly property real goo: pill.goo
                     readonly property color rim: pill.rim
                     readonly property vector2d spot: pill.spot
+                    readonly property vector2d room: pill.room
                     readonly property real peak: win.leap * 1.25
                     readonly property color glow2: theme.glow2
                     readonly property size size: Qt.size(width, height)
@@ -1086,6 +1088,7 @@ PanelWindow {
                     goo: pill.goo
                     rim: pill.rim
                     spot: pill.spot
+                    room: pill.room
                     peak: win.leap * 1.25
                     glow2: theme.glow2
                     waves: pill.waves
