@@ -61,6 +61,10 @@ pub struct Config {
     pub dance_icons: bool,
     /// Icons spring when clicked, and make room when one is dragged
     pub lively: bool,
+    /// A small one that walks, naps and dances on the dock's upper edge
+    pub pet: bool,
+    /// "cat", "dog", "bunny", "penguin", "duck" or "slime"
+    pub pet_kind: String,
     /// Tells about songs, calls, downloads and the like on a drop that comes out of the dock
     pub live: bool,
     /// Also about the volume when something else changes it
@@ -152,6 +156,8 @@ impl Default for Config {
             dance: false,
             dance_icons: true,
             lively: true,
+            pet: false,
+            pet_kind: "cat".into(),
             live: true,
             live_volume: false,
             music_colors: false,

@@ -99,6 +99,15 @@ that opens on what's playing, line by line as they are sung. When you open that 
 title, an artist and a length of 30 seconds to 20 minutes it doesn't ask. The words of the last twelve songs are kept in memory
 and never written to the disk.
 
+**Keep lyrics on the dock** (`lyricsDrop`) shows them there without the player open, each word lit as it is sung. The dock gets
+longer for them on its left end, its right end or both, or they are on a drop above it (`lyricsSide`: `left`, `right`, `both`
+or `above`). Click them for the player. When each word is sung is a guess from how long the line is.
+
+### A pet
+
+**A little pet** in the settings (`pet`, off to begin with) walks along the dock's upper edge, naps, and hops while music plays.
+There are six (`petKind`): `cat`, `dog`, `bunny`, `penguin`, `duck` and `slime`. While it naps it costs nothing.
+
 ### File shelf
 
 **Show the file shelf** in the settings (`shelf` in `dock.json`, off to begin with) puts a shelf on the dock. Drop files on
@@ -132,6 +141,15 @@ dock. Click it for a minute of the processor and how much memory is in use. Noth
 Every set of colours has a second accent (`accent2` in `colors` and `colors.json`), for the light at both ends of the dock's
 edge while it dances. If you don't give one, it is a little further round the colour wheel than `accent`. While music plays that
 light has the colours of its cover; **Take colors from the music** gives those to all of the dock.
+
+**Day and night** (`dayNight`) keeps one set of colours for when Windows is light and one for when it is dark (`dayColors` and
+`nightColors`). What you choose is for the one it is now.
+
+### Sharing your settings
+
+**Export** and **Import** in the settings, or `lowdock export FILE` and `lowdock import FILE`, save how your dock looks and works
+as a file, which also works between Windows and Linux. Your apps, folders, files and town are not in it. Importing keeps a copy
+of what you had in `dock.json.bak`.
 
 ### Websites and Windows' settings
 

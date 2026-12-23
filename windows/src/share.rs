@@ -51,6 +51,7 @@ pub fn import(c: &Config, text: &str) -> Result<(Config, usize), String> {
             "position" => one(&["bottom", "left", "right"]),
             "lyricsSide" => one(&["left", "right", "both", "above"]),
             "effects" => one(&["auto", "full", "light"]),
+            "petKind" => one(&["cat", "dog", "bunny", "penguin", "duck", "slime"]),
             "startIcon" => one(SHAPES),
             "iconSize" => within(28.0, 96.0),
             "magnification" => within(1.0, 3.0),

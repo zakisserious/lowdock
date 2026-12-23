@@ -63,6 +63,7 @@ pub enum Do {
     DockMode(u8),
     DayNight,
     LyricsSide(&'static str),
+    PetKind(&'static str),
     /// The settings to a file, or from one
     Share(bool),
     /// An app kept in a folder
@@ -339,6 +340,7 @@ impl Dock {
             self.draw_item(c, i, item, &g, foot, hot, &t);
         }
         self.draw_wings(c, &pill, &t);
+        self.draw_pet(c, &pill);
         self.draw_drop(c, &t);
 
         let popup = !matches!(self.popup, Popup::None);
@@ -1562,6 +1564,13 @@ impl Dock {
                 toggle!("Start with Windows", self.at_login, true, Do::Login);
                 toggle!("Say when there is a newer version", cf.updates, true, Do::Flip(|c| &mut c.updates));
                 toggle!("Icons spring when clicked", cf.lively, true, Do::Flip(|c| &mut c.lively));
+                toggle!("A little pet that dances to your music", cf.pet, true, Do::Flip(|c| &mut c.pet));
+                if cf.pet {
+                    for (i, (name, key)) in crate::dock::pet::KINDS.into_iter().enumerate() {
+                        button!(Rect { y: y + (i / 3) as f32 * 34.0 * s, ..third(i % 3) }, name, cf.pet_kind == key, Do::PetKind(key));
+                    }
+                    y += 72.0 * s;
+                }
                 heading!("Share your settings");
                 for (i, name) in ["Export\u{2026}", "Import\u{2026}"].into_iter().enumerate() {
                     button!(Rect { y, ..third(i) }, name, false, Do::Share(i == 0));

@@ -3,6 +3,8 @@
 //! It is laid out as if at the bottom, `x` along the screen's edge and `y` towards it. On the left or
 //! right, `to_window` turns that onto its side.
 
+#[path = "pet.rs"]
+pub mod pet;
 #[path = "start.rs"]
 pub mod start;
 #[path = "sung.rs"]
@@ -335,6 +337,7 @@ pub struct Dock {
     music: Option<crate::wave::Wave>,
     pub told: told::Told,
     pub sung: sung::Sung,
+    pub pet: pet::Pet,
     /// The icon that was clicked last, and when
     pub sprung: Option<(String, Instant)>,
     pub scale: f32,
@@ -1878,6 +1881,7 @@ impl Dock {
 
         self.follow_music(step);
         self.follow_words(step);
+        self.follow_pet();
         self.follow_live(step);
         self.dirty |= self.squash_now();
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
@@ -3125,6 +3129,10 @@ impl Dock {
                 self.config.flip_day_night(self.raw_theme.0);
                 self.changed();
             }
+            Do::PetKind(kind) => {
+                self.config.pet_kind = kind.into();
+                self.changed();
+            }
             Do::LyricsSide(side) => {
                 self.config.lyrics_side = side.into();
                 self.changed();
@@ -4116,6 +4124,7 @@ pub fn run() -> Result<()> {
             music: None,
             told: told::Told::new(),
             sung: Default::default(),
+            pet: Default::default(),
             sprung: None,
             scale: 1.0,
             screen: RECT::default(),
