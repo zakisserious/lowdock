@@ -235,7 +235,7 @@ Expect "the taskbar is back at the end" (Taskbar-Shown)
 # Used as a person would: hiding switched from the menu, the edge chosen in the settings while it runs, and
 # apps clicked with a maximised window behind. Also with many apps, and as on a screen set to 150%.
 function Box {
-    $l = Get-Content "$env:APPDATA/lowdock/log.txt" | Select-Object -Last 1
+    $l = Get-Content "$env:APPDATA/lowdock/log.txt" | Where-Object { $_ -notmatch "^slow: " } | Select-Object -Last 1
     if ($l -notmatch 'dock (\d+)x(\d+) at (-?\d+),(-?\d+), icons (\d+)') { throw "no log: $l" }
     [pscustomobject]@{ W = [int]$Matches[1]; H = [int]$Matches[2]; X = [int]$Matches[3]; Y = [int]$Matches[4]; Icon = [int]$Matches[5]; Line = $l }
 }
@@ -308,6 +308,7 @@ foreach ($s in 1.0, 1.5) {
     "use: $((Box).Line)"
     Get-Process notepad, regedit -ErrorAction SilentlyContinue | Stop-Process; Stop-Process $dock; Wait-A 1.5
 }
+Get-Content "$env:APPDATA/lowdock/log.txt" | Where-Object { $_ -match "^slow: " } | ForEach-Object { "waited: $_" }
 Copy-Item "$env:APPDATA/lowdock/log.txt" "$pwd/use-log.png" # so that it is kept with the pictures
 Remove-Item Env:LOWDOCK_SCALE
 
