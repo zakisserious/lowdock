@@ -10,8 +10,15 @@ Item {
     property bool current: false
     property bool showBars: false
     property var node: null // its sound
+    property var lyrics: null
+    property bool movable: false // can be pulled away
+    property real beside: 0 // left free at the right of the title
+    property int every: 500 // how often it looks how far the song is
+    readonly property bool sings: lyrics?.room ?? false
 
     signal raised
+    signal pulled(at: point, from: point) // where the pointer is on the window, and what place of the card it has
+    signal dropped
 
     function time(s: real): string {
         const n = Math.max(0, Math.floor(s));
@@ -19,7 +26,7 @@ Item {
     }
 
     width: 330
-    height: 104
+    height: sings ? 142 : 104
     visible: opacity > 0
     opacity: current ? 1 : 0
 
@@ -27,11 +34,29 @@ Item {
 
     // Players say where they are only when asked
     Timer {
-        interval: 500
+        interval: card.every
         repeat: true
         triggeredOnStart: true
         running: card.current && (card.player?.isPlaying ?? false)
         onTriggered: card.player?.positionChanged()
+    }
+
+    // What it is on has to stay from the press on, or the pointer would be lost
+    readonly property bool pressed: press.active || seek.pressed
+
+    PointHandler {
+        id: press
+
+        enabled: card.movable
+    }
+
+    DragHandler {
+        enabled: card.movable && !seek.pressed
+        target: null
+        dragThreshold: 16
+        grabPermissions: PointerHandler.CanTakeOverFromAnything
+        onCentroidChanged: if (active) card.pulled(centroid.scenePosition, centroid.pressPosition)
+        onActiveChanged: if (!active) card.dropped()
     }
 
     ClippingRectangle {
@@ -70,7 +95,7 @@ Item {
         spacing: 1
 
         Text {
-            width: parent.width
+            width: parent.width - card.beside
             text: card.player?.trackTitle || card.player?.identity || ""
             textFormat: Text.PlainText
             elide: Text.ElideRight
@@ -111,7 +136,8 @@ Item {
 
     Item {
         readonly property real length: card.player?.lengthSupported ? card.player.length : 0
-        readonly property real done: length > 0 ? Math.max(0, Math.min(1, (card.player?.position ?? 0) / length)) : 0
+        readonly property real at: Math.max(0, Math.min(1, seek.mouseX / width)) // where it is dragged to
+        readonly property real done: seek.pressed ? at : length > 0 ? Math.max(0, Math.min(1, (card.player?.position ?? 0) / length)) : 0
 
         id: bar
 
@@ -138,7 +164,7 @@ Item {
 
         Text {
             y: 9
-            text: card.time(card.player?.position ?? 0)
+            text: card.time(seek.pressed ? bar.length * bar.at : card.player?.position ?? 0)
             color: card.theme.muted
             font.family: "Rubik"
             font.pixelSize: 10
@@ -154,11 +180,28 @@ Item {
         }
 
         MouseArea {
+            id: seek
+
             anchors.fill: parent
             enabled: card.player?.canSeek ?? false
-            onClicked: mouse => {
-                card.player.position = bar.length * Math.max(0, Math.min(1, mouse.x / width));
-            }
+            preventStealing: true
+            onReleased: card.player.position = bar.length * bar.at
+        }
+    }
+
+    // The line that is sung, below it all
+    Loader {
+        active: card.lyrics !== null
+        x: 12
+        y: 100
+        width: parent.width - 24
+        height: 36
+
+        sourceComponent: LyricLine {
+            visible: card.sings
+            lyrics: card.lyrics
+            theme: card.theme
+            on: card.current
         }
     }
 }

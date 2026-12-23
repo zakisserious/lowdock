@@ -10,13 +10,17 @@ Scope {
     id: beat
 
     required property bool active
+    property bool light: false // half as often
 
     readonly property int count: 8 // parts of the sound, from low to high
     readonly property int places: 16 // along the edge
     property var levels: Array(places).fill(0) // how high the edge is there; about 0 to 1
     property real glow: 0 // 0 to 1, bright at a beat
     property bool plain: false // there is no cava
+    property int failed: 0 // times it ended by itself
     property real loud: 0
+    property var poked: null // the dock whose edge was pushed at, by a click, until that has settled
+    property real pokedFor: 0
 
     // What it is moved by
     property var heard: Array(count).fill(0)
@@ -62,10 +66,27 @@ Scope {
         glow *= Math.exp(-time * 5);
     }
 
+    // A push at one place of a dock's edge, from 0 to 1. It dips there and a small ripple runs along. With the
+    // music it joins in, and without it is over in under 300 ms.
+    function poke(dock: var, part: real): void {
+        if (!active) {
+            levels = Array(places).fill(0);
+            speeds = levels;
+            heard = Array(count).fill(0);
+            glow = 0;
+            pokedFor = 0;
+            poked = dock;
+        }
+        const at = part * 17 - 1;
+        speeds = speeds.map((v, i) => v - 30 * Math.exp(-(((i - at) / 1.4) ** 2)) + 13 * Math.exp(-(((i - at) / 3) ** 2)));
+    }
+
     // Left as it is when it stops: the dock settles by itself
     onActiveChanged: {
         if (!active)
             return;
+        poked = null;
+        failed = 0;
         levels = Array(places).fill(0);
         speeds = levels;
         heard = Array(count).fill(0);
@@ -76,26 +97,62 @@ Scope {
     FrameAnimation {
         property real gone: 0
 
-        running: beat.active
+        running: beat.active && !beat.light || beat.poked !== null
         onTriggered: {
             gone += frameTime;
             if (gone < 0.0155) // 60 times a second is plenty on a faster screen
                 return;
-            beat.move(Math.min(0.05, gone));
+            const time = Math.min(0.05, gone);
             gone = 0;
+            if (beat.active) {
+                beat.move(time);
+                return;
+            }
+            beat.pokedFor += time;
+            beat.move(time * 1.5); // quicker than to music
+            if (beat.pokedFor < 0.28) {
+                const left = 1 - (beat.pokedFor / 0.28) ** 3;
+                beat.levels = beat.levels.map(v => v * left);
+            } else {
+                beat.levels = Array(beat.places).fill(0);
+                beat.poked = null;
+            }
         }
     }
 
+    // A running FrameAnimation has every window drawn on each frame of the screen, and this only what moved
+    Timer {
+        property real last: 0
+
+        interval: 33
+        repeat: true
+        running: beat.active && beat.light
+        onRunningChanged: last = Date.now()
+        onTriggered: {
+            const now = Date.now();
+            beat.move(Math.max(0.01, Math.min(0.05, (now - last) / 1000)));
+            last = now;
+        }
+    }
+
+    Timer {
+        id: again
+
+        interval: 200 * (1 + beat.failed)
+    }
+
     Process {
-        running: beat.active && !beat.plain
+        running: beat.active && !beat.plain && !again.running
         command: ["sh", "-c", `command -v cava >/dev/null && [ -d "$XDG_RUNTIME_DIR" ] || exit 9
 f=$XDG_RUNTIME_DIR/lowdock-beat
-printf '%s\n' '[general]' 'framerate=60' 'bars=${beat.count}' 'lower_cutoff_freq=40' 'higher_cutoff_freq=10000' '[smoothing]' 'noise_reduction=35' '[output]' 'method=raw' 'channels=mono' 'raw_target=/dev/stdout' 'data_format=ascii' 'ascii_max_range=1000' >"$f" || exit 9
+printf '%s\n' '[general]' 'framerate=${beat.light ? 30 : 60}' 'bars=${beat.count}' 'lower_cutoff_freq=40' 'higher_cutoff_freq=10000' '[smoothing]' 'noise_reduction=35' '[output]' 'method=raw' 'channels=mono' 'raw_target=/dev/stdout' 'data_format=ascii' 'ascii_max_range=1000' >"$f" || exit 9
 exec cava -p "$f"`]
-        onExited: {
-            // Also if it can't listen, but not when stopped from here
-            if (beat.active)
+        onExited: code => {
+            // It can also end by itself, or have been stopped from here just before the next song
+            if (code === 9 || beat.active && ++beat.failed > 5)
                 beat.plain = true;
+            else
+                again.restart();
         }
 
         stdout: SplitParser {
@@ -115,17 +172,17 @@ exec cava -p "$f"`]
 
     PwNodePeakMonitor {
         node: Pipewire.defaultAudioSink
-        enabled: beat.listens && (Pipewire.defaultAudioSink?.audio?.channels.length ?? 0) > 1 // it can't measure one
+        enabled: beat.listens && (Pipewire.defaultAudioSink?.audio?.channels.length ?? 0) > 1 && !Pipewire.defaultAudioSink.audio.channels.includes(PwAudioChannel.Unknown) // it can't measure those
         onPeaksChanged: beat.loud = Math.max(beat.loud, Math.min(1, Math.sqrt(peak) * 1.2))
     }
 
     Timer {
-        interval: 16
+        interval: beat.light ? 33 : 16
         repeat: true
         running: beat.listens
         onTriggered: {
             beat.hear([1, 0.8, 0.55, 0.7, 0.5, 0.65, 0.4, 0.5].map(part => part * beat.loud));
-            beat.loud *= 0.85;
+            beat.loud *= beat.light ? 0.72 : 0.85;
         }
     }
 }

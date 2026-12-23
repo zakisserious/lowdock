@@ -40,7 +40,7 @@ PanelWindow {
     readonly property bool settled: config.autoHide ? resting : out && !(root.fullscreenOn(screen) ?? true)
 
     readonly property bool givingBack: giveBack.running
-    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false)
+    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false) || root.floater.pulling || root.floater.returning || current && root.tools.dragging
 
     function place(to: ShellScreen): void {
         screen = to;
@@ -51,13 +51,16 @@ PanelWindow {
     function arrive(): void {
         shoot();
         settleShot.restart();
-        if (config.glass)
+        if (root.glassy)
             root.desk.refresh();
     }
 
     // The current one is told by show()
     onOutChanged: if (out && !current) arrive()
-    Component.onCompleted: rests = restWanted
+    Component.onCompleted: {
+        rests = restWanted;
+        sung = winged;
+    }
 
     Timer {
         interval: 300 // not for a workspace that is only passed through
@@ -69,14 +72,14 @@ PanelWindow {
 
     // Liquid glass bends a picture of the screen taken just before the dock slides in. The dock
     // waits for it, but not for long.
-    readonly property bool glass: config.glass && shot.hasContent
+    readonly property bool glass: root.glassy && shot.hasContent
     property bool shooting: false
 
     // Whether windows are kept off it, as a bar does. Otherwise it floats over them.
     readonly property bool reserves: !config.autoHide && config.makeRoom
 
     function shoot(): void {
-        if (!config.glass)
+        if (!root.glassy)
             return;
         shooting = true;
         shot.source = null;
@@ -148,7 +151,7 @@ PanelWindow {
     property bool aboveShooting: false
 
     onEngagedChanged: {
-        if (!engaged || !win.reserves || !config.glass)
+        if (!engaged || !win.reserves || !root.glassy)
             return;
         aboveShooting = true;
         aboveShot.source = null;
@@ -220,7 +223,8 @@ PanelWindow {
     Timer {
         property int ticks: 0
 
-        interval: root.desk.name === "plasma" ? 100 : 50 // KWin sends each picture the long way round
+        // KWin sends each picture the long way round, at a cost, so they come fast only while the dock is looked at
+        interval: root.desk.name === "plasma" ? win.engaged ? 120 : 500 : 50
         repeat: true
         running: win.liveWindows.length > 0
         onTriggered: {
@@ -241,7 +245,7 @@ PanelWindow {
         // Space other bars reserve on the dock's edge; an always-shown dock sits inside it
         readonly property real beyond: !win.reserves ? 0 : reserved[win.edge] - win.exclusiveZone
 
-        visible: config.glass
+        visible: root.glassy
         // Lined up with the screen
         x: config.position === "left" ? -beyond : config.position === "right" ? win.width - width + beyond : -reserved[0]
         y: win.sideways ? -reserved[1] : win.height - height + beyond
@@ -331,7 +335,7 @@ PanelWindow {
         width: scene.width
         height: scene.height
         visible: false
-        sourceItem: config.glass && win.visible ? scene : null
+        sourceItem: root.glassy && win.visible ? scene : null
         hideSource: true
         mipmap: true
     }
@@ -366,6 +370,26 @@ PanelWindow {
         return r;
     }
 
+    // Whether a place on the screen is on the dock, or where that comes out
+    function holds(at: point): bool {
+        const r = toWindow(Qt.rect(rowLeft - pad - 12, depth - margin - pillHeight - 12, rowWidth + pad * 2 + 24, margin + pillHeight + 12));
+        return at.x >= r.x - scene.x && at.x <= r.x - scene.x + r.width && at.y >= r.y - scene.y && at.y <= r.y - scene.y + r.height;
+    }
+
+    // The player is dragged off the dock, from its preview or from the drop
+    function pull(at: point, from: point): void {
+        const p = scene.mapFromItem(null, at.x, at.y);
+        root.floater.pull(Qt.point(screen.x + p.x, screen.y + p.y), from);
+    }
+
+    function pulled(): void {
+        if (!root.floater.pulling)
+            return;
+        root.floater.letGo();
+        previewId = "";
+        drop.open = false;
+    }
+
     // When always shown, the dock reserves its own space inside the frame instead
     readonly property int edge: ({ left: 0, right: 2 })[config.position] ?? 3 // as indexed in reservedOn()
     readonly property int frame: !win.reserves ? root.reservedOn(screen)[edge] : 0
@@ -379,7 +403,11 @@ PanelWindow {
     property var menuRows: []
     property real popupX: 0
     property string stackPath: "" // folder whose contents are showing
-    readonly property bool popupOpen: menuOpen || stackPath !== ""
+    property string groupId: "" // app folder on the dock whose apps are showing
+    property bool groupRename: false // focus its name when it opens
+    property bool groupDragging: false // an app is being dragged out of that folder
+    property string tool: "" // tool whose popup is open; see Tools.qml
+    readonly property bool popupOpen: menuOpen || stackPath !== "" || groupId !== "" || tool !== ""
     property string previewId: "" // app whose windows are showing
     property Item previewGroup: null // the cards for that app
 
@@ -396,8 +424,11 @@ PanelWindow {
     property real slide: win.out && !away && !(shooting && config.autoHide) ? 1 : 0
 
     function slotWidth(i: int): real {
-        return root.isDivider(win.slots[i]) ? 17 : cell;
+        return root.isDivider(win.slots[i]) ? 17 : win.slots[i] === "&shelf" ? cell + shelfRoom : cell;
     }
+
+    // Easy to hit with files in hand: up to twice as wide, if there is room
+    readonly property real shelfRoom: fileDrop.containsDrag && win.slots.includes("&shelf") ? Math.max(0, Math.min(cell, length - 32 - win.slots.reduce((sum, id) => sum + (root.isDivider(id) ? 17 : cell), 0))) : 0
 
     // Index of the slot at a point along the unmagnified row, or -1
     function slotAt(at: real): int {
@@ -414,7 +445,15 @@ PanelWindow {
     function closePopup(): void {
         menuOpen = false;
         stackPath = "";
+        groupId = "";
+        groupRename = false;
+        tool = "";
         previewId = "";
+    }
+
+    function openTool(id: string): void {
+        popupX = geometry.left + (geometry.centres[hot] ?? 0);
+        tool = id;
     }
 
     function openMenu(at: real): void {
@@ -428,6 +467,17 @@ PanelWindow {
         popupX = geometry.left + (geometry.centres[hot] ?? 0);
         stackPath = path;
         stackGrid.currentIndex = 0;
+    }
+
+    function openGroup(id: string, rename: bool): void {
+        const i = win.slots.indexOf(id);
+        const at = i >= 0 ? i : hot;
+        popupX = geometry.left + (geometry.centres[at] ?? 0);
+        menuOpen = false;
+        stackPath = "";
+        tool = "";
+        groupId = id;
+        groupRename = rename;
     }
 
     // ---- Keyboard ----
@@ -492,6 +542,14 @@ PanelWindow {
             return;
         }
 
+        if (tool) {
+            if (k === Qt.Key_Escape)
+                closePopup();
+            else
+                event.accepted = toolView.item?.key(event) ?? false;
+            return;
+        }
+
         if (menuOpen) {
             if (k === Qt.Key_Up || k === Qt.Key_Backtab)
                 menuIndex = nextRow(menuIndex, -1);
@@ -500,7 +558,9 @@ PanelWindow {
             else if (enter && menuRows[menuIndex]?.text) {
                 if (!menuRows[menuIndex].run())
                     closePopup();
-            } else if (k === Qt.Key_Escape || k === Qt.Key_Left || k === Qt.Key_Right)
+            } else if (menuRows[menuIndex]?.turn && (k === Qt.Key_Left || k === Qt.Key_Right))
+                menuRows[menuIndex].turn(k === Qt.Key_Right ? 0.05 : -0.05);
+            else if (k === Qt.Key_Escape || k === Qt.Key_Left || k === Qt.Key_Right)
                 closePopup();
             else
                 event.accepted = false;
@@ -519,9 +579,10 @@ PanelWindow {
             select(nextSlot(-1, 1));
         else if (k === Qt.Key_End)
             select(nextSlot(-1, -1));
-        else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query))
+        else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query)) {
+            feel.click(win.slots[hot], (geometry.centres[hot] + pad + wingLeft) / pill.width);
             root.activate(win.slots[hot], shift);
-        else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
+        } else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
             openMenu(geometry.left + (geometry.centres[hot] ?? 0));
         else if (k === Qt.Key_Escape)
             finder.query ? finder.query = "" : root.hide();
@@ -548,7 +609,7 @@ PanelWindow {
 
     Timer {
         interval: win.listening ? 1 : 150
-        running: win.listening !== (win.current && config.typeOver && win.hovering && !win.chosen && win.out && !win.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !win.panelOpen)
+        running: win.listening !== (win.current && config.typeOver && win.hovering && !win.chosen && win.out && !win.keys && !win.popupOpen && (win.listening || !win.holding) && !fileDrop.containsDrag && !win.panelOpen)
         onTriggered: win.listening = !win.listening
     }
 
@@ -598,10 +659,12 @@ PanelWindow {
 
     // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
     // a click on the dock
-    readonly property bool previewsAllowed: win.current && config.previews && win.out && !win.keys && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === ""
+    readonly property bool previewsAllowed: win.current && config.previews && win.out && !win.keys && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === "" && !root.live.notice?.app
     readonly property string previewWanted: {
         if (!previewsAllowed)
             return "";
+        if (root.floater.pulling || mediaCard.pressed) // it may be pulled out of it, so it has to stay
+            return previewId;
         const id = popupHover.hovered ? previewId : hovering && hot >= 0 ? win.slots[hot] : "";
         return id === "&media" || root.desk.pictures && win.windowsByApp[id]?.length ? id : "";
     }
@@ -682,11 +745,36 @@ PanelWindow {
         return { centres, scales, width: Math.max(x, rowWidth), left: rowLeft + cursor - anchor };
     }
 
+    // While a song is sung the dock is longer at one end, with the line of now over the next one, or at both, with
+    // one on each. It stays as long for the whole song, and no icon ever moves for it. Without enough room there,
+    // or on a side of the screen, the words are on the drop instead.
+    readonly property string wingSide: ["left", "right", "both"].includes(config.lyricsSide) ? config.lyricsSide : ""
+    readonly property real wingRoom: sideways || !wingSide ? 0 : Math.min(wingSide === "both" ? 290 : 330, (length - rowWidth) / 2 - pad - 16 - (config.clock && wingSide !== "left" ? 236 : 0))
+    readonly property real wingLeft: wingSide !== "right" ? wing : 0
+    readonly property real wingRight: wingSide !== "left" ? wing : 0
+    readonly property bool winged: root.live.singing && wingRoom >= 150
+    property bool sung: false // a moment longer, so that it doesn't close between two songs
+    property real wing: sung && out ? wingRoom : 0
+
+    onWingedChanged: {
+        if (winged)
+            sung = true;
+    }
+
+    Timer {
+        interval: 2500
+        running: win.sung && !win.winged
+        onTriggered: win.sung = false
+    }
+
+    Behavior on wing { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+
     // With the music, its upper edge moves and the icons ride on that. They are found by where they
     // are along the dock, so they are as easy to hit. A smooth wave over 16 places; edge.frag and glass.frag draw the same.
     property real dancing: root.beat.active && win.out ? 1 : 0
     readonly property real leap: icon * 0.8
-    readonly property var wave: root.beat.levels.map(v => v * leap * dancing)
+    readonly property real swell: root.beat.poked === win ? 1 : dancing // also for the ripple of a click
+    readonly property var wave: root.beat.levels.map(v => v * leap * swell)
 
     function waveAt(part: real): real {
         const at = part * 17 - 1;
@@ -777,11 +865,11 @@ PanelWindow {
     // Only the dock itself takes clicks; everything around it still reaches the app below.
     // While an icon or divider is held it takes the whole window, as Hyprland ends a drag that
     // leaves this region.
-    readonly property bool holding: pressedId !== "" || dragId !== "" || resizeFrom !== null
+    readonly property bool holding: pressedId !== "" || dragId !== "" || resizeFrom !== null || groupDragging
 
     mask: Region {
         readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-        readonly property rect area: win.toWindow(win.holding || win.catching ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
+        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad - win.wingLeft, win.depth - tall, win.rowWidth + win.pad * 2 + win.wingLeft + win.wingRight, tall))
 
         x: area.x
         y: area.y
@@ -829,6 +917,10 @@ PanelWindow {
 
             anchors.fill: parent
             onEntered: drag => {
+                if (root.tools.dragging) { // from the shelf itself, which has to stay
+                    drag.accepted = false;
+                    return;
+                }
                 root.take(win, true);
                 win.closePopup();
                 win.cursor = drag.x - win.rowLeft;
@@ -837,8 +929,9 @@ PanelWindow {
             onPositionChanged: drag => win.cursor = drag.x - win.rowLeft
             onExited: win.hovering = false
             onDropped: drop => {
-                if (win.hot >= 0)
-                    root.dropOn(win.slots[win.hot], drop.urls);
+                const id = root.tools.target(win.slots[win.hot] ?? "");
+                if (id)
+                    root.dropOn(id, drop.urls);
                 drop.accept();
                 win.hovering = false;
             }
@@ -878,7 +971,7 @@ PanelWindow {
                 const id = win.slots[win.slotAt(win.cursor)] ?? "";
                 if (root.isDivider(id))
                     win.resizeFrom = { y: mouse.y, size: config.iconSize };
-                else if (id && !/^[@&=?!%^]/.test(id))
+                else if (id && !/^[@&=?!%^/]/.test(id))
                     win.pressedId = id;
                 win.pressedAt = mouse.x;
                 win.pressedY = mouse.y;
@@ -914,6 +1007,7 @@ PanelWindow {
                 }
             }
             onReleased: mouse => {
+                win.listening = false; // not before, as a drag ends when the keyboard goes to another window
                 win.pressedId = "";
                 if (win.resizeFrom) {
                     win.resizeFrom = null;
@@ -939,8 +1033,12 @@ PanelWindow {
                 wheeled += wheel.angleDelta.y || wheel.angleDelta.x;
                 if (Math.abs(wheeled) < 120)
                     return;
-                if (win.hot >= 0 && !win.popupOpen)
-                    root.scroll(win.slots[win.hot], wheeled > 0 ? -1 : 1);
+                if (win.hot >= 0 && !win.popupOpen) {
+                    if (wheel.modifiers & Qt.ControlModifier)
+                        root.turn(win.slots[win.hot], wheeled > 0 ? -1 : 1);
+                    else
+                        root.scroll(win.slots[win.hot], wheeled > 0 ? -1 : 1);
+                }
                 wheeled = 0;
             }
             onClicked: mouse => {
@@ -952,6 +1050,7 @@ PanelWindow {
                 } else if (mouse.button === Qt.RightButton) {
                     win.openMenu(mouse.x);
                 } else if (win.hot >= 0) {
+                    feel.click(win.slots[win.hot], (win.geometry.centres[win.hot] + win.pad + win.wingLeft) / pill.width);
                     root.activate(win.slots[win.hot], mouse.button === Qt.MiddleButton);
                 }
             }
@@ -968,20 +1067,27 @@ PanelWindow {
             Rectangle {
                 id: pill
 
-                x: win.geometry.left - win.pad
+                x: win.geometry.left - win.pad - win.wingLeft
                 y: parent.height - win.margin - height
-                width: win.geometry.width + win.pad * 2
+                width: win.geometry.width + win.pad * 2 + win.wingLeft + win.wingRight
                 height: win.pillHeight
-                readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
+                readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.9 : theme.alpha)
                 readonly property color line: Qt.alpha(theme.text, 0.13)
                 readonly property matrix4x4 waves: Qt.matrix4x4(...win.wave.map((_, i) => win.wave[i % 4 * 4 + (i >> 2)])) // by columns
                 readonly property color glow: Qt.alpha(theme.glow, win.dancing * (0.3 + 0.7 * win.root.beat.glow))
-                readonly property real above: Math.max(win.dancing > 0 ? win.leap * 1.25 : 0, drop.visible ? pill.y - drop.y + 14 : 0)
+                readonly property real above: Math.max(win.swell > 0 ? win.leap * 1.25 : 0, drop.visible ? pill.y - drop.y + 14 : 0)
                 readonly property real beside: drop.visible ? Math.max(0, pill.x - drop.x, drop.x + drop.width - pill.x - pill.width) + 14 : 0
                 readonly property vector4d drop_: Qt.vector4d(drop.x + drop.width / 2 - pill.x - pill.width / 2, drop.y + drop.height / 2 - pill.y - pill.height / 2, drop.width / 2, drop.height / 2)
-                readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2)) : 0
+                // Once out it lets go of a dancing dock, whose waves would keep sticking to it and tearing off
+                readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2) * (1 - win.dancing * Math.max(0, Math.min(1, (drop.rise - 0.6) / 0.35)))) : 0
 
-                radius: 22
+                readonly property color rim: Qt.alpha(theme.accent, 0.5)
+                property real lamp: win.mag
+                readonly property vector2d spot: Qt.vector2d(win.rowLeft + win.cursor - x - width / 2, lamp)
+                readonly property vector2d room: Qt.vector2d(1000, win.margin + (win.slide - 1) * (win.pillHeight + win.margin + 2))
+                readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software
+
+                radius: Math.min(28, height * 0.38)
                 color: win.glass || ripple.visible ? "transparent" : fill
                 border.width: win.glass || ripple.visible ? 0 : 1
                 border.color: line
@@ -990,10 +1096,13 @@ PanelWindow {
                     id: ripple
 
                     readonly property real radius: pill.radius
-                    readonly property real above: pill.above + 10
+                    readonly property real above: pill.above
                     readonly property real beside: pill.beside
                     readonly property vector4d drop: pill.drop_
                     readonly property real goo: pill.goo
+                    readonly property color rim: pill.rim
+                    readonly property vector2d spot: pill.spot
+                    readonly property vector2d room: pill.room
                     readonly property real peak: win.leap * 1.25
                     readonly property color glow2: theme.glow2
                     readonly property size size: Qt.size(width, height)
@@ -1002,11 +1111,13 @@ PanelWindow {
                     readonly property matrix4x4 waves: pill.waves
                     readonly property color glow: pill.glow
 
-                    visible: !win.glass && (win.dancing > 0 || pill.goo > 0)
-                    x: -beside
-                    y: -above
-                    width: parent.width + beside * 2
-                    height: parent.height + above
+                    readonly property real margin: 16
+
+                    visible: !win.glass && pill.shaded
+                    x: -beside - margin
+                    y: -above - margin
+                    width: parent.width + beside * 2 + margin * 2
+                    height: parent.height + above + margin * 2
                     fragmentShader: Qt.resolvedUrl("edge.frag.qsb")
                 }
 
@@ -1021,10 +1132,26 @@ PanelWindow {
                     beside: pill.beside
                     drop: pill.drop_
                     goo: pill.goo
+                    rim: pill.rim
+                    spot: pill.spot
+                    room: pill.room
                     peak: win.leap * 1.25
                     glow2: theme.glow2
                     waves: pill.waves
                     glow: pill.glow
+                }
+
+                Loader {
+                    anchors.fill: parent
+                    active: config.weatherGlass && win.out && win.visible && (root.tools.weather?.now ? root.tools.weather.sky(root.tools.weather.now.code, root.tools.weather.now.day) !== "" : false)
+
+                    sourceComponent: WeatherGlass {
+                        width: pill.width
+                        height: pill.height
+                        weather: root.tools.weather
+                        theme: win.theme
+                        calm: root.light
+                    }
                 }
             }
 
@@ -1041,10 +1168,13 @@ PanelWindow {
 
                     readonly property bool media: modelData === "&media"
                     readonly property bool timing: modelData === "&timer"
+                    readonly property string shape: root.shapeOf(modelData)
+                    readonly property bool marked: modelData === "&start" || modelData === "&search" // drawn here, in the theme's colours
                     readonly property bool working: timing ? true : media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
                     readonly property real progress: timing ? timers.left / timers.length : media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
                     readonly property bool wanted: root.wanting.includes(modelData)
                     readonly property bool separator: root.isDivider(modelData)
+                    readonly property bool group: root.isGroup(modelData)
                     readonly property var windows: win.windowsByApp[modelData] ?? []
                     readonly property real size: win.icon * (win.geometry.scales[index] ?? 1)
                     readonly property bool hiddenApp: windows.length > 0 && windows.every(root.isHidden)
@@ -1061,11 +1191,15 @@ PanelWindow {
                     readonly property real lean: riding ? Math.atan((win.waveAt(part - 0.02) - win.waveAt(part + 0.02)) / (pill.width * 0.04)) * 40 : 0
                     readonly property real up: bounce + (riding ? win.waveAt(part) * 0.85 * loose : 0)
 
-                    x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0)
+                    x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0) + (feel.giving ? feel.aside(win.geometry.left + (win.geometry.centres[index] ?? 0) - win.rowLeft - win.cursor) : 0)
                     y: pill.y + pill.height - (dragged ? 24 : 14)
                     z: dragged ? 1 : 0
                     scale: dragged ? 1.15 : arrived ? 1 : 0.4
                     opacity: arrived ? 1 : 0
+                    transform: Scale {
+                        yScale: feel.pressed === slot.modelData ? 1 - feel.squash : 1
+                        xScale: 2 - yScale
+                    }
 
                     // New icons grow into place
                     property bool arrived: false
@@ -1074,12 +1208,14 @@ PanelWindow {
                     Behavior on opacity { NumberAnimation { duration: 120 } }
 
                     Behavior on x {
-                        enabled: win.dragId !== "" && !slot.dragged
+                        enabled: (win.dragId !== "" || feel.giving > 0) && !slot.dragged // then it also glides to its place
                         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                     }
 
                     // The app in use, and the icon under the pointer where nothing is magnified
                     Rectangle {
+                        id: tile
+
                         readonly property bool under: win.hot === slot.index && !config.magnify && !win.keys
                         readonly property bool inUse: slot.windows.includes(root.activeWindow) || slot.modelData === "&start" && win.startOpen
 
@@ -1089,9 +1225,38 @@ PanelWindow {
                         width: slot.size + 8
                         height: slot.size + 8
                         radius: 10 + slot.size * 0.06
-                        color: Qt.alpha(theme.text, under ? 0.14 : 0.08)
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.alpha(theme.accent, tile.under ? 0.26 : 0.2) }
+                            GradientStop { position: 1; color: Qt.alpha(theme.accent2, tile.under ? 0.16 : 0.08) }
+                        }
                         border.width: 1
-                        border.color: Qt.alpha(theme.text, 0.1)
+                        border.color: Qt.alpha(theme.accent, 0.22)
+                    }
+
+                    // It would go into a folder with this one
+                    Rectangle {
+                        visible: root.dragOnto === slot.modelData
+                        x: -width / 2
+                        y: -slot.size - 4 - slot.up
+                        width: slot.size + 8
+                        height: slot.size + 8
+                        radius: 10 + slot.size * 0.06
+                        color: Qt.alpha(theme.accent, 0.22)
+                        border.width: 1.5
+                        border.color: theme.accent
+                    }
+
+                    // Where files can be dropped to have them at hand
+                    Rectangle {
+                        visible: slot.modelData === "&shelf" && fileDrop.containsDrag
+                        x: -width / 2
+                        y: -height + 6
+                        width: (win.cell + win.shelfRoom) * (win.geometry.scales[slot.index] ?? 1) - 4
+                        height: slot.size + 12
+                        radius: 12
+                        color: Qt.alpha(theme.accent, root.tools.target(win.slots[win.hot] ?? "") === "&shelf" ? 0.35 : 0.12)
+                        border.width: 1.5
+                        border.color: theme.accent
                     }
 
                     // The icon chosen from the keyboard, which may not be magnified
@@ -1110,16 +1275,22 @@ PanelWindow {
                     Rectangle {
                         visible: slot.separator
                         x: -0.5
-                        y: -height
-                        width: 1
-                        height: win.icon
-                        color: Qt.alpha(theme.text, 0.3) // the line colour vanishes against a see-through dock
+                        y: -win.icon / 2 - height / 2
+                        width: 1.5
+                        height: win.icon * 0.72
+                        radius: 1
+                        // The line colour vanishes against a see-through dock
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.alpha(theme.text, 0) }
+                            GradientStop { position: 0.5; color: Qt.alpha(theme.text, 0.34) }
+                            GradientStop { position: 1; color: Qt.alpha(theme.text, 0) }
+                        }
                     }
 
                     Image {
                         id: iconImage
 
-                        visible: !slot.separator && !(slot.media && root.player?.trackArtUrl)
+                        visible: !slot.separator && !slot.marked && !slot.group && !(slot.media && root.player?.trackArtUrl) && !faceLoader.active && !slot.shape
                         x: -width / 2
                         y: -height - slot.up
                         width: slot.size
@@ -1132,7 +1303,7 @@ PanelWindow {
                         opacity: slot.hiddenApp ? 0.65 : 1
                         // Rendered once at full size, so magnifying never re-rasterises
                         sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
-                        source: slot.separator ? "" : root.iconOf(slot.modelData)
+                        source: slot.separator || slot.marked || slot.shape ? "" : root.iconOf(slot.modelData)
                         fillMode: Image.PreserveAspectFit
                         mipmap: true
                         asynchronous: slot.modelData[0] === "%" // a photo takes a while
@@ -1153,10 +1324,17 @@ PanelWindow {
                                 // Windows after the third are counted with it
                                 readonly property int used: Math.min(2, slot.windows.indexOf(root.activeWindow))
 
-                                width: used === index ? 16 : 4
+                                readonly property color ink: slot.wanted ? theme.badge : used === index ? theme.accent : win.glass ? theme.text : theme.muted
+
+                                width: used === index ? 18 : 4
                                 height: 4
                                 radius: 2
-                                color: slot.wanted ? theme.badge : used === index ? theme.accent : win.glass ? theme.text : theme.muted
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+
+                                    GradientStop { position: 0; color: ink }
+                                    GradientStop { position: 1; color: used === index && !slot.wanted ? theme.accent2 : ink }
+                                }
 
                                 Behavior on width { NumberAnimation { duration: 120 } }
                             }
@@ -1177,6 +1355,47 @@ PanelWindow {
                             Rotation { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; angle: -win.turn }
                         ]
 
+                        Loader {
+                            active: slot.shape !== ""
+
+                            sourceComponent: Sign {
+                                width: win.icon
+                                height: win.icon
+                                scale: slot.size / win.icon
+                                transformOrigin: Item.TopLeft
+                                dots: Math.ceil(win.icon * win.maxScale)
+                                file: slot.shape
+                                weight: win.glass ? 0.45 : 0.8
+                                // Glass takes the colour of what is behind it, so there they are nearer to the text's
+                                ink: Qt.tint(theme.accent, Qt.alpha(theme.text, win.glass ? 0.45 : 0))
+                                ink2: Qt.tint(theme.accent2, Qt.alpha(theme.text, win.glass ? 0.3 : 0))
+                            }
+                        }
+
+                        Loader {
+                            anchors.fill: parent
+                            active: slot.group
+                            sourceComponent: DockGroupIcon {
+                                shell: root
+                                theme: win.theme
+                                groupId: slot.modelData
+                            }
+                        }
+
+                        Loader {
+                            anchors.fill: parent
+                            active: slot.marked
+
+                            sourceComponent: Mark {
+                                theme: win.theme
+                                search: slot.modelData === "&search"
+                                shape: config.startIcon
+                                home: root.home
+                                lit: win.hot === slot.index && win.engaged
+                                open: !search && win.startOpen
+                            }
+                        }
+
                         ClippingRectangle {
                             visible: slot.media && !!root.player?.trackArtUrl
                             anchors.fill: parent
@@ -1191,6 +1410,21 @@ PanelWindow {
                                 source: slot.media ? root.player?.trackArtUrl ?? "" : ""
                                 sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
                                 fillMode: Image.PreserveAspectCrop
+                            }
+                        }
+
+                        Loader {
+                            id: faceLoader
+
+                            active: root.tools.hasFace(slot.modelData)
+                            sourceComponent: ToolFace {
+                                tools: root.tools
+                                theme: win.theme
+                                tool: slot.modelData
+                                width: win.icon
+                                height: win.icon
+                                scale: slot.size / win.icon
+                                transformOrigin: Item.TopLeft
                             }
                         }
 
@@ -1220,7 +1454,7 @@ PanelWindow {
                             x: -5
                             y: -4
                             streams: config.sounds ? sounds.byApp[slot.modelData] ?? [] : []
-                            muted: sounds.muted(slot.modelData)
+                            muted: config.sounds && sounds.muted(slot.modelData)
                             active: win.visible
                             calm: !win.engaged
                             color: theme.raised
@@ -1269,6 +1503,18 @@ PanelWindow {
                 }
             }
 
+            Loader {
+                active: config.pet
+
+                sourceComponent: Pet {
+                    dock: win
+                    kind: config.petKind
+                    playing: root.player?.isPlaying ?? false
+                    still: root.still.wanted
+                    calm: root.light
+                }
+            }
+
             Rectangle {
                 id: label
 
@@ -1310,20 +1556,66 @@ PanelWindow {
                 }
             }
 
+            // The words of the song, at the ends
+            Repeater {
+                model: win.wing > 0 ? win.wingSide === "both" ? ["left", "right"] : [win.wingSide] : []
+
+                Item {
+                    id: end
+
+                    required property string modelData
+                    readonly property bool later: modelData === "right"
+
+                    x: later ? pill.x + pill.width - win.wing : pill.x
+                    y: pill.y
+                    width: win.wing
+                    height: pill.height
+                    clip: true
+
+                    LyricLine {
+                        x: end.later ? 14 : end.width - width - 14
+                        width: win.wingRoom - 32
+                        height: parent.height
+                        size: 15
+                        next: end.later && win.wingSide === "both"
+                        more: win.wingSide !== "both"
+                        fit: true
+                        lyrics: root.lyrics
+                        theme: win.theme
+                        on: win.sung && win.out
+                        opacity: Math.max(0, win.wing / Math.max(1, win.wingRoom) * 2 - 1)
+                    }
+
+                    Rectangle {
+                        x: end.later ? 0 : end.width - 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: parent.height * 0.42
+                        color: Qt.alpha(theme.text, 0.16)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: drop.open = true
+                    }
+                }
+            }
+
             // What the dock tells about, on a drop that comes out of it
             Item {
                 id: drop
 
                 property bool open: false // to the whole player
-                readonly property string kind: open ? "player" : root.live.kind
-                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting
+                readonly property string kind: open ? "player" : root.live.kind === "lyrics" && win.wingRoom >= 150 ? "" : root.live.kind
+                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting && !root.floater.pulling
                 property real rise: shown ? 1 : 0
                 property real across: face.wanted.width
                 property real tall: face.wanted.height
                 // Out of the way of what the pointer is on
                 property real gap: 9 + (win.engaged && !dropHover.hovered ? win.overflow * win.mag + (label.visible ? 34 : 0) : 0)
                 readonly property real grown: Math.max(0.05, Math.min(1.12, 0.25 + 0.75 * rise))
-                readonly property string slotId: kind === "song" || kind === "player" || kind === "volume" ? "&media" : ""
+                readonly property string slotId: face.kind === "volume" ? face.notice?.app ?? "&media" : /^(song|player|lyrics)$/.test(face.kind) ? "&media" : ""
                 readonly property real from: {
                     const i = win.slots.indexOf(slotId);
                     return i < 0 || !slotId ? pill.x + pill.width / 2 : win.geometry.left + win.geometry.centres[i];
@@ -1331,14 +1623,24 @@ PanelWindow {
                 readonly property real fullWidth: win.sideways ? tall : across
                 readonly property real fullHeight: win.sideways ? across : tall
                 readonly property real middle: fullWidth + 28 > pill.width ? pill.x + pill.width / 2 : Math.max(pill.x + 14 + fullWidth / 2, Math.min(pill.x + pill.width - 14 - fullWidth / 2, from))
-                readonly property real waves: win.dancing > 0 ? Math.max(0, win.waveAt((middle - pill.x) / pill.width)) : 0
+                // It floats on the highest wave below it, up with a beat and slowly down, as words that jump can't be read
+                readonly property real under: visible && win.dancing > 0 ? Math.max(0, ...[-0.4, -0.2, 0, 0.2, 0.4].map(k => win.waveAt((middle + k * width - pill.x) / pill.width))) : 0
+                property real ride: 0
+                property real rode: 0
+                readonly property real waves: (ride * 0.55 + win.leap * 0.5) * win.dancing
 
-                visible: rise > 0.01
+                onUnderChanged: {
+                    const now = Date.now(), time = Math.min(100, now - rode);
+                    rode = now;
+                    ride += (under - ride) * (1 - Math.exp(-time / (under > ride ? 180 : 1400)));
+                }
+
+                visible: rise > 0.01 || open && root.floater.pulling // which it has to be to keep the pointer
                 width: fullWidth * grown
                 height: fullHeight * grown
                 x: middle - width / 2
                 y: pill.y + pill.height / 2 - height / 2 - (pill.height / 2 + gap + waves + fullHeight / 2) * Math.max(0, rise)
-                onShownChanged: if (!shown) open = false
+                onShownChanged: if (!shown && !root.floater.pulling) open = false
 
                 Behavior on rise { SpringAnimation { spring: 3.6; damping: 0.3; epsilon: 0.003 } }
                 Behavior on across { enabled: drop.visible; SpringAnimation { spring: 4; damping: 0.36; epsilon: 0.2 } }
@@ -1373,7 +1675,7 @@ PanelWindow {
 
                 Timer {
                     interval: 700
-                    running: drop.open && !dropHover.hovered
+                    running: drop.open && !dropHover.hovered && !face.held && !root.floater.pulling
                     onTriggered: drop.open = false
                 }
 
@@ -1406,11 +1708,13 @@ PanelWindow {
                         onLatestChanged: if (latest) notice = latest
                         Component.onCompleted: if (now) kind = now
                         onPressed: {
-                            if (kind === "song")
+                            if (kind === "song" || kind === "lyrics")
                                 drop.open = true;
                             else if (kind === "note")
                                 root.live.dismiss();
                         }
+                        onPulled: (at, from) => win.pull(at, from)
+                        onDropped: win.pulled()
                     }
                 }
             }
@@ -1488,6 +1792,15 @@ PanelWindow {
                 }
             }
 
+            Feel {
+                id: feel
+
+                anchors.fill: parent
+                dock: win
+                shell: root
+                active: config.lively && !root.still.wanted
+            }
+
             // Icon being dragged off the dock
             Item {
                 id: dragIcon
@@ -1538,9 +1851,11 @@ PanelWindow {
                 id: popup
 
                 readonly property bool stack: win.stackPath !== ""
+                readonly property bool tool: win.tool !== ""
                 readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
                 visible: (win.popupOpen || preview) && !win.aboveShooting
+                opacity: root.floater.pulling ? 0 : 1
                 // Previews glide from app to app
                 property bool settled: false
 
@@ -1556,8 +1871,8 @@ PanelWindow {
 
                 // Its size upright. On a turned dock the background is laid out turned, like the dock, and what
                 // is on it turned back upright.
-                readonly property real across: preview ? (win.previewGroup?.width ?? 0) + 12 : stack ? 412 : 264
-                readonly property real tall: (preview ? win.previewGroup?.height ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
+                readonly property real across: groupId !== "" ? (groupView.item?.implicitWidth ?? 264) + 12 : preview ? (win.previewGroup?.width ?? 0) + 12 : tool ? (toolView.item?.implicitWidth ?? 0) + 12 : stack ? 412 : 264
+                readonly property real tall: (groupId !== "" ? groupView.item?.implicitHeight ?? 0 : preview ? win.previewGroup?.height ?? 0 : tool ? toolView.item?.implicitHeight ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
 
                 x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
                 y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
@@ -1611,6 +1926,8 @@ PanelWindow {
                         clip: true
 
                         MediaCard {
+                        id: mediaCard
+
                         anchors.horizontalCenter: parent.horizontalCenter
                         z: current ? 1 : 0
                         player: config.media ? root.player : null
@@ -1618,6 +1935,10 @@ PanelWindow {
                         current: win.previewId === "&media"
                         showBars: config.visualizer
                         node: current ? sounds.byApp[root.appOfPlayer(player)]?.[0] ?? null : null
+                        lyrics: root.lyrics
+                        movable: true
+                        onPulled: (at, from) => win.pull(at, from)
+                        onDropped: win.pulled()
                         onCurrentChanged: if (current) win.previewGroup = this
                         onRaised: root.raisePlayer()
                     }
@@ -1814,10 +2135,48 @@ PanelWindow {
                         }
                     }
 
+                    Loader {
+                        id: toolView
+
+                        x: 6
+                        y: 6
+                        width: parent.width - 12
+                        height: parent.height - 12
+
+                        Connections {
+                            target: win
+
+                            function onToolChanged(): void {
+                                if (win.tool)
+                                    toolView.setSource(root.tools.viewOf(win.tool), { win: win, shell: root, tools: root.tools, theme: win.theme });
+                                else
+                                    toolView.source = "";
+                            }
+                        }
+                    }
+
+                    Loader {
+                        id: groupView
+
+                        active: win.groupId !== ""
+                        visible: active
+                        x: 6
+                        y: 6
+                        width: parent.width - 12
+                        height: parent.height - 12
+
+                        sourceComponent: DockFolder {
+                            win: win
+                            shell: root
+                            theme: win.theme
+                            groupId: win.groupId
+                        }
+                    }
+
                     Column {
                         id: menuColumn
 
-                        visible: win.menuOpen && !popup.stack
+                        visible: win.menuOpen && !popup.stack && win.groupId === ""
                         x: 6
                         y: 6
                         width: parent.width - 12
@@ -2211,7 +2570,7 @@ component MenuRow: Rectangle {
     Text {
         id: rowText
 
-        visible: !row.divider
+        visible: !row.divider && !row.modelData.turn
         anchors.verticalCenter: parent.verticalCenter
         x: 36
         width: parent.width - (row.modelData.swatch ? 72 : 46)
@@ -2236,6 +2595,18 @@ component MenuRow: Rectangle {
             const run = row.modelData.run;
             if (!run())
                 win.closePopup();
+        }
+    }
+
+    // How loud an app is
+    Loader {
+        active: !!row.modelData.turn
+        anchors.fill: parent
+
+        sourceComponent: VolumeRow {
+            sounds: win.sounds
+            app: row.modelData.app
+            theme: win.theme
         }
     }
 }

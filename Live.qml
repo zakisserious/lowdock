@@ -11,10 +11,11 @@ Scope {
     required property var shell
     required property bool active
     required property bool volumes // also when something else changes the volume
+    property bool singing: false // the words of the song stay on it, when there is nothing else to tell
 
     // The latest: { kind: "song" | "volume" | "note", ... }, or null
     property var notice: null
-    readonly property string kind: !active ? "" : notice ? notice.kind : calling ? "call" : ""
+    readonly property string kind: active && notice ? notice.kind : active && calling ? "call" : singing ? "lyrics" : ""
     property bool held: false // the pointer is on it
 
     signal pulsed // the same kind again, so it bounces instead
@@ -81,6 +82,11 @@ Scope {
 
     function volume(value: real, muted: bool): void {
         tell({ kind: "volume", value: Math.max(0, Math.min(1, value)), muted }, 1500);
+    }
+
+    // Of one app only
+    function volumeOf(app: string, value: real, muted: bool): void {
+        tell({ kind: "volume", app, value: Math.max(0, Math.min(1, value)), muted }, 1500);
     }
 
     readonly property var sink: volumes && active ? Pipewire.defaultAudioSink : null

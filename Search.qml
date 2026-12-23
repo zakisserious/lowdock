@@ -22,6 +22,11 @@ QtObject {
             if (s)
                 found.push([e.id, s + Math.min(9, used[e.id] ?? 0)]);
         }
+        // Nothing with those letters in its name: perhaps one of them is wrong
+        if (wanted.length > 3 && !found.some(f => f[1] >= 60))
+            for (const e of DesktopEntries.applications.values)
+                if (!e.noDisplay && !found.some(f => f[0] === e.id) && e.name.toLowerCase().split(/[\s\-_.]+/).some(slipped))
+                    found.push([e.id, 45 + Math.min(9, used[e.id] ?? 0)]);
         for (const id in shell.windowsByApp)
             if (!found.some(f => f[0] === id) && titled(id))
                 found.push([id, 55]);
@@ -212,6 +217,16 @@ QtObject {
                 return 20 + open;
         }
         return 0;
+    }
+
+    // Whether a word starts with what is typed but for one letter: another, one too many, one missing, or two
+    // the wrong way round
+    function slipped(word: string): bool {
+        let i = 0;
+        while (i < wanted.length && wanted[i] === word[i])
+            i++;
+        const rest = wanted.slice(i + 1);
+        return i < word.length && (word.startsWith(rest, i + 1) || word.startsWith(rest, i) || word.startsWith(wanted.slice(i), i + 1) || wanted[i] === word[i + 1] && wanted[i + 1] === word[i] && word.startsWith(wanted.slice(i + 2), i + 2));
     }
 
     // The answer to a sum, or null if it isn't one

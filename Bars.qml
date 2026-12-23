@@ -15,24 +15,34 @@ Item {
     readonly property var flat: Array(count).fill(0)
     property var levels: flat
     property bool plain: false // there is no cava
+    property int failed: 0 // times it ended by itself
     property real loud: 0
 
     onActiveChanged: {
+        failed = 0;
         levels = flat;
         loud = 0;
     }
 
+    Timer {
+        id: again
+
+        interval: 200 * (1 + bars.failed)
+    }
+
     Process {
-        running: bars.active && !bars.plain
+        running: bars.active && !bars.plain && !again.running
         // It takes its settings only from a file that it can write to
         command: ["sh", "-c", `command -v cava >/dev/null && [ -d "$XDG_RUNTIME_DIR" ] || exit 9
 f=$XDG_RUNTIME_DIR/lowdock-cava
 printf '%s\n' '[general]' 'framerate=30' 'bars=${bars.count}' '[output]' 'method=raw' 'channels=mono' 'raw_target=/dev/stdout' 'data_format=ascii' 'ascii_max_range=100' >"$f" || exit 9
 exec cava -p "$f"`]
-        onExited: {
-            // Also if it can't listen, but not when stopped from here
-            if (bars.active)
+        onExited: code => {
+            // It can also end by itself, or have been stopped from here just before the next song
+            if (code === 9 || bars.active && ++bars.failed > 5)
                 bars.plain = true;
+            else
+                again.restart();
         }
 
         stdout: SplitParser {
@@ -46,7 +56,7 @@ exec cava -p "$f"`]
 
     PwNodePeakMonitor {
         node: bars.node
-        enabled: bars.active && bars.plain && (bars.node?.audio?.channels.length ?? 0) > 1 // it can't measure one
+        enabled: bars.active && bars.plain && (bars.node?.audio?.channels.length ?? 0) > 1 && !bars.node.audio.channels.includes(PwAudioChannel.Unknown) // it can't measure those
         onPeaksChanged: bars.loud = Math.max(bars.loud, Math.min(1, Math.sqrt(peak) * 1.2))
     }
 

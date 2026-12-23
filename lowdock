@@ -153,6 +153,29 @@ app() {
     qs -c lowdock ipc call dock app "$1" >/dev/null
 }
 
+# A helper beside this script, in a checkout or where the package puts them
+helper() {
+    local dir
+    for dir in "$(dirname "$(readlink -f "$0")")" "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/lowdock" "$HOME/.config/quickshell/lowdock" /etc/xdg/quickshell/lowdock; do
+        if [[ -f $dir/$1 ]]; then
+            printf '%s\n' "$dir/$1"
+            return 0
+        fi
+    done
+    echo "Can't find $1" >&2
+    return 1
+}
+
+export_settings() {
+    [[ $# -eq 1 && -n $1 ]] || { echo "Where?  lowdock export FILE" >&2; return 1; }
+    python3 "$(helper transfer.py)" export "$1"
+}
+
+import_settings() {
+    [[ $# -eq 1 && -n $1 ]] || { echo "From which file?  lowdock import FILE" >&2; return 1; }
+    python3 "$(helper transfer.py)" import "$1"
+}
+
 # The newest version, from the package's own file, which is also what updating installs. At most once a day
 newest() {
     local file=${XDG_CACHE_HOME:-$HOME/.cache}/lowdock/newest found
@@ -213,6 +236,8 @@ update() {
 
 case ${1:-help} in
     app) app "${2:-}" ;;
+    export) export_settings "${2:-}" ;;
+    import) import_settings "${2:-}" ;;
     newest) newest ;;
     update)
         update
@@ -234,6 +259,8 @@ Usage: lowdock <command>
   menu       Open the Start menu, or close it
   refresh    Look at the wallpaper again, after a script has changed it
   app N      Open or go to the Nth app in the dock, to put on a shortcut
+  export FILE  Save your settings without personal things to FILE
+  import FILE  Load settings from FILE, keeping a backup of your own
   update     Get the newest version, if there is one
   start, stop, restart
 HELP

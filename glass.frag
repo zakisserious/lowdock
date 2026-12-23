@@ -31,6 +31,9 @@ layout(std140, binding = 0) uniform buf {
     float beside;     // more room at both ends, for a drop wider than the dock
     vec4 drop;        // a drop that comes out of the dock: its middle, from that of the dock, and half its size
     float goo;        // how much they pull at each other, or 0 without one
+    vec4 rim;         // the first colour of its rim, which has glow2 at the other end
+    vec2 room;        // from it to the edge of the window: at the sides and above, and below
+    vec2 spot;        // where the pointer is, from the middle, and how much it shines
 };
 
 layout(binding = 1) uniform sampler2D backdrop;
@@ -55,6 +58,29 @@ vec2 part(vec4 high, vec4 t)
     vec4 inner = step(a, vec4(1.0));
     vec4 steep = mix(-0.5 * rest * rest, a * (1.5 * a - 2.0), inner) * sign(t);
     return vec2(dot(high, mix(rest * rest * rest / 6.0, near, inner)), dot(high, steep));
+}
+
+// Colours arrive multiplied by their alpha
+vec3 pure(vec4 c)
+{
+    return c.rgb / max(c.a, 0.001);
+}
+
+// How much of its shadow is left at a place, as it has to be gone before the edge of the window. A shadow that is cut
+// off there shows as a black line on KDE
+float kept(vec2 p, vec2 halfSize, vec2 room)
+{
+    vec2 left = vec2(room.x - max(abs(p.x) - halfSize.x, -p.y - halfSize.y), room.y - (p.y - halfSize.y));
+    float corner = max(0.0, min(abs(p.x) - halfSize.x, p.y - halfSize.y)); // two edges are near there
+    return clamp((min(left.x, left.y) - corner - 2.5) / 5.0, 0.0, 1.0);
+}
+
+// Light that follows the pointer, and how much of it is here
+float shone(vec2 p, float high)
+{
+    vec2 at = (p - vec2(spot.x, high * 0.35)) / vec2(high * 1.5, high * 1.15);
+    float s = max(0.0, 1.0 - dot(at, at));
+    return spot.y * s * s;
 }
 
 // The dock and a drop beside it as one liquid. How far from both, and how much of that is the drop.
@@ -120,18 +146,21 @@ void main()
 
     // Light from the upper left, and its reflection on the far side
     float facing = dot(n, normalize(vec2(-0.45, -0.9)));
-    float rim = smoothstep(-2.2, -0.9, d);
-    colour += rim * (0.10 + 0.55 * pow(max(facing, 0.0), 1.5) + 0.28 * pow(max(-facing, 0.0), 2.0));
+    float lip = smoothstep(-2.2, -0.9, d);
+    colour += lip * (0.10 + 0.55 * pow(max(facing, 0.0), 1.5) + 0.28 * pow(max(-facing, 0.0), 2.0));
     colour += t * t * t * 0.07;
     colour += 0.05 * smoothstep(0.1, -1.0, p.y / halfSize.y);
 
     float crest = glow.a * up * (1.0 - wet) * (0.35 + 0.65 * clamp(high / max(peak, 1.0) * 1.6, 0.0, 1.0));
-    vec3 light = mix(glow.rgb, glow2.rgb, smoothstep(0.1, 0.95, abs(p.x) / halfSize.x));
+    vec3 light = mix(pure(glow), pure(glow2), smoothstep(0.1, 0.95, abs(p.x) / halfSize.x));
     colour = mix(colour, light, crest * (0.38 * exp(min(d, 0.0) / 8.0) + 0.4 * exp(min(d, 0.0) / 1.3)));
 
     float inside = smoothstep(0.6, -0.6, d);
+    vec3 edged = mix(pure(rim), pure(glow2), smoothstep(-0.9, 0.9, p.x / halfSize.x));
+    float lamp = shone(flat_, halfSize.y);
+    colour = mix(colour, edged, min(1.0, rim.a * 0.35 * smoothstep(-2.6, -1.0, d) + lamp * (0.16 + 0.6 * smoothstep(-2.6, -1.0, d))));
     float far = max(d - 1.0, 0.0) / max(margin, 1.0);
-    float shadow = 0.30 * pow(max(0.0, 1.0 - far), 3.0) * (1.0 - inside);
+    float shadow = 0.30 * pow(max(0.0, 1.0 - far), 3.0) * (1.0 - inside) * kept(flat_, halfSize, room);
     float halo = crest * (1.0 - inside) * 0.42 * exp(-max(d, 0.0) / 3.0);
     fragColor = vec4(clamp(colour, 0.0, 1.0) * inside + light * halo, inside + max(shadow, halo)) * qt_Opacity;
 }

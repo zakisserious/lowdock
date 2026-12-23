@@ -28,11 +28,15 @@ ShellRoot {
     readonly property string version: "1.7.3"
     property bool settingsOpen: false
     property bool startOpen: false
+    property bool startThere: false // also while it goes back into its button
+    onStartOpenChanged: if (startOpen) startThere = true
     readonly property bool panelOpen: settingsOpen || startOpen
     readonly property var used: finder.used // app id -> times opened, for the Start menu
     property bool keys: false // being used from the keyboard, after `lowdock keys`
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
+    property string dragNear: "" // app or folder it is over
+    property string dragOnto: "" // that, once it is held there for a moment: it would go into a folder with it
     property var badges: ({}) // app id -> unread count
     // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
     // active, so keep to the last one meanwhile.
@@ -101,7 +105,7 @@ ShellRoot {
     Binding {
         target: root.desk
         property: "watching"
-        value: root.shown && config.glass || !config.autoHide || config.showOnEmpty
+        value: root.shown && root.glassy || !config.autoHide || config.showOnEmpty
     }
 
     Binding {
@@ -151,17 +155,114 @@ ShellRoot {
         return win.windowsByApp[id] ?? windowsByApp[id] ?? [];
     }
 
+    // ---- Folders of pinned apps ----
+    // "groups" names each folder and lists its apps; "pinned" stays the flat list of every app
+    function arrayOf(value: var): var {
+        return Array.isArray(value) ? value : value && typeof value.length === "number" ? Array.from(value) : [];
+    }
+
+    function groupsList(): var {
+        return arrayOf(config.groups).filter(g => g && typeof g.name === "string" && g.name && g.apps !== undefined).map(g => ({ name: g.name, apps: arrayOf(g.apps) }));
+    }
+
+    function isGroup(id: string): bool {
+        return id[0] === "/" && groupsList().some(g => "/" + g.name === id);
+    }
+
+    function groupFor(id: string): var {
+        return groupsList().find(g => "/" + g.name === id) ?? null;
+    }
+
+    function groupApps(id: string): var {
+        return groupFor(id)?.apps ?? [];
+    }
+
+    function groupOf(app: string): var {
+        return groupsList().find(g => g.apps.includes(app)) ?? null;
+    }
+
+    function freeGroupName(name: string, except: string): string {
+        let free = name;
+        for (let i = 2; groupsList().some(g => g.name === free && "/" + g.name !== except); i++)
+            free = `${name} ${i}`;
+        return free;
+    }
+
+    // Where the pinned apps go, each group in the place of its first app
+    function pinnedSlots(base: var): var {
+        const out = [];
+        for (const id of base) {
+            const g = groupOf(id);
+            if (g) {
+                const gid = "/" + g.name;
+                if (!out.includes(gid))
+                    out.push(gid);
+            } else {
+                out.push(id);
+            }
+        }
+        return out;
+    }
+
+    function joinGroup(id: string, onto: string): void {
+        if (!config.pinned.includes(id) || id === onto)
+            return;
+        const groups = groupsList().map(g => ({ name: g.name, apps: [...g.apps] }));
+        const target = groups.find(g => "/" + g.name === onto);
+        if (target) {
+            if (!target.apps.includes(id))
+                target.apps.push(id);
+        } else if (config.pinned.includes(onto)) {
+            const at = groups.find(g => g.apps.includes(onto));
+            if (at && !at.apps.includes(id))
+                at.apps.push(id);
+            else if (!at)
+                groups.push({ name: freeGroupName("Folder", ""), apps: [onto, id] });
+        } else {
+            return;
+        }
+        set("groups", groups);
+    }
+
+    // Out of its folder. One app left alone comes out too; pinned keeps it
+    function takeOutOfGroup(app: string, id: string): void {
+        const g = groupFor(id);
+        if (!g || !g.apps.includes(app))
+            return;
+        const left = g.apps.filter(a => a !== app);
+        const groups = groupsList().filter(x => x.name !== g.name).map(x => ({ name: x.name, apps: [...x.apps] }));
+        if (left.length > 1)
+            groups.push({ name: g.name, apps: left });
+        set("groups", groups);
+    }
+
+    function takeAllOutOfGroup(id: string): void {
+        const g = groupFor(id);
+        if (g)
+            set("groups", groupsList().filter(x => x.name !== g.name));
+    }
+
+    function renameGroup(id: string, to: string): string {
+        const g = groupFor(id), name = to.trim();
+        if (!g || !name || "/" + name === id)
+            return id;
+        const free = freeGroupName(name, id);
+        set("groups", groupsList().map(x => x.name === g.name ? { name: free, apps: [...x.apps] } : x));
+        return "/" + free;
+    }
+
     // What the dock shows, left to right: pinned apps, other running apps, then folders ("@/path")
     // and the Trash ("@trash"). Ids starting with "|" are dividers, "&media" is what's playing, "&search" opens search, and
-    // while searching there are answers ("=42") and web searches ("?words").
+    // while searching there are answers ("=42") and web searches ("?words"). App folders on the dock are "/Name".
     readonly property list<string> slots: {
         return finder.query ? finder.results : slotsFor(win.windowsByApp);
     }
 
     function slotsFor(windows: var): var {
-        const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windows[id]);
-        const running = Object.keys(windows).filter(id => !pinned.includes(id));
-        const places = config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home));
+        const flat = config.pinned.filter(id => entryFor(id) || windows[id]);
+        const pinned = dragOrder ?? pinnedSlots(flat);
+        const running = Object.keys(windows).filter(id => !pinned.some(p => p === id || isGroup(p) && groupApps(p).includes(id)));
+        const places = [...tools.ids, ...config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home))];
         places.push(...drives.ids);
         if (config.trash)
             places.push("@trash");
@@ -184,6 +285,10 @@ ShellRoot {
     }
 
     function nameOf(id: string): string {
+        if (isGroup(id))
+            return groupFor(id)?.name ?? id.slice(1);
+        if (tools.has(id))
+            return tools.nameOf(id);
         if (id === "&search")
             return "Search";
         if (id === "&start")
@@ -223,7 +328,15 @@ ShellRoot {
         return /\.pdf$/i.test(name) ? "application-pdf" : "text-x-generic";
     }
 
+    // The dock's own things are drawn in the theme's colours, from a picture that has only their shape
+    function shapeOf(id: string): string {
+        const name = !shaders ? "" : id === "@trash" ? trashFiles.count ? "trash-full" : "trash" : id === "&shelf" ? tools.iconOf(id).includes("full") ? "shelf-full" : "shelf" : id === "&clipboard" ? "clipboard" : isPlace(id) ? /download/i.test(nameOf(id)) ? "downloads" : "folder" : "";
+        return name && Qt.resolvedUrl(`own-${name}.svg`).toString();
+    }
+
     function iconOf(id: string): string {
+        if (tools.has(id))
+            return tools.iconOf(id);
         if (id[0] === "!" || id === "&timer")
             return Quickshell.iconPath(finder.actionIcon(id), "preferences-system");
         if (id === "&search")
@@ -318,6 +431,14 @@ ShellRoot {
         onOpened: path => root.openFolder(root.fileUrl(path))
     }
 
+    // The shelf, clipboard, weather and system stats
+    readonly property Tools tools: Tools {
+        shell: root
+        config: root.settings
+        seen: mainDock.visible || others.instances.some(d => d.visible)
+    }
+    readonly property var settings: config
+
     Search {
         id: finder
 
@@ -407,17 +528,55 @@ ShellRoot {
         id: sounds
 
         shell: root
-        active: (config.sounds || config.visualizer && win.previewId !== "") && root.shown
+        active: (config.sounds || win.engaged) && root.shown
     }
 
     readonly property Beat beat: Beat {
-        active: config.dance && root.shown && (root.player?.isPlaying ?? false)
+        // Without shaders only the icons can move
+        active: config.dance && root.shown && (config.danceIcons || root.shaders) && (root.player?.isPlaying ?? false)
+        light: root.light
+    }
+
+    readonly property bool light: effects.light
+    readonly property bool glassy: config.glass && !light
+    readonly property bool shaders: Quickshell.env("QT_QUICK_BACKEND") !== "software"
+
+    Effects {
+        id: effects
+
+        wanted: config.effects
+        moving: root.beat.active || win.slide > 0 && win.slide < 1
+        busy: loginTimer.running
+    }
+
+    readonly property Still still: Still {
+        desk: root.desk.name
+        asking: root.settingsOpen
+    }
+
+    function isKept(id: string): bool {
+        return config.pinned.includes(id);
     }
 
     readonly property Live live: Live {
         shell: root
         active: config.live && root.shown
         volumes: config.liveVolume
+        singing: config.lyrics && config.lyricsDrop && root.shown && root.lyrics.found === "found" && (root.player?.isPlaying ?? false)
+    }
+
+    readonly property Lyrics lyrics: Lyrics {
+        plain: root.light
+        player: root.player
+        active: config.lyrics
+        always: config.lyricsDrop && root.shown && (root.player?.isPlaying ?? false)
+    }
+
+    readonly property Floater floater: Floater {
+        shell: root
+        config: config
+        theme: theme
+        lyrics: root.lyrics
     }
 
     function timeOf(seconds: int): string {
@@ -642,6 +801,10 @@ ShellRoot {
     // ---- Actions ----
 
     function activate(id: string, newWindow: bool): void {
+        if (isGroup(id)) {
+            win.openGroup(id);
+            return;
+        }
         if (id === "&search") {
             toggleKeys();
             return;
@@ -652,6 +815,10 @@ ShellRoot {
         }
         if (id === "&timer") {
             timers.stop();
+            return;
+        }
+        if (tools.has(id)) {
+            win.openTool(id);
             return;
         }
         if (id[0] === "!") {
@@ -745,6 +912,17 @@ ShellRoot {
             windows[((windows.indexOf(activeWindow) + step) % windows.length + windows.length) % windows.length].activate();
     }
 
+    // With Ctrl held it is how loud that app is, and nothing else
+    function turn(id: string, step: int): void {
+        const app = id === "&media" ? appOfPlayer(player) : id;
+        if (sounds.byApp[app]) {
+            sounds.change(app, -step * 0.05);
+            live.volumeOf(app, sounds.loudness(app), sounds.muted(app));
+        } else if (id === "&media") {
+            scroll(id, step);
+        }
+    }
+
     function focusWindow(window: var): void {
         focusTimer.target = window;
         focusTimer.interval = open ? 300 : 1;
@@ -763,7 +941,17 @@ ShellRoot {
                 workingDirectory: entry.workingDirectory
             });
         else
-            entry.execute();
+            execute(entry);
+    }
+
+    // An app or one of its actions, without what is set only for the dock
+    function execute(what: var): void {
+        const environment = { MALLOC_CONF: null };
+        if (Quickshell.env("LOWDOCK_AGAIN")) {
+            environment.QT_QUICK_BACKEND = null;
+            environment.LOWDOCK_AGAIN = null;
+        }
+        Quickshell.execDetached({ command: what.command, workingDirectory: what.workingDirectory ?? "", environment });
     }
 
     function isHidden(window: var): bool {
@@ -794,6 +982,10 @@ ShellRoot {
     // Files dropped on an icon: bin them, move them into the folder, or open them with the app
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
+        if (id === "&shelf" && tools.shelf) {
+            tools.shelf.add(files);
+            return;
+        }
         // A name that isn't UTF-8 can't be turned into a path here; the bin takes the address itself
         const paths = [];
         for (const u of files) {
@@ -862,7 +1054,23 @@ ShellRoot {
     }
 
     function usePreset(p: var): void {
-        set("colors", { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent, accent2: p.accent2 });
+        set(theme.own, coloursOf(p));
+    }
+
+    function coloursOf(p: var): var {
+        return { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent, accent2: p.accent2 };
+    }
+
+    // The first time, the colours in use stay for the half of the day that they suit, and the other half gets a preset
+    function setDayNight(on: bool): void {
+        if (on && !Object.keys(config.dayColors).length && !Object.keys(config.nightColors).length) {
+            const light = theme.surface.hslLightness > 0.55;
+            const preset = name => coloursOf(theme.presets.find(p => p.name === name));
+            const now = config.colors;
+            config.dayColors = light ? now : preset("White");
+            config.nightColors = light ? preset("Black") : now;
+        }
+        set("dayNight", on);
     }
 
     // Stays open, so colours can be tried one after another. Takes the opacity because config still
@@ -872,14 +1080,14 @@ ShellRoot {
             win.menuRows = colourMenu(alpha);
             return true;
         };
-        const current = config.colors.surface ?? "";
+        const current = config[theme.own].surface ?? "";
         const seeThrough = !config.glass && (opacity ?? theme.caelestiaAlpha) < 1;
         return [
             {
                 text: "Follow My Theme",
-                checked: !Object.keys(config.colors).length,
+                checked: !Object.keys(config[theme.own]).length,
                 run: () => {
-                    set("colors", {});
+                    set(theme.own, {});
                     if (!config.glass)
                         set("opacity", null);
                     return again(null);
@@ -1017,6 +1225,20 @@ ShellRoot {
                 { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
+        if (isGroup(id))
+            return [
+                { text: "Open", run: () => {
+                    win.openGroup(id);
+                    return true;
+                } },
+                { text: "Rename", run: () => {
+                    win.openGroup(id, true);
+                    return true;
+                } },
+                { text: "Take all out", run: () => takeAllOutOfGroup(id) }
+            ];
+        if (tools.has(id))
+            return tools.menuFor(id);
         if (id === "&timer")
             return [{ text: "Stop the Timer", run: () => timers.stop() }, { text: "One More Minute", run: () => timers.start(Math.max(0, timers.left) + 60) }];
         if (id[0] === "!")
@@ -1053,6 +1275,7 @@ ShellRoot {
                 { text: "Next", run: () => player?.next() },
                 { text: "Previous", run: () => player?.previous() },
                 {},
+                { text: floater.open ? "Put the Player Away" : "Float the Player", signs: ["window-new-symbolic", "window-restore-symbolic"], run: () => floater.toggle() },
                 { text: `Go to ${player?.identity ?? "Player"}`, run: () => raisePlayer() },
                 { text: "Remove from Dock", run: () => set("media", false) }
             ];
@@ -1102,7 +1325,7 @@ ShellRoot {
             rows.push({
                 text: a.name,
                 run: () => {
-                    a.execute();
+                    execute(a);
                     hide();
                 }
             });
@@ -1110,7 +1333,7 @@ ShellRoot {
             rows.push({});
 
         if (sounds.byApp[id])
-            rows.push({ text: "Mute", checked: sounds.muted(id), run: () => sounds.toggle(id) }, {});
+            rows.push({ text: "Volume", app: id, turn: by => sounds.change(id, by), run: () => { sounds.toggle(id); return true; } }, { text: "Mute", checked: sounds.muted(id), run: () => sounds.toggle(id) }, {});
 
         rows.push({ text: config.pinned.includes(id) ? "Remove from Dock" : "Keep in Dock", run: () => togglePin(id) });
         if (entry)
@@ -1120,6 +1343,7 @@ ShellRoot {
             rows.push({
                 text: "Never Show in Dock",
                 run: () => {
+                    removeFromGroup(id);
                     set("pinned", config.pinned.filter(p => p !== id));
                     set("ignored", [...config.ignored, ...new Set(windows.map(w => w.appId))]);
                 }
@@ -1164,6 +1388,10 @@ ShellRoot {
             keepBroken.running = true;
         else
             configFile.writeAdapter();
+    }
+
+    function reloadSettings(): void {
+        configFile.reload();
     }
 
     // A dock.json with a slip in it can't be read, and would be lost if settings were saved over it
@@ -1312,31 +1540,102 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     }
 
     // Move the dragged app to the slot under `cursor`. A running app dragged in among the pinned
-    // ones becomes pinned, unless it is dragged back out before being dropped.
+    // ones becomes pinned, unless it is dragged back out before being dropped. Held still over another
+    // pinned app or folder, letting go puts it in a folder with it.
     // Dragged up and away (`out`), it leaves the dock.
     function dragTo(id: string, cursor: real, out: bool): void {
-        const order = dragOrder ?? slots.filter(p => config.pinned.includes(p));
+        const order = dragOrder ?? slots.filter(p => config.pinned.includes(p) || isGroup(p));
         const others = order.filter(p => p !== id);
-        const index = Math.floor(cursor / win.cell) - (config.start ? 1 : 0);
-        if (!out && (config.pinned.includes(id) || index < order.length))
-            others.splice(Math.max(0, index), 0, id);
+        const near = dragNear;
+        dragNear = "";
+        if (out) {
+            dragOnto = "";
+            if (others.join() !== order.join() || !dragOrder)
+                dragOrder = others;
+            return;
+        }
+        const index = Math.max(0, Math.min(order.length, Math.floor(cursor / win.cell) - (config.start ? 1 : 0)));
+        const over = order[index] ?? "";
+        const beside = cursor - (index + (config.start ? 1 : 0) + 0.5) * win.cell;
+        if (over && over !== id && Math.abs(beside) < win.cell * 0.27 && config.pinned.includes(id) && (config.pinned.includes(over) || isGroup(over))) {
+            dragNear = over;
+            if (near !== over) {
+                dragOnto = "";
+                holdOn.restart();
+            }
+            if (!dragOrder)
+                dragOrder = order;
+            return;
+        }
+        dragOnto = "";
+        if (over === id) {
+            if (!dragOrder)
+                dragOrder = order;
+            return;
+        }
+        let at = over ? others.indexOf(over) + (beside > 0 ? 1 : 0) : others.length;
+        if (at < 0)
+            at = others.length;
+        if (config.pinned.includes(id) || index < order.length)
+            others.splice(Math.max(0, Math.min(others.length, at)), 0, id);
         if (others.join() !== order.join() || !dragOrder)
             dragOrder = others;
     }
 
+    Timer {
+        id: holdOn
+
+        interval: 450
+        onTriggered: root.dragOnto = root.dragNear
+    }
+
     function endDrag(save: bool): void {
-        if (save && dragOrder) {
+        const id = win.dragId;
+        if (dragNear && !dragOnto && dragOrder) { // only passing by, so it takes that place
+            const others = dragOrder.filter(p => p !== id);
+            others.splice(dragOrder.indexOf(dragNear), 0, id);
+            dragOrder = others;
+        }
+        if (save && dragOnto && id)
+            joinGroup(id, dragOnto);
+        else if (save && dragOrder) {
+            const flat = [];
+            for (const p of dragOrder) {
+                if (isGroup(p))
+                    flat.push(...groupApps(p));
+                else
+                    flat.push(p);
+            }
             // Pins for apps that aren't installed right now aren't shown; keep them at the end
-            const unseen = config.pinned.filter(p => !dragOrder.includes(p) && p !== win.dragId);
-            set("pinned", [...dragOrder, ...unseen]);
+            const unseen = config.pinned.filter(p => !flat.includes(p) && p !== id);
+            set("pinned", [...flat, ...unseen]);
         }
         dragOrder = null;
+        dragNear = "";
+        dragOnto = "";
+        holdOn.stop();
         win.dragId = "";
         win.dragOut = false;
     }
 
+    function removeFromGroup(id: string): void {
+        const g = groupOf(id);
+        if (!g)
+            return;
+        const left = g.apps.filter(a => a !== id);
+        const groups = groupsList().filter(x => x.name !== g.name).map(x => ({ name: x.name, apps: [...x.apps] }));
+        if (left.length > 1)
+            groups.push({ name: g.name, apps: left });
+        set("groups", groups);
+    }
+
     function togglePin(id: string): void {
-        set("pinned", config.pinned.includes(id) ? config.pinned.filter(p => p !== id) : [...config.pinned, id]);
+        if (config.pinned.includes(id)) {
+            removeFromGroup(id);
+            set("pinned", config.pinned.filter(p => p !== id));
+        } else {
+            set("pinned", [...config.pinned, id]);
+        }
     }
 
     // Focus the chosen window once the dock is gone, so the window under the pointer can't steal it
@@ -1559,6 +1858,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             id: config
 
             property list<string> pinned: []
+            property var groups: [] // app folders: [{ name, apps }], beside the flat pinned list
             property list<string> ignored: ["org.quickshell"]
             property list<string> openAtLogin: []
             property string terminal: "foot" // for apps that run in a terminal
@@ -1568,16 +1868,33 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool musicColors: false // takes the colours of what's playing from its cover
             property bool search: true // a button for it, beside the folders
             property bool start: false // a button for the Start menu, before the apps
+            property string startIcon: "dock" // or one of the others in Mark.qml, or the path of a picture
             property list<string> startPinned: [] // on its first page; those on the dock if there are none
+            property var startFolders: ({}) // the apps in each of its folders. "/Name" in startPinned is where one is
+            property bool startRecent: true // the files opened last, on its first page
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
             property bool visualizer: true // bars that move with the sound, in the preview of what plays it
             property bool dance: false // the dock's upper edge moves with the music
             property bool danceIcons: true // ...and the icons with it
+            property bool lively: true // icons spring when clicked, and make room when one is dragged
+            property bool pet: false // a small pet that walks, naps and dances on the dock's upper edge
+            property string petKind: "cat" // cat, dog, bunny, penguin, duck or slime
             property bool live: true // tells about the next song, calls, downloads and the like on a drop
             property bool liveVolume: false // ...and about the volume, which most desktops do themselves
+            property bool lyrics: false // the words of the song in the player; asks lrclib.net, so it is told what plays
+            property bool lyricsDrop: false // ...and on the dock, for as long as it plays
+            property string lyricsSide: "left" // on a longer end of it: "left", "right" or "both", or "above" it
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
+            property bool shelf: false // keeps files at hand
+            property bool clipboard: false // what was copied, in memory only
+            property bool clipboardPaused: false
+            property bool weather: false // from Open-Meteo, for the place below
+            property var weatherPlace: null // { name, latitude, longitude }, chosen in the settings
+            property bool weatherFahrenheit: false
+            property bool weatherGlass: false // rain, snow or sunlight on the dock, from the weather above
+            property bool stats: false // processor, memory, temperature and network
             property bool clock: false // the time and the system tray, for a desktop without a bar
             property bool attention: true // come up when an app wants to be looked at
             property bool updates: true // say in the menu when there is a newer version
@@ -1592,8 +1909,12 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property real magnification: 1.6
             property bool previews: true
             property var colors: ({}) // overrides for any of theme.defaults
+            property bool dayNight: false // two sets instead: by day and by night, as the desktop is light or dark
+            property var dayColors: ({})
+            property var nightColors: ({})
             property var opacity: null // 0 to 1, or null to match Caelestia
             property bool glass: false
+            property string effects: "auto" // or "full", or "light" for a slow computer
 
             onAutoHideChanged: {
                 if (!autoHide)
@@ -1638,6 +1959,9 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             { name: "Gold", surface: "#1c1710", raised: "#2f271b", text: "#faf0dc", muted: "#a8977a", line: "#4f4330", accent: "#ffcf5c", accent2: "#ff8f4a" },
             { name: "Coffee", surface: "#211813", raised: "#35281f", text: "#f6e9de", muted: "#a98f7e", line: "#543f31", accent: "#e8b48a", accent2: "#f28f79" }
         ]
+        readonly property bool day: Application.styleHints.colorScheme === Qt.ColorScheme.Light
+        // Which of the settings has the colours in use
+        readonly property string own: !config.dayNight ? "colors" : day ? "dayColors" : "nightColors"
         property var file: null // colors.json, written by matugen or anything else
         property var caelestia: null
         property var pywal: null
@@ -1661,7 +1985,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
         // First source that has a usable value for this colour
         function pick(name: string): color {
-            for (const source of [config.musicColors ? music : null, config.colors, file, caelestia, pywal]) {
+            for (const source of [config.musicColors ? music : null, config[own], file, caelestia, pywal]) {
                 const value = source?.[name] ?? (name === "accent2" && source?.accent ? beside(source.accent) : null);
                 try {
                     if (value)
@@ -1883,9 +2207,10 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     }
 
     LazyLoader {
-        active: root.startOpen
+        active: root.startThere
 
         Start {
+            wanted: root.startOpen
             shell: root
             config: config
             theme: theme
@@ -1893,6 +2218,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             screen: win.screen
             visible: true
             onDismissed: root.startOpen = false
+            onGone: if (!root.startOpen) root.startThere = false
         }
     }
 

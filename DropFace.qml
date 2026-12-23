@@ -13,14 +13,19 @@ Item {
     property bool bars: false
     property var node: null
 
+    readonly property bool held: card.pressed
+
     signal pressed
+    signal pulled(at: point, from: point)
+    signal dropped
 
     readonly property var sizes: ({
             song: Qt.size(Math.min(300, 70 + Math.max(title.implicitWidth, artist.implicitWidth)), 54),
             volume: Qt.size(212, 40),
             note: Qt.size(Math.min(320, 62 + Math.max(noteTitle.implicitWidth, noteText.implicitWidth)), 50),
             call: Qt.size(callRow.implicitWidth + 26, 40),
-            player: Qt.size(338, 108)
+            lyrics: Qt.size(Math.max(180, words.wide + 44), (words.rows > 1 ? 58 : 40) + words.below),
+            player: Qt.size(338, card.height + 4)
         })
     readonly property size wanted: sizes[kind] ?? Qt.size(120, 40)
 
@@ -109,8 +114,23 @@ Item {
         Sign {
             x: 14
             anchors.verticalCenter: parent.verticalCenter
+            visible: !volumeOf.visible
             names: face.notice?.muted || !face.notice?.value ? ["audio-volume-muted-symbolic"] : face.notice.value < 0.5 ? ["audio-volume-low-symbolic"] : ["audio-volume-high-symbolic"]
             ink: face.theme.text
+        }
+
+        // Whose it is, if only of one app
+        Image {
+            id: volumeOf
+
+            visible: !!face.notice?.app
+            x: 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: 24
+            height: 24
+            sourceSize: Qt.size(48, 48)
+            opacity: face.notice?.muted ? 0.4 : 1
+            source: face.notice?.app ? face.shell.iconOf(face.notice.app) : ""
         }
 
         Rectangle {
@@ -245,13 +265,35 @@ Item {
         }
     }
 
+    Face {
+        of: "lyrics"
+
+        LyricLine {
+            id: words
+
+            anchors.centerIn: parent
+            width: 340
+            height: parent.height - 4
+            more: true
+            lyrics: face.shell.lyrics
+            theme: face.theme
+            on: face.kind === "lyrics" && face.live.kind === "lyrics"
+        }
+    }
+
     MediaCard {
+        id: card
+
         anchors.centerIn: parent
         player: face.shell.player
         theme: face.theme
         current: face.kind === "player"
         showBars: face.bars
         node: face.node
+        lyrics: face.shell.lyrics
+        movable: true
+        onPulled: (at, from) => face.pulled(at, from)
+        onDropped: face.dropped()
         onRaised: face.shell.raisePlayer()
     }
 }

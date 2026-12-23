@@ -31,10 +31,17 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
   calendar, or the network, sound or battery for quick settings.
-- **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
+- **Everyday tools, if you want them.** Switch them on in the settings: a shelf to drop files on and drag them out of again,
+  what you copied before, the weather, and how busy the computer is. Each has its place on the dock, and one that is off isn't loaded.
+- **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu, or turn it down
+  there. Scrolling on it with Ctrl held does the same.
 - **A dock that dances.** Switch it on in the settings, and its upper edge moves with the music. So do the icons, if you like.
 - **It tells you things.** The next song, a finished download or a call you are in comes out of the dock as a drop of its glass.
   Click the song for the whole player, or the microphone to mute it.
+- **Lyrics.** Switch them on in the settings, and the player shows the line that is sung. They can stay on the dock too, for
+  as long as the song plays.
+- **A player to put anywhere.** Drag the player off the dock and it becomes a small window that stays where you leave it.
+  Drop it on the dock again, or close it, to put it away.
 - **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
   next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
@@ -114,6 +121,8 @@ backup; on KDE it adds an autostart entry and a shortcut. The first time, your d
 | `lowdock menu` | Open the Start menu, or close it |
 | `lowdock keys` | Open the dock to use from the keyboard |
 | `lowdock app 1` | Open or go to the first app in the dock, and so on |
+| `lowdock export FILE` | Save your settings without personal things to FILE |
+| `lowdock import FILE` | Load settings from FILE, keeping a backup of your own |
 | `lowdock refresh` | Look at the wallpaper and colours again |
 | `lowdock update` | Get the newest version, if there is one |
 | `lowdock restart`, `start`, `stop` | Control the running dock |
@@ -194,19 +203,22 @@ back.
 
 Right-click a divider and choose **Dock Settings**, or run `lowdock settings`. Changes apply straight away.
 
-They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself:
+They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself. To move them to another computer,
+run `lowdock export FILE` and `lowdock import FILE` (or use the **More** page of the settings). The file is
+`{ "lowdock": 1, "from": "linux", "settings": { ... } }` and leaves out apps, folders, the terminal and your weather
+town. Every value is checked; a file that doesn't pass changes nothing. Import keeps a numbered backup `dock.json.bak`.
 
 | Key | Meaning |
 |---|---|
 | `pinned` | Apps in order, by desktop file name without `.desktop` |
-| `groups` | App folders on the dock: `[{"name": "Games", "apps": [...]}]`, with paths like `pinned` on Windows. `pinned` stays the flat list of every app |
+| `groups` | App folders on the dock: `name` and the `apps` in each. `pinned` still lists every app |
 | `openAtLogin` | Apps to start at login |
 | `ignored` | Window classes to leave out |
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
 | `start` | Show a button for the Start menu |
-| `startIcon` | How that looks: `"dock"`, `"orb"`, `"dots"`, `"tiles"`, `"petals"`, or the path of a picture |
+| `startIcon` | How that looks: `"dock"`, `"orb"`, `"dots"`, `"tiles"`, `"petals"`, or the path of a picture or GIF of your own |
 | `startPinned` | Apps on the Start menu's first page. Those on the dock if there are none. Drag one onto another there for a folder |
 | `startFolders` | The apps in each of its folders, by name |
 | `startRecent` | Show the files opened last on its first page |
@@ -220,15 +232,19 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `danceIcons` | Move the icons with it, if `dance` is on |
 | `live` | Tell about the next song, calls, finished downloads, headphones and the battery on a drop that comes out of the dock |
 | `liveVolume` | And about the volume. Off to begin with, as most desktops show that themselves |
+| `lyrics` | Show the words of the song in the player. Off to begin with, as it asks [lrclib.net](https://lrclib.net); see below |
+| `lyricsDrop` | And on the dock while the song plays, if `lyrics` is on. Off to begin with |
+| `lyricsSide` | Where on the dock: it gets longer on the `"left"` (to begin with), the `"right"` or `"both"` sides, or the words are `"above"` it |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
-| `clipboard` | What you copied, to copy it again. Off to begin with. Kept in memory only, until the dock stops |
+| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them |
+| `clipboard` | What you copied, to copy it again. Off to begin with. Kept in memory only. Linux needs `wl-clipboard` |
 | `clipboardPaused` | Keep nothing of what is copied for now |
-| `stats` | How busy the processor and memory are. Off to begin with. On Windows it reads them only while the dock is on screen |
 | `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
 | `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
 | `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |
-| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them |
+| `weatherGlass` | Rain, snow or sunlight on the dock, from the weather that was already fetched. Off to begin with |
+| `stats` | How busy the processor, memory and network are, and how warm it is. Off to begin with |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |
@@ -239,11 +255,16 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `ownWindows` | Apps you don't keep in the dock are only on the screen their windows are on |
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
+| `lively` | Icons spring when clicked and make room when one is dragged, and a click sends a small ripple along the dock. Still if your desktop's animations are off |
+| `pet` | A small pet on the dock's upper edge that walks, naps and dances to your music. Off to begin with |
+| `petKind` | Which one: `cat`, `dog`, `bunny`, `penguin`, `duck` or `slime` |
 | `previews` | Show an app's windows when you rest on it |
 | `colors` | Your own colours; see below |
+| `dayNight` | Use `dayColors` while your desktop is light and `nightColors` while it is dark, instead of `colors`. Off to begin with |
+| `dayColors`, `nightColors` | Those, written like `colors` |
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
 | `glass` | The liquid glass look |
-| `effects` | `"full"`, `"light"` for slow computers, or `"auto"`, which finds out by itself. Light is without bent glass and glow, at 30 updates a second |
+| `effects` | `"auto"`, `"full"`, or `"light"` for a slow computer: no glass or glow, and fewer and shorter movements. Auto is light without a graphics card, on a small computer, on battery saver, or once the dock was drawn too slowly |
 | `updates` | Ask GitHub once a day whether there is a newer version, and say so in the menu |
 
 ## Colours
@@ -252,7 +273,7 @@ Pick them in the settings popup, or leave the dock following your theme.
 
 Each colour comes from the first of these that has it:
 
-1. `colors` in `dock.json`
+1. `colors` in `dock.json`, or `dayColors` or `nightColors` if `dayNight` is on
 2. `colors.json` beside it, which matugen or any other tool can write
 3. Caelestia's current scheme
 4. pywal (`~/.cache/wal/colors.json`)
@@ -297,12 +318,22 @@ under other running apps, and `line` the borders and dividers.
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
 - If `dock.json` can't be read, it is kept as `dock.json.bad` before anything new is saved.
 - After changing the wallpaper or colours by hand, `lowdock refresh` has the dock look again.
+- The clipboard history is kept in memory only and is gone when the dock stops: the last 50 texts of up to 100 KB and
+  pictures of up to 1 MB. It leaves out passwords only if the password manager marks them as secret (`x-kde-passwordManagerHint`,
+  as KeePassXC does). One that doesn't is kept like any other text, so pause it or clear it then.
+- With the weather on, Open-Meteo gets the town you type when you press Enter, then the coordinates of the one you chose,
+  rounded to about a kilometre. It is asked every 30 minutes at most, only while the dock is in sight, and like any website it sees your
+  IP address. The dock never works out where you are. If it can't be reached at all, it is tried again after 5 minutes.
+- The files on the shelf are listed in `~/.local/state/lowdock/shelf.json`. With 100 on it, the oldest makes room for a new one.
 - The network and Bluetooth in the corner need Quickshell 0.3 or newer, NetworkManager and BlueZ.
 - On Sway, niri and the like, a bar is taken to be at the top, as they don't say where one is.
 - Liquid glass shows windows behind it live, about 20 times a second, and the rest of the screen (wallpaper, bars)
   as it was when the dock opened.
 - It uses about 65 MB of memory, some 9 MB more since it has a Start menu, and no CPU while hidden or resting. Moving along the dock takes around 15% of one
   core, and live glass over a changing window about 2% more.
+- With `lyrics` on, lrclib.net is sent the title, artist, album and length of a song when its words would be in sight.
+  What it says is kept in `~/.cache/lowdock/lyrics`, for the last 200 songs, so it isn't asked again. Not every song has them.
+- Scrolling with Ctrl held needs `typeOver`, as a desktop only says which keys are held to what has the keyboard.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The edge also reveals the dock over fullscreen windows.
 - On an empty workspace, launchers open over the dock. Clicking in the part that covers it, such as the search bar
