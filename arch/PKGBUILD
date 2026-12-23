@@ -1,6 +1,6 @@
 # Maintainer: zakisserious <147680120+zakisserious@users.noreply.github.com>
 pkgname=lowdock
-pkgver=1.7.3
+pkgver=1.8.0
 pkgrel=1
 pkgdesc="Dock for Hyprland, KDE Plasma and other Wayland desktops, with live glass, search and window previews"
 arch=('x86_64' 'aarch64')
