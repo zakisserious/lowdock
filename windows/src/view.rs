@@ -1521,7 +1521,7 @@ impl Dock {
                 y += 38.0 * s;
                 slide!("Transparency", (0.95 - cf.alpha()) / 0.95, format!("{:.0}%", (1.0 - cf.alpha()) * 100.0), cf.look() > 0, Slide::Clear);
                 if cf.glass && self.can_hide {
-                    toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass));
+                    toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass), 2);
                 }
                 heading!("Icons");
                 slide!("Icon size", (cf.icon_size - 28.0) / 68.0, format!("{:.0}", cf.icon_size), true, Slide::Icon);

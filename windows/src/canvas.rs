@@ -362,6 +362,89 @@ struct Column {
     glow: u32,
 }
 
+/// The columns of a slab between its round ends, for `middle_row`
+#[derive(Default)]
+struct Middle {
+    up: Vec<f32>,
+    stretch: Vec<f32>,
+    light: Vec<f32>,
+    glow: Vec<u32>,
+}
+
+/// A row of `lay_wave` between the round ends of the slab, `d` below its edge: the same as each pixel worked out by
+/// itself, but four at a time, with what every 64-bit processor can do. Says how many it did; the last few are left.
+#[inline(always)]
+fn middle_row<'p>(to: &mut [[u8; 4]], m: &Middle, (d, half, from, s): (f32, f32, f32, f32), light: &[f32], row: impl Fn(i32) -> Option<&'p [[u8; 4]]>) -> usize {
+    use std::arch::x86_64::*;
+    const FINE: f32 = 64.0;
+    let n = to.len().min(m.up.len()) & !3;
+    // Safe: SSE2 is part of x86-64, and all that is read or written is `i + 4 <= n` of slices at least that long
+    unsafe {
+        let (one, zero) = (|v| _mm_set1_ps(v), _mm_setzero_si128());
+        // The two halves of four pixels, with 16 bits for each part, and a number for each pixel in the same places
+        let wide = |c| (_mm_unpacklo_epi8(c, zero), _mm_unpackhi_epi8(c, zero));
+        let each = |k| {
+            let k = _mm_or_si128(k, _mm_slli_epi32::<16>(k));
+            (_mm_unpacklo_epi32(k, k), _mm_unpackhi_epi32(k, k))
+        };
+        let mix = |a, b, k| {
+            let j = _mm_sub_epi16(_mm_set1_epi16(256), k);
+            _mm_srli_epi16::<8>(_mm_add_epi16(_mm_add_epi16(_mm_mullo_epi16(a, j), _mm_mullo_epi16(b, k)), _mm_set1_epi16(128)))
+        };
+        // Neighbours are mostly in the same rows of the picture
+        let mut at = i32::MIN;
+        let (mut near, mut next) = (None, None);
+        for i in (0..n).step_by(4) {
+            let (up, stretch) = (_mm_loadu_ps(m.up.as_ptr().add(i)), _mm_loadu_ps(m.stretch.as_ptr().add(i)));
+            let (d, half) = (one(d), one(half));
+            let above = _mm_cmplt_ps(_mm_add_ps(d, up), _mm_setzero_ps());
+            let inside = _mm_sub_ps(half, _mm_mul_ps(_mm_sub_ps(half, d), stretch));
+            let e = _mm_or_ps(_mm_and_ps(above, _mm_add_ps(d, up)), _mm_andnot_ps(above, inside));
+            // The row of the picture in 256ths, far above 0 so that cutting off is rounding down
+            let v = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_add_ps(e, one(from + 4096.0)), one(256.0)), one(0.5)));
+            let (rows, k) = (_mm_sub_epi32(_mm_srai_epi32::<8>(v), _mm_set1_epi32(4096)), _mm_and_si128(v, _mm_set1_epi32(255)));
+            let rows: [i32; 4] = std::mem::transmute(rows);
+            let (mut a, mut b) = ([[0u8; 4]; 4], [[0u8; 4]; 4]);
+            for q in 0..4 {
+                if rows[q] != at {
+                    (at, near, next) = (rows[q], row(rows[q]), row(rows[q] + 1));
+                }
+                if let Some(r) = near {
+                    a[q] = r[i + q];
+                }
+                if let Some(r) = next {
+                    b[q] = r[i + q];
+                }
+            }
+            let (a, b): (__m128i, __m128i) = (std::mem::transmute(a), std::mem::transmute(b));
+            let l = if light.is_empty() {
+                zero
+            } else {
+                // Where in the table, in which outside the slab comes first
+                let spot = _mm_add_ps(_mm_mul_ps(e, one(FINE / s)), one(9.0 * FINE + 1.5));
+                let spot: [i32; 4] = std::mem::transmute(_mm_cvttps_epi32(_mm_max_ps(spot, _mm_setzero_ps())));
+                let bright = spot.map(|k| light.get(k as usize).copied().unwrap_or(0.0));
+                _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(_mm_loadu_ps(bright.as_ptr()), _mm_loadu_ps(m.light.as_ptr().add(i))), one(0.5)))
+            };
+            if _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_or_si128(_mm_or_si128(a, b), l), zero)) == 0xffff {
+                continue;
+            }
+            let ((a0, a1), (b0, b1), (k0, k1), (l0, l1)) = (wide(a), wide(b), each(k), each(l));
+            let (g0, g1) = wide(_mm_loadu_si128(m.glow.as_ptr().add(i).cast()));
+            let there = to.as_mut_ptr().add(i).cast::<__m128i>();
+            let (t0, t1) = wide(_mm_loadu_si128(there));
+            let over = |c, t| {
+                let clear = _mm_sub_epi16(_mm_set1_epi16(255), _mm_shufflehi_epi16::<0xff>(_mm_shufflelo_epi16::<0xff>(c)));
+                let under = _mm_add_epi16(_mm_mullo_epi16(t, clear), _mm_set1_epi16(128));
+                // Divided by 255, rounded
+                _mm_add_epi16(c, _mm_srli_epi16::<8>(_mm_add_epi16(under, _mm_srli_epi16::<8>(under))))
+            };
+            _mm_storeu_si128(there, _mm_packus_epi16(over(mix(mix(a0, b0, k0), g0, l0), t0), over(mix(mix(a1, b1, k1), g1, l1), t1)));
+        }
+    }
+    n
+}
+
 /// The part of a row where a rounded rectangle has only its straight edge above or below, so that all of it is
 /// as far outside: from and to where, and how far
 fn straight(r: &Rect, radius: f32, y: f32) -> (f32, f32, f32) {
@@ -639,6 +722,23 @@ impl<'a> Canvas<'a> {
             lay_one(to, now.to_ne_bytes());
         };
 
+        // Between the round ends light depends only on how deep it is, of which below 0 is outside
+        let (mut flat, mut middle_columns, mut by_depth) = ((0, 0), Middle::default(), Vec::new());
+        if side == 2 {
+            let shown = &columns[(x0 as i32 - left) as usize..][..x1 - x0];
+            let round = |c: &Column| c.corner > radius - half;
+            flat.0 = shown.iter().position(|c| !round(c)).unwrap_or(0);
+            flat.1 = shown[flat.0..].iter().position(round).map_or(shown.len(), |n| flat.0 + n);
+            for c in &shown[flat.0..flat.1] {
+                middle_columns.up.push(c.up);
+                middle_columns.stretch.push(c.stretch);
+                middle_columns.light.push(c.light);
+                middle_columns.glow.push(c.glow);
+            }
+            if lit {
+                by_depth = outside.iter().rev().chain(&inside[1..]).copied().collect();
+            }
+        }
         for y in y0..y1 {
             let to = &mut self.px[y * self.w + x0..y * self.w + x1];
             let row = y as i32 - top;
@@ -651,7 +751,11 @@ impl<'a> Canvas<'a> {
                     let from = &p.px[row as usize * p.w + first..][..to.len()];
                     to.iter_mut().zip(from).for_each(|(t, f)| lay_one(t, *f));
                 } else {
-                    to.iter_mut().enumerate().for_each(|(i, t)| one(t, first + i, d));
+                    // In the round ends one by one, and between those many at a time
+                    let n = middle_row(&mut to[flat.0..flat.1], &middle_columns, (d, half, from, s), &by_depth, |n| {
+                        (0..deep as i32).contains(&n).then(|| &p.px[n as usize * p.w + first + flat.0..][..flat.1 - flat.0])
+                    });
+                    to.iter_mut().enumerate().filter(|(i, _)| !(flat.0..flat.0 + n).contains(i)).for_each(|(i, t)| one(t, first + i, d));
                 }
                 continue;
             }

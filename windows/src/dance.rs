@@ -82,9 +82,9 @@ impl Dance {
     /// that isn't every frame.
     pub fn moved(&mut self, high: f32) -> bool {
         let now = (self.levels.map(|v| v * self.amount), self.glow * self.amount);
-        let far = now.0.iter().zip(self.drawn.0).any(|(a, b)| (a - b).abs() * high > 0.2);
+        let far = now.0.iter().zip(self.drawn.0).any(|(a, b)| (a - b).abs() * high > 0.6);
         // The last time it has to become quite flat
-        let yes = far || (now.1 - self.drawn.1).abs() > 0.015 || self.amount < 1.0;
+        let yes = far || (now.1 - self.drawn.1).abs() > 0.04 || self.amount < 1.0;
         if yes {
             self.drawn = now;
         }

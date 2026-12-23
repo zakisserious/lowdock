@@ -141,7 +141,7 @@ impl Dock {
         let popup = std::mem::replace(&mut self.popup, Popup::None);
         let (rect, hits, bars_at, query) = (self.popup_rect.take(), std::mem::take(&mut self.hits), self.bars_at.take(), std::mem::take(&mut self.query));
         let (drag, press, launching) = (self.drag.take(), self.press.take(), self.launching.take());
-        let was = (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new);
+        let was = (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new, self.behind_moved);
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer) = (false, false, false, false, true, 1.0, 0.0, (-1.0, -1.0));
         self.wanted_at = Instant::now() - Duration::from_secs(5);
         // Lightly only the dock itself dances
@@ -154,7 +154,7 @@ impl Dock {
         f(self);
         self.told = told;
         self.dance.amount = dances;
-        (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new) = was;
+        (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new, self.behind_moved) = was;
         (self.drag, self.press, self.launching) = (drag, press, launching);
         (self.popup_rect, self.hits, self.bars_at, self.query) = (rect, hits, bars_at, query);
         self.popup = popup;

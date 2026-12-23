@@ -328,6 +328,7 @@ pub struct Dock {
     pub sky: crate::sky::Sky,
     /// How long the docks on other screens took this time
     spent: Duration,
+    mirrors_turn: bool,
     /// Every screen, as of a moment ago
     pub screens: Vec<(RECT, RECT, f32)>,
     /// Something fills a screen: a game, or a film
@@ -461,6 +462,7 @@ pub struct Dock {
     pub behind: Option<(Picture, Picture, (f32, f32))>,
     pub behind_all: bool,
     pub behind_new: bool,
+    pub behind_moved: Instant,
     /// Whether Windows can leave the dock out of pictures of the screen; from Windows 10 2004
     pub can_hide: bool,
     pub placed: Vec<(isize, [i32; 4], bool)>,
@@ -770,9 +772,13 @@ impl Dock {
         if self.dance.moved(high) {
             self.dirty |= self.slide > 0.0;
             if !self.effects.light {
-                let since = Instant::now();
-                self.dance_mirrors();
-                self.spent = since.elapsed();
+                // The other screens every second time, as nobody looks closely there, and the last time
+                self.mirrors_turn = !self.mirrors_turn || self.dance.amount <= 0.0;
+                if self.mirrors_turn {
+                    let since = Instant::now();
+                    self.dance_mirrors();
+                    self.spent = since.elapsed();
+                }
             }
         }
     }
@@ -883,6 +889,11 @@ impl Dock {
 
     fn live(&self) -> bool {
         self.glassy() && self.config.live_glass && self.can_hide
+    }
+
+    /// Nothing has moved behind the live glass for a while, so it looks less often
+    fn calm(&self) -> bool {
+        self.live() && !self.stale && self.behind.is_some() && self.behind_moved.elapsed() > Duration::from_secs(1)
     }
 
     /// Whether what is behind shows bent. Lightly the dock is only see-through, for which no pictures are taken.
@@ -2058,7 +2069,7 @@ impl Dock {
                 self.redo_mirrors();
             }
             // Where that takes long or never works, it mostly leaves it be, as the dock stands still meanwhile
-            let wait = if self.live() || (self.behind.is_none() || bigger) && !self.missed { Duration::from_millis(33) } else { aside::glass_wait(self.misses, self.glass_took) };
+            let wait = if self.calm() { Duration::from_millis(100) } else if self.live() || (self.behind.is_none() || bigger) && !self.missed { Duration::from_millis(33) } else { aside::glass_wait(self.misses, self.glass_took) };
             if self.glassy() && self.pictured.elapsed() > wait && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
                 let since = Instant::now();
                 self.look_behind();
@@ -2105,10 +2116,10 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving;
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving;
         // Nothing to follow closely while it only sits there
         let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
-            self.effects.between()
+            self.effects.between(still && !busy && self.panel.is_none())
         } else if self.asleep {
             // Often enough to hold the pointer at the edge for the dock
             500
@@ -2233,6 +2244,7 @@ impl Dock {
             }
             let soft = half.blurred((2.0 * self.scale).round().max(1.0) as usize);
             self.behind = Some((half, soft, (r.x, r.y)));
+            self.behind_moved = Instant::now();
             self.kept.take();
             self.dirty = true;
         }
@@ -4332,6 +4344,7 @@ pub fn run() -> Result<()> {
             effects: Default::default(),
             sky: Default::default(),
             spent: Duration::ZERO,
+            mirrors_turn: false,
             screens: Vec::new(),
             filled: false,
             asleep: false,
@@ -4436,6 +4449,7 @@ pub fn run() -> Result<()> {
             behind: None,
             behind_all: false,
             behind_new: false,
+            behind_moved: Instant::now(),
             can_hide,
             placed: Vec::new(),
             stale: false,

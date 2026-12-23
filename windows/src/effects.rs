@@ -132,8 +132,9 @@ impl Effects {
 
     /// Milliseconds between two updates while something moves. Windows' timers go in steps of 15.6, so that these
     /// are 60 and 30 a second.
-    pub fn between(&self) -> u32 {
-        if self.light { 30 } else { 15 }
+    /// Where a frame takes long, as on a very large screen, it only dances at 30: 60 is for what the pointer does.
+    pub fn between(&self, only_dances: bool) -> u32 {
+        if self.light || only_dances && self.pace.average > 3.0 { 30 } else { 15 }
     }
 }
 
@@ -166,8 +167,12 @@ mod tests {
     #[test]
     fn the_setting_decides() {
         let (mut e, now) = (Effects::default(), Instant::now());
-        assert!(!e.look("full", now, || panic!("asked")) && !e.light && e.between() == 15);
-        assert!(e.look("light", now, || panic!("asked")) && e.light && e.between() == 30);
+        assert!(!e.look("full", now, || panic!("asked")) && !e.light && e.between(false) == 15);
+        assert!(e.look("light", now, || panic!("asked")) && e.light && e.between(false) == 30);
+        // Only what dances by itself slows down where frames take long
+        let mut slow = Effects::default();
+        (0..200).for_each(|_| slow.pace.took(Duration::from_millis(6), now));
+        assert_eq!((slow.between(true), slow.between(false)), (30, 15));
         assert!(!e.look("light", now, || panic!("asked")));
         assert!(e.look("full", now, || panic!("asked")) && !e.light);
         assert!(e.look("auto", now, || Computer { saver: true, ..good() }) && e.light && e.why.is_some());
