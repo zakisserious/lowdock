@@ -120,8 +120,13 @@ Item {
     Item {
         anchors.fill: parent
 
-        Frame {
+        PetFrame {
             id: body
+
+            kind: pet.kind
+            pixels: pet.pixels
+            width: pet.width
+            height: pet.height
 
             property real squash: 1
             property real facing: pet.dir
@@ -135,7 +140,12 @@ Item {
         }
 
         // What it feels: a heart, a note or a z that goes up from its head and fades
-        Frame {
+        PetFrame {
+            kind: pet.kind
+            pixels: pet.pixels
+            width: pet.width
+            height: pet.height
+
             readonly property int long: pet.mood === "nap" ? 8 : 30
             readonly property real up: pet.tick % long / long
 
@@ -145,24 +155,6 @@ Item {
             opacity: 1 - up * up
             x: pet.width * (0.3 + 0.08 * Math.sin(up * 5)) * (pet.mood !== "nap" && pet.tick % 60 > 29 ? -1 : 1)
             y: pet.height * ((pet.mood === "nap" ? -0.05 : -0.38) - up * 0.22)
-        }
-    }
-
-    component Frame: Item {
-        property int at
-
-        width: pet.width
-        height: pet.height
-        clip: true
-
-        Image {
-            x: -(parent.at % 10) * parent.width
-            y: -Math.floor(parent.at / 10) * parent.height
-            width: parent.width * 10
-            height: parent.height * 8
-            source: Qt.resolvedUrl(`pets/${["cat", "dog", "bunny", "penguin", "duck", "slime"].includes(pet.kind) ? pet.kind : "cat"}${pet.pixels ? "-pixels" : ""}.png`)
-            mipmap: !pet.pixels
-            smooth: !pet.pixels
         }
     }
 }
