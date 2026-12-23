@@ -227,21 +227,38 @@ pub struct Theme {
     pub muted: Colour,
     pub line: Colour,
     pub accent: Colour,
+    /// Another beside it, for what shines
+    pub accent2: Colour,
+    /// The light of the edge while it dances, in the middle and at both ends
+    pub glow: Colour,
+    pub glow2: Colour,
     pub badge: Colour,
 }
 
-const NAMES: [&str; 6] = ["surface", "raised", "text", "muted", "line", "accent"];
+const NAMES: [&str; 7] = ["surface", "raised", "text", "muted", "line", "accent", "accent2"];
 
 /// Offered in the menu and the settings: name, swatch, then the colours in the order above
-pub const PRESETS: [(&str, u32, [u32; 6]); 7] = [
-    ("Black", 0x000000, [0x000000, 0x1a1a1a, 0xf2f2f2, 0x8a8a8a, 0x3a3a3a, 0xffffff]),
-    ("White", 0xf5f5f7, [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x86868b, 0xc7c7cc, 0x0071e3]),
-    ("Blue", 0x7db4ff, [0x14233c, 0x203354, 0xdbe6f8, 0x8296b8, 0x34496e, 0x7db4ff]),
-    ("Purple", 0xc8a6ff, [0x251a3a, 0x362750, 0xe8def8, 0x9d8cba, 0x4c3b69, 0xc8a6ff]),
-    ("Pink", 0xff9ac4, [0x3a1728, 0x52243a, 0xfbdde9, 0xbd8aa2, 0x6c3750, 0xff9ac4]),
-    ("Red", 0xff9a92, [0x3b1515, 0x532222, 0xfbdedc, 0xbd8a87, 0x6d3533, 0xff9a92]),
-    ("Green", 0x86dba6, [0x142a1e, 0x203d2d, 0xd8f0e0, 0x84a892, 0x345542, 0x86dba6]),
+pub const PRESETS: [(&str, u32, [u32; 7]); 13] = [
+    ("Black", 0x000000, [0x000000, 0x1a1a1a, 0xf2f2f2, 0x8a8a8a, 0x3a3a3a, 0xffffff, 0x8ab4ff]),
+    ("White", 0xf5f5f7, [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x86868b, 0xc7c7cc, 0x0071e3, 0xa044ff]),
+    ("Blue", 0x7db4ff, [0x14233c, 0x203354, 0xdbe6f8, 0x8296b8, 0x34496e, 0x7db4ff, 0x5ff0e0]),
+    ("Purple", 0xc8a6ff, [0x251a3a, 0x362750, 0xe8def8, 0x9d8cba, 0x4c3b69, 0xc8a6ff, 0xff8ad8]),
+    ("Pink", 0xff9ac4, [0x3a1728, 0x52243a, 0xfbdde9, 0xbd8aa2, 0x6c3750, 0xff9ac4, 0xffb38a]),
+    ("Red", 0xff9a92, [0x3b1515, 0x532222, 0xfbdedc, 0xbd8a87, 0x6d3533, 0xff9a92, 0xffc46b]),
+    ("Green", 0x86dba6, [0x142a1e, 0x203d2d, 0xd8f0e0, 0x84a892, 0x345542, 0x86dba6, 0xd3f06b]),
+    ("Aurora", 0x4ff0b7, [0x0b1626, 0x15263c, 0xe2f4f3, 0x7d9cac, 0x28425a, 0x4ff0b7, 0xa57bff]),
+    ("Sunset", 0xff9f5a, [0x2a1220, 0x412034, 0xffe9dd, 0xc08c92, 0x63344a, 0xff9f5a, 0xff4f8b]),
+    ("Ocean", 0x3fd5ff, [0x06212b, 0x0f3440, 0xddf5fa, 0x76a2ae, 0x1f505f, 0x3fd5ff, 0x4b7bff]),
+    ("Neon", 0xff3fc8, [0x100a1f, 0x1f1538, 0xf4eaff, 0x9184b5, 0x3b2b63, 0xff3fc8, 0x29e7ff]),
+    ("Gold", 0xffcf5c, [0x1c1710, 0x2f271b, 0xfaf0dc, 0xa8977a, 0x4f4330, 0xffcf5c, 0xff8f4a]),
+    ("Coffee", 0xe8b48a, [0x211813, 0x35281f, 0xf6e9de, 0xa98f7e, 0x543f31, 0xe8b48a, 0xf28f79]),
 ];
+
+/// Both colours of its swatch, which are the same for the ones that aren't about their accent
+pub fn swatch(i: usize) -> (Colour, Colour) {
+    let (_, shown, all) = PRESETS[i];
+    (Colour::hex(shown), Colour::hex(if shown == all[5] { all[6] } else { shown }))
+}
 
 pub fn preset(i: usize) -> HashMap<String, String> {
     NAMES.iter().zip(PRESETS[i].2).map(|(n, c)| (n.to_string(), format!("#{c:06x}"))).collect()
@@ -259,13 +276,20 @@ pub fn palette(hue: f32, light: f32) -> HashMap<String, String> {
         c(0.22, light + either(0.45, -0.4)),
         c(0.3, light + either(0.18, -0.16)),
         c(0.9, either(0.76, 0.38)),
+        Colour::hsl((hue + ROUND) % 1.0, 0.9, either(0.72, 0.42)).text(),
     ];
     NAMES.iter().map(|n| n.to_string()).zip(all).collect()
 }
 
-/// The strongest colour in a cover, as a hue, or none if it is black and white. Pixels are blue, green, red
-pub fn cover_hue(px: &[[u8; 4]]) -> Option<f32> {
-    let mut bins = [(0.0f32, 0.0f32); 24]; // how much there is, and its hue times that
+/// A colour of a cover: its hue and how strong it is
+pub type Shade = (f32, f32);
+
+/// The most vivid colour in a cover, and another that is clearly not the same if it has one. Both are none if it is
+/// black and white. Pixels are blue, green, red
+pub fn cover_shades(px: &[[u8; 4]]) -> (Option<Shade>, Option<Shade>) {
+    const BINS: usize = 24;
+    // How much there is of each hue, that as a direction on the wheel, and how strong it is times that
+    let mut bins = [[0.0f32; 4]; BINS];
     let mut seen = 0.0;
     for p in px.iter().step_by((px.len() / 4000).max(1)) {
         let [b, g, r] = [p[0], p[1], p[2]].map(|c| c as f32 / 255.0);
@@ -276,16 +300,82 @@ pub fn cover_hue(px: &[[u8; 4]]) -> Option<f32> {
             continue;
         }
         let hue = if most == r { ((g - b) / chroma).rem_euclid(6.0) } else if most == g { (b - r) / chroma + 2.0 } else { (r - g) / chroma + 4.0 } / 6.0;
-        let bin = &mut bins[(hue * 24.0) as usize % 24];
-        *bin = (bin.0 + chroma, bin.1 + hue * chroma);
+        // A little of a vivid colour says more than a lot of a dull one
+        let much = chroma * chroma;
+        let strong = chroma / (1.0 - (most + least - 1.0).abs()).max(0.001);
+        let (sin, cos) = (hue * std::f32::consts::TAU).sin_cos();
+        let bin = &mut bins[(hue * BINS as f32) as usize % BINS];
+        for (to, v) in bin.iter_mut().zip([1.0, cos, sin, strong]) {
+            *to += v * much;
+        }
     }
-    let best = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
-    (best.0 > seen * 0.02).then(|| best.1 / best.0)
+    fn shade(b: &[f32; 4]) -> Shade {
+        ((b[2].atan2(b[1]) / std::f32::consts::TAU).rem_euclid(1.0), (b[3] / b[0]).min(1.0))
+    }
+    // With the ones beside it, as a colour can be on the border of two
+    let wide: [[f32; 4]; BINS] = std::array::from_fn(|i| std::array::from_fn(|k| bins[(i + BINS - 1) % BINS][k] + bins[i][k] + bins[(i + 1) % BINS][k]));
+    let Some(best) = wide.iter().max_by(|a, b| a[0].total_cmp(&b[0])).filter(|b| b[0] > seen * 0.006) else { return (None, None) };
+    let main = shade(best);
+    let others = bins.iter().filter(|b| b[0] > (best[0] * 0.08).max(seen * 0.002) && apart(shade(b).0, main.0) > 0.09);
+    (Some(main), others.max_by(|a, b| a[0].total_cmp(&b[0])).map(shade))
 }
+
+/// How far two hues are from each other, up to a half
+fn apart(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs();
+    d.min(1.0 - d)
+}
+
+/// The colours for a cover: dark enough to read on, and bright enough to be seen
+#[derive(Clone, Copy)]
+pub struct Cover {
+    surface: Colour,
+    raised: Colour,
+    text: Colour,
+    muted: Colour,
+    line: Colour,
+    accent: Colour,
+    accent2: Colour,
+}
+
+impl Cover {
+    pub fn of(px: &[[u8; 4]]) -> Self {
+        let (main, other) = cover_shades(px);
+        let (hue, strong) = main.unwrap_or((0.0, 0.0));
+        let c = |most: f32, light: f32| Colour::hsl(hue, strong.min(most), light);
+        let raised = c(0.42, 0.18);
+        let bright = |(hue, strong): Shade| told_apart(Colour::hsl(hue, (strong * 1.25).clamp(0.65, 0.95), 0.7), raised);
+        let accent = main.map_or(c(0.0, 0.85), bright);
+        Self { surface: c(0.5, 0.11), raised, text: c(0.5, 0.94), muted: c(0.25, 0.65), line: c(0.35, 0.31), accent, accent2: other.map_or_else(|| told_apart(beside(accent), raised), bright) }
+    }
+
+    /// For all of the dock, or only for the light of its edge
+    pub fn onto(&self, t: &mut Theme, all: bool) {
+        (t.glow, t.glow2) = (self.accent, self.accent2);
+        if all {
+            (t.surface, t.raised, t.text, t.muted, t.line, t.accent, t.accent2) = (self.surface, self.raised, self.text, self.muted, self.line, self.accent, self.accent2);
+        }
+    }
+}
+
+/// A little further round the wheel. Greys stay as they are.
+fn beside(c: Colour) -> Colour {
+    let (most, least) = (c.0.max(c.1).max(c.2), c.0.min(c.1).min(c.2));
+    let (chroma, light) = (most - least, (most + least) / 2.0);
+    let strong = chroma / (1.0 - (light * 2.0 - 1.0).abs()).max(0.001);
+    if chroma < 0.004 || strong < 0.05 {
+        return c;
+    }
+    let hue = if most == c.0 { ((c.1 - c.2) / chroma).rem_euclid(6.0) } else if most == c.1 { (c.2 - c.0) / chroma + 2.0 } else { (c.0 - c.1) / chroma + 4.0 } / 6.0;
+    Colour::hsl((hue + ROUND) % 1.0, strong.min(1.0), light)
+}
+
+/// From the accent to the second one: from blue towards cyan, and from purple towards blue
+const ROUND: f32 = 0.89;
 
 #[cfg(test)]
 mod cover_tests {
-    use super::{Config, cover_hue};
+    use super::{Colour, Config, Cover, PRESETS, Theme, apart, beside, contrast, cover_shades, palette, preset, swatch, theme};
 
     #[test]
     fn keeps_a_file_it_cannot_read() {
@@ -310,7 +400,6 @@ mod cover_tests {
 
     #[test]
     fn accents_can_be_seen() {
-        use super::{contrast, theme};
         for (light, accent) in [(false, 0x4549a8), (false, 0x000000), (true, 0xffff00), (true, 0xffffff), (false, 0x0078d4)] {
             let t = theme(&Config::default(), (light, accent));
             assert!(contrast(t.accent, t.raised) >= 4.0, "{accent:x}");
@@ -322,18 +411,99 @@ mod cover_tests {
         assert_eq!(theme(&own, (false, 0x60cdff)).accent.text(), "#202020");
     }
 
+    fn hue(c: Colour) -> f32 {
+        cover_shades(&[[c.2, c.1, c.0, 1.0].map(|v| (v * 255.0).round() as u8); 9]).0.unwrap().0
+    }
+
+    /// What is written, and what is only looked at
+    fn readable(t: &Theme, what: &str) {
+        for (name, c, least) in [("text", t.text, 9.0), ("muted", t.muted, 3.5), ("accent", t.accent, 4.0), ("accent2", t.accent2, 3.4)] {
+            for on in [t.raised, t.surface] {
+                assert!(contrast(c, on) >= least - if name == "muted" { 0.3 } else { 0.0 }, "{name} of {what}: {}", contrast(c, on));
+            }
+        }
+    }
+
     #[test]
-    fn finds_the_colour_of_a_cover() {
-        let near = |px: [u8; 4], hue: f32| (cover_hue(&[px; 100]).unwrap() - hue).abs() < 0.02;
+    fn presets_can_be_read() {
+        for (i, p) in PRESETS.iter().enumerate() {
+            let t = theme(&Config { colors: preset(i), found_colors: Default::default(), ..Config::default() }, (false, 0x0078d4));
+            readable(&t, p.0);
+            assert_eq!((t.accent2.text(), t.glow.text(), t.glow2.text()), (format!("#{:06x}", p.2[6]), t.accent.text(), t.accent2.text()));
+            assert_eq!(swatch(i).0.text(), format!("#{:06x}", p.1));
+        }
+        assert_eq!((swatch(0).1.text(), swatch(7).1.text()), ("#000000".into(), "#a57bff".into()));
+    }
+
+    #[test]
+    fn a_second_colour_beside_the_accent() {
+        let with = |colors: &[(&str, &str)], found: &[(&str, &str)]| {
+            let all = |c: &[(&str, &str)]| c.iter().map(|(n, c)| (n.to_string(), c.to_string())).collect();
+            theme(&Config { colors: all(colors), found_colors: all(found), ..Config::default() }, (false, 0x60cdff))
+        };
+        let blue = Colour::hex(0x3366ff);
+        assert!((apart(hue(blue), hue(beside(blue))) - 0.11).abs() < 0.01);
+        assert_eq!(beside(Colour::hex(0x808080)).text(), "#808080");
+        assert_eq!(with(&[("accent", "#3366ff")], &[]).accent2.text(), beside(blue).text());
+        // The accent that is used decides, and not a second one from elsewhere
+        assert_eq!(with(&[("accent", "#3366ff")], &[("accent2", "#ff0000")]).accent2.text(), beside(blue).text());
+        assert_eq!(with(&[], &[("accent", "#3366ff"), ("accent2", "#ff0000")]).accent2.text(), "#ff0000");
+        for (light, accent) in [(false, 0x4549a8), (true, 0xffff00), (false, 0x0078d4)] {
+            let t = theme(&Config { found_colors: Default::default(), ..Config::default() }, (light, accent));
+            assert!(contrast(t.accent2, t.raised) >= 3.9, "{accent:x}");
+        }
+        assert_eq!(palette(0.6, 0.1).len(), 7);
+    }
+
+    #[test]
+    fn finds_the_colours_of_a_cover() {
+        let main = |px: &[[u8; 4]]| cover_shades(px).0.map(|c| c.0);
+        let near = |px: [u8; 4], hue: f32| apart(main(&[px; 100]).unwrap(), hue) < 0.02;
         assert!(near([255, 60, 10, 255], 0.633)); // blue
         assert!(near([0, 120, 255, 255], 0.078)); // orange
         assert!(near([20, 200, 20, 255], 0.333));
-        assert!(cover_hue(&[[90, 90, 90, 255]; 100]).is_none());
-        assert!(cover_hue(&[]).is_none());
-        // A little red on black and white is still red
+        assert!(near([20, 10, 250, 255], 0.0)); // red, on either side of where the wheel begins
+        assert!(main(&[[90, 90, 90, 255]; 100]).is_none());
+        assert!(main(&[]).is_none());
+        // A little red on black and white is still red, and has nothing beside it
         let mut some = vec![[255u8, 255, 255, 255]; 90];
         some.extend([[20, 20, 220, 255]; 10]);
-        assert!(cover_hue(&some).unwrap() < 0.02);
+        assert!(apart(main(&some).unwrap(), 0.0) < 0.02 && cover_shades(&some).1.is_none());
+        // Vivid blue rather than more of a dull brown, which is then the second
+        let mut two = vec![[60u8, 80, 110, 255]; 75];
+        two.extend([[240, 70, 20, 255]; 25]);
+        let (a, b) = cover_shades(&two);
+        assert!(apart(a.unwrap().0, 0.63) < 0.03 && apart(b.unwrap().0, 0.067) < 0.03, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn covers_can_be_read() {
+        let base = || theme(&Config { found_colors: Default::default(), ..Config::default() }, (true, 0x0078d4));
+        for i in 0..36 {
+            for (strong, light) in [(1.0, 0.5), (0.6, 0.3), (0.4, 0.75)] {
+                let px = |h: f32| {
+                    let c = Colour::hsl(h % 1.0, strong, light);
+                    [c.2, c.1, c.0, 1.0].map(|v| (v * 255.0) as u8)
+                };
+                let h = i as f32 / 36.0;
+                let mut t = base();
+                Cover::of(&[px(h); 50]).onto(&mut t, true);
+                readable(&t, &format!("hue {h}, {strong}, {light}"));
+                let mut both = [px(h); 50];
+                both[..15].fill(px(h + 0.4));
+                Cover::of(&both).onto(&mut t, true);
+                readable(&t, &format!("hue {h} with another, {strong}, {light}"));
+                assert!(apart(hue(t.accent), hue(t.accent2)) > 0.08, "{h}: {} {}", t.accent.text(), t.accent2.text());
+            }
+        }
+        let mut t = base();
+        Cover::of(&[[90, 90, 90, 255]; 50]).onto(&mut t, true);
+        readable(&t, "grey");
+        // Only the light, where the rest of the dock keeps its own
+        let (mut t, own) = (base(), base());
+        Cover::of(&[[20, 20, 220, 255]; 50]).onto(&mut t, false);
+        assert_eq!((t.surface.text(), t.accent.text(), t.accent2.text()), (own.surface.text(), own.accent.text(), own.accent2.text()));
+        assert!(apart(hue(t.glow), 0.0) < 0.02);
     }
 }
 
@@ -359,7 +529,12 @@ fn told_apart(accent: Colour, on: Colour) -> Colour {
 /// Windows' own light or dark and accent, with the user's colours over them
 pub fn theme(config: &Config, (light, accent): (bool, u32)) -> Theme {
     let base: [u32; 6] = if light { [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x6e6e73, 0xc7c7cc, accent] } else { [0x17171b, 0x26262c, 0xf0f0f3, 0x9a9aa4, 0x44444e, accent] };
-    let named = |n: &str| [&config.colors, &config.found_colors].into_iter().find_map(|c| c.get(n).and_then(|c| Colour::parse(c)));
+    let sources = [&config.colors, &config.found_colors];
+    let of = |c: &HashMap<String, String>, n: &str| c.get(n).and_then(|c| Colour::parse(c));
+    let named = |n: &str| sources.into_iter().find_map(|c| of(c, n));
     let get = |i: usize| named(NAMES[i]).unwrap_or(Colour::hex(base[i]));
-    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent: if named(NAMES[5]).is_some() { get(5) } else { told_apart(get(5), get(1)) }, badge: named("badge").unwrap_or(Colour::hex(0xff6b5e)) }
+    let accent = if named(NAMES[5]).is_some() { get(5) } else { told_apart(get(5), get(1)) };
+    // The second goes with the accent of the same source
+    let accent2 = sources.into_iter().find_map(|c| of(c, NAMES[6]).or_else(|| of(c, NAMES[5]).map(beside))).unwrap_or_else(|| told_apart(beside(accent), get(1)));
+    Theme { surface: get(0), raised: get(1), text: get(2), muted: get(3), line: get(4), accent, accent2, glow: accent, glow2: accent2, badge: named("badge").unwrap_or(Colour::hex(0xff6b5e)) }
 }

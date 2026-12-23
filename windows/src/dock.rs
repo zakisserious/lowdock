@@ -328,8 +328,8 @@ pub struct Dock {
     pub drives: Arc<Mutex<Vec<(String, String)>>>,
     /// A menu, preview or the like was open when last looked
     raised: bool,
-    /// The cover the colours came from, and its hue
-    pub cover: RefCell<Option<(Arc<Picture>, Option<f32>)>>,
+    /// The cover the colours came from, and those
+    pub cover: RefCell<Option<(Arc<Picture>, config::Cover)>>,
     pub at_login: bool,
     /// Until when to wait with asking about that, if it's still to be asked
     ask_login: Option<Instant>,

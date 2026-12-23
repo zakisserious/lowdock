@@ -273,6 +273,8 @@ pub struct Wave<'a> {
     pub most: f32,
     /// Its light, of which the alpha is how much
     pub glow: Colour,
+    /// Its colour towards both ends
+    pub glow2: Colour,
     pub scale: f32,
 }
 
@@ -462,10 +464,18 @@ impl<'a> Canvas<'a> {
         let (x0, y0, x1, y1) = self.area(&all);
         let (from, to, start, long, half) = if side == 2 { (x0, x1, r.x, r.w, r.h / 2.0) } else { (y0, y1, r.y, r.h, r.w / 2.0) };
         let high: Vec<f32> = (from..to).map(|i| (wave.high)((i as f32 + 0.5 - start) / long).clamp(-half / 2.0, wave.most)).collect();
+        let (a, b) = (wave.glow, wave.glow2);
+        let tones: Vec<[f32; 4]> = (from..to)
+            .map(|i| {
+                let k = smooth(0.1, 0.95, ((i as f32 + 0.5 - start) / long * 2.0 - 1.0).abs());
+                [a.2 + (b.2 - a.2) * k, a.1 + (b.1 - a.1) * k, a.0 + (b.0 - a.0) * k, 1.0].map(|v| v * 255.0)
+            })
+            .collect();
         let s = wave.scale;
         for y in y0..y1 {
             for x in x0..x1 {
-                let up = high[if side == 2 { x } else { y } - from];
+                let along = if side == 2 { x } else { y } - from;
+                let up = high[along];
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 // How deep in the slab it is, and what of the picture is there
                 let d = [r.x + r.w - fx, fx - r.x, fy - r.y][side];
@@ -477,8 +487,7 @@ impl<'a> Canvas<'a> {
                     let out = [nx, -nx, -ny][side].max(0.0);
                     let near = if d < 0.0 { 0.42 * (d / (7.0 * s)).exp() + 0.5 * (d / (1.3 * s)).exp() } else { 0.42 * (-d / (3.0 * s)).exp() * smooth(9.0, 4.0, d / s) };
                     let light = wave.glow.3 * out * near * (0.35 + 0.65 * (up / wave.most.max(1.0) * 1.6).clamp(0.0, 1.0));
-                    let g = [wave.glow.2, wave.glow.1, wave.glow.0, 1.0];
-                    c = std::array::from_fn(|i| c[i] * (1.0 - light) + g[i] * 255.0 * light);
+                    c = std::array::from_fn(|i| c[i] * (1.0 - light) + tones[along][i] * light);
                 }
                 if c[3] >= 0.5 {
                     self.over(x, y, c);
@@ -491,6 +500,15 @@ impl<'a> Canvas<'a> {
         self.by_edge(&r, &r, radius, |d| {
             let a = (0.5 - d).clamp(0.0, 1.0) * colour.3;
             (a > 0.0).then(|| [colour.2 * a, colour.1 * a, colour.0 * a, a].map(|v| v * 255.0))
+        });
+    }
+
+    /// As `round`, from one colour at the left to another at the right
+    pub fn round_between(&mut self, r: Rect, radius: f32, from: Colour, to: Colour) {
+        self.each(&r, |x, y| {
+            let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0);
+            let k = ((x - r.x) / r.w / 0.7 - 0.36).clamp(0.0, 1.0);
+            (a > 0.0).then(|| [from.2 + (to.2 - from.2) * k, from.1 + (to.1 - from.1) * k, from.0 + (to.0 - from.0) * k, 1.0].map(|v| v * a * 255.0))
         });
     }
 
@@ -801,7 +819,7 @@ mod tests {
             let look = Picture { w: 200, h: 200, px: look };
             let draw = |high: &dyn Fn(f32) -> f32, glow: f32| {
                 let mut px = vec![[0u8; 4]; 240 * 240];
-                let wave = Wave { position, high, most: 30.0, glow: Colour(1.0, 1.0, 1.0, glow), scale: 1.0 };
+                let wave = Wave { position, high, most: 30.0, glow: Colour(0.0, 1.0, 0.0, glow), glow2: Colour(1.0, 0.0, 0.0, 1.0), scale: 1.0 };
                 Canvas::new(240, 240, &mut px, UNUSED).lay_wave(&look, 20, 20, Rect::new(r.x + 20.0, r.y + 20.0, r.w, r.h), 12.0, &wave);
                 px
             };
@@ -818,7 +836,12 @@ mod tests {
             let at = |px: &[[u8; 4]], out: i32, along: i32| px[((my + oy * out + ox.abs() * along) * 240 + mx + ox * out + oy.abs() * along) as usize][3];
             assert_eq!((at(&flat, 35, 0), at(&high, 35, 0), at(&high, 45, 0)), (0, 255, 0), "{position}");
             assert_eq!((at(&high, 35, 45), at(&high, 15, 45), at(&high, -18, 0), at(&high, -25, 0)), (0, 255, 255, 0), "{position}");
-            assert!(at(&draw(&|_| 0.0, 1.0), 22, 0) > 0, "no light, {position}");
+            let lit = draw(&|_| 0.0, 1.0);
+            assert!(at(&lit, 22, 0) > 0, "no light, {position}");
+            // Green in the middle and red towards both ends. Just outside the slab, where only the light is.
+            let tone = |along: i32| lit[((my + oy * 22 + ox.abs() * along) * 240 + mx + ox * 22 + oy.abs() * along) as usize];
+            assert!(tone(0)[1] > 0 && tone(0)[2] == 0, "{position}: {:?}", tone(0));
+            assert!([-44, 44].iter().all(|a| tone(*a)[2] > tone(*a)[1]), "{position}: {:?}", tone(44));
         }
     }
 

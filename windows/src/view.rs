@@ -82,18 +82,18 @@ pub enum Side {
 impl Dock {
     pub fn theme(&self) -> Theme {
         let mut t = config::theme(&self.config, self.raw_theme);
-        if self.config.music_colors
+        if (self.config.music_colors || self.config.dance)
             && let Some(art) = self.playing().filter(|p| p.playing).and_then(|p| p.art)
         {
             // Worked out once for each cover, which is kept so that another can't take its place in memory
             let mut last = self.cover.borrow_mut();
             if !last.as_ref().is_some_and(|l| std::sync::Arc::ptr_eq(&l.0, &art)) {
-                let hue = config::cover_hue(&art.px);
-                *last = Some((art, hue));
+                let found = config::Cover::of(&art.px);
+                *last = Some((art, found));
             }
-            let hue = last.as_ref().and_then(|l| l.1);
-            let c = |s: f32, l: f32| Colour::hsl(hue.unwrap_or(0.0), if hue.is_some() { s } else { 0.0 }, l);
-            (t.surface, t.raised, t.text, t.muted, t.line, t.accent) = (c(0.4, 0.12), c(0.35, 0.19), c(0.5, 0.93), c(0.2, 0.62), c(0.3, 0.31), c(0.9, 0.76));
+            if let Some((_, found)) = last.as_ref() {
+                found.onto(&mut t, self.config.music_colors);
+            }
         }
         t
     }
@@ -268,8 +268,8 @@ impl Dock {
         let r = self.to_window(pill);
         self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
         if self.dance.amount > 0.0 {
-            let glow = t.accent.alpha(self.dance.amount * (0.3 + 0.7 * self.dance.glow));
-            let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, scale: s };
+            let glow = t.glow.alpha(self.dance.amount * (0.3 + 0.7 * self.dance.glow));
+            let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, glow2: t.glow2, scale: s };
             self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
         } else {
             self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
@@ -824,9 +824,15 @@ impl Dock {
             toggle!("Live glass (hides the dock from screen sharing)", cf.live_glass, true, Do::Flip(|c| &mut c.live_glass));
         }
         button!(Rect::new(x, y, 108.0 * s, 28.0 * s), "My theme", cf.colors.is_empty(), Do::Theme);
+        let mut at = x + 117.0 * s;
         for (i, p) in PRESETS.iter().enumerate() {
-            let r = Rect::new(x + (118.0 + i as f32 * 38.0) * s, y, 28.0 * s, 28.0 * s);
-            c.round(r, 14.0 * s, Colour::hex(p.1));
+            if at + 28.0 * s > x + w + 0.5 {
+                (at, y) = (x, y + 37.0 * s);
+            }
+            let r = Rect::new(at, y, 28.0 * s, 28.0 * s);
+            at += 37.0 * s;
+            let (one, two) = config::swatch(i);
+            c.round_between(r, 14.0 * s, one, two);
             let on = cf.colors.get("surface").is_some_and(|c| *c == format!("#{:06x}", p.2[0]));
             c.outline(r, 14.0 * s, if on { 3.0 * s } else { 1.0 }, if on { t.accent } else { t.muted });
             hits.push((r, Do::Preset(i)));
