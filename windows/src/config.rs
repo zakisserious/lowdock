@@ -27,6 +27,12 @@ pub struct Config {
     pub start_menu: bool,
     /// The Windows key opens it
     pub start_key: bool,
+    /// Apps on the Start menu's first page; those on the dock if there are none. "/Name" is a folder there
+    pub start_pinned: Vec<String>,
+    /// The apps in each folder of the Start menu
+    pub start_folders: HashMap<String, Vec<String>>,
+    /// The files opened last on the Start menu's first page
+    pub start_recent: bool,
     pub search: bool,
     /// Searching finds files in Documents, Downloads and the like too
     pub search_files: bool,
@@ -95,6 +101,9 @@ impl Default for Config {
             start: true,
             start_menu: true,
             start_key: true,
+            start_pinned: Vec::new(),
+            start_folders: HashMap::new(),
+            start_recent: true,
             search: true,
             search_files: true,
             media: true,

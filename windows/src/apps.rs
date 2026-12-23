@@ -9,7 +9,7 @@ use crate::{
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     os::windows::process::CommandExt,
     path::Path,
     process::{Child, Command, Stdio},
@@ -326,6 +326,55 @@ fn load(path: &Path) -> HashMap<String, Rc<Picture>> {
 /// The pictures of the apps, by `App::path`. Apps without one are not in it.
 pub fn load_icons() -> HashMap<String, Rc<Picture>> {
     load(&file())
+}
+
+/// Reads pictures one at a time from `icons.bin`, so that the Start menu only keeps the ones in view
+pub struct IconReader {
+    size: usize,
+    file: File,
+    at: HashMap<String, u64>,
+}
+
+impl IconReader {
+    pub fn open() -> Option<Self> {
+        let path = file();
+        let (mut file, long) = opened(&path)?;
+        let mut head = [0u8; HEAD];
+        file.read_exact(&mut head).ok()?;
+        let number = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]) as usize;
+        let (size, count, bytes) = (number(4), number(8), number(12));
+        if head[..4] != MARK || !(1..=MOST_SIZE).contains(&size) || count > MOST_APPS || bytes > MOST_LIST || long > MOST_FILE || (HEAD + bytes) as u64 > long {
+            return None;
+        }
+        let mut raw = vec![0u8; bytes];
+        file.read_exact(&mut raw).ok()?;
+        let mut rest = &raw[..];
+        let mut at = HashMap::new();
+        let each = (size * size * 4) as u64;
+        let mut offset = (HEAD + bytes) as u64;
+        for _ in 0..count {
+            let (start, after) = rest.split_first_chunk::<3>()?;
+            let (path, after) = after.split_at_checked(u16::from_le_bytes([start[1], start[2]]) as usize)?;
+            if start[0] > 1 {
+                return None;
+            }
+            let path = String::from_utf8(path.to_vec()).ok()?;
+            if start[0] == 1 {
+                at.insert(path, offset);
+                offset += each;
+            }
+            rest = after;
+        }
+        (rest.is_empty() && offset == long).then_some(Self { size, file, at })
+    }
+
+    pub fn picture(&mut self, path: &str) -> Option<Picture> {
+        let offset = *self.at.get(path)?;
+        self.file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut p = Picture::new(self.size, self.size);
+        self.file.read_exact(p.px.as_flattened_mut()).ok()?;
+        Some(p)
+    }
 }
 
 /// All at once, so that nobody reads half of it

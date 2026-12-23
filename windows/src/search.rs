@@ -27,6 +27,27 @@ pub fn score(name: &str, wanted: &str) -> u32 {
     }
 }
 
+/// Whether a word starts with what is typed but for one letter: another, one too many, one missing, or two
+/// the wrong way round
+pub fn slipped(word: &str, wanted: &str) -> bool {
+    let w: Vec<char> = word.chars().collect();
+    let q: Vec<char> = wanted.chars().collect();
+    if w.is_empty() || q.is_empty() {
+        return false;
+    }
+    let mut i = 0;
+    while i < q.len() && i < w.len() && q[i] == w[i] {
+        i += 1;
+    }
+    let at = |from: usize, pat: &[char]| from <= w.len() && w[from..].starts_with(pat);
+    let rest: &[char] = if i + 1 <= q.len() { &q[i + 1..] } else { &[] };
+    i < w.len()
+        && (at(i + 1, rest)
+            || at(i, rest)
+            || (i < q.len() && at(i + 1, &q[i..]))
+            || (i + 1 < q.len() && i + 1 < w.len() && q[i] == w[i + 1] && q[i + 1] == w[i] && at(i + 2, &q[i + 2..])))
+}
+
 /// What comes with an app rather than being one: its website, its manual, what removes it
 pub fn beside_an_app(name: &str) -> bool {
     let name = name.to_lowercase();
@@ -319,5 +340,14 @@ mod tests {
         assert!(score("Visual Studio Code", "vsc") > 0);
         assert!(score("VSCodium", "vscd") > 0);
         assert_eq!(score("Notepad", "xyz"), 0);
+    }
+
+    #[test]
+    fn forgives_one_wrong_letter() {
+        assert!(slipped("firefox", "firefx"));
+        assert!(slipped("firefox", "ffirefox"));
+        assert!(slipped("firefox", "fierfox"));
+        assert!(!slipped("firefox", "firefox"));
+        assert!(!slipped("firefox", "chrome"));
     }
 }
