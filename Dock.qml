@@ -1051,7 +1051,8 @@ PanelWindow {
                 readonly property real above: Math.max(win.swell > 0 ? win.leap * 1.25 : 0, drop.visible ? pill.y - drop.y + 14 : 0)
                 readonly property real beside: drop.visible ? Math.max(0, pill.x - drop.x, drop.x + drop.width - pill.x - pill.width) + 14 : 0
                 readonly property vector4d drop_: Qt.vector4d(drop.x + drop.width / 2 - pill.x - pill.width / 2, drop.y + drop.height / 2 - pill.y - pill.height / 2, drop.width / 2, drop.height / 2)
-                readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2)) : 0
+                // Once out it lets go of a dancing dock, whose waves would keep sticking to it and tearing off
+                readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2) * (1 - win.dancing * Math.max(0, Math.min(1, (drop.rise - 0.6) / 0.35)))) : 0
 
                 readonly property color rim: Qt.alpha(theme.accent, 0.5)
                 property real lamp: win.mag
@@ -1528,12 +1529,12 @@ PanelWindow {
                 readonly property real under: visible && win.dancing > 0 ? Math.max(0, ...[-0.4, -0.2, 0, 0.2, 0.4].map(k => win.waveAt((middle + k * width - pill.x) / pill.width))) : 0
                 property real ride: 0
                 property real rode: 0
-                readonly property real waves: (ride + win.leap * 0.15) * win.dancing
+                readonly property real waves: (ride + win.leap * 0.25) * win.dancing
 
                 onUnderChanged: {
                     const now = Date.now(), time = Math.min(100, now - rode);
                     rode = now;
-                    ride += (under - ride) * (1 - Math.exp(-time / (under > ride ? 150 : 900)));
+                    ride += (under - ride) * (1 - Math.exp(-time / (under > ride ? 180 : 1400)));
                 }
 
                 visible: rise > 0.01 || open && root.floater.pulling // which it has to be to keep the pointer
