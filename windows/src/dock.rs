@@ -341,6 +341,8 @@ pub struct Dock {
     pub told: told::Told,
     pub sung: sung::Sung,
     pub pet: pet::Pet,
+    /// When it was last looked at what the dock uses and the processor time by then, and that in words
+    pub usage: (Option<(Instant, u64)>, String),
     /// The icon that was clicked last, and when
     pub sprung: Option<(String, Instant)>,
     pub scale: f32,
@@ -719,6 +721,24 @@ impl Dock {
                 None
             }
             crate::sky::Moved::Part(part) => Some(part),
+        }
+    }
+
+    /// Only while the page of the settings that shows it is open
+    fn follow_usage(&mut self) {
+        if self.panel.is_none() || self.page != 5 {
+            self.usage.0 = None;
+            return;
+        }
+        if self.usage.0.is_some_and(|u| u.0.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        let (spent, bytes) = desktop::own_use();
+        let now = Instant::now();
+        if let Some((at, before)) = self.usage.0.replace((now, spent)) {
+            let part = (spent - before) as f64 / 1e7 / now.duration_since(at).as_secs_f64() * 100.0;
+            self.usage.1 = format!("{part:.1}% of one core, {} MB", bytes >> 20);
+            self.draw_panel();
         }
     }
 
@@ -1977,6 +1997,7 @@ impl Dock {
         self.follow_music(step);
         self.follow_words(step);
         let pet_part = self.follow_pet();
+        self.follow_usage();
         self.follow_live(step);
         let sky_part = self.follow_sky(self.last_frame);
         let part = [pet_part, sky_part].into_iter().flatten().reduce(crate::canvas::both);
@@ -4287,6 +4308,7 @@ pub fn run() -> Result<()> {
             told: told::Told::new(),
             sung: Default::default(),
             pet: Default::default(),
+            usage: (None, "\u{2026}".into()),
             sprung: None,
             scale: 1.0,
             screen: RECT::default(),

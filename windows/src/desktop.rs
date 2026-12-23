@@ -786,6 +786,21 @@ pub fn screens() -> Vec<(RECT, RECT, f32)> {
     all
 }
 
+/// The processor time of this program so far, in tenths of a microsecond, and the memory that is only its own
+pub fn own_use() -> (u64, usize) {
+    use windows::Win32::System::{ProcessStatus::*, Threading::*};
+    let (mut none, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+    let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+    let mut none2 = none;
+    unsafe {
+        let me = GetCurrentProcess();
+        let _ = GetProcessTimes(me, &mut none, &mut none2, &mut kernel, &mut user);
+        let _ = K32GetProcessMemoryInfo(me, &mut m as *mut _ as *mut _, size_of_val(&m) as u32);
+    }
+    let of = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    (of(kernel) + of(user), m.PrivateUsage)
+}
+
 /// Turns the bytes of a picture file into a picture
 pub fn decode(bytes: &[u8]) -> Option<Picture> {
     use windows::Win32::Graphics::Imaging::*;

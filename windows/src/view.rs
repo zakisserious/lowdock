@@ -1425,6 +1425,15 @@ impl Dock {
         let mut y = 18.0 * s - self.scrolled;
         let cf = self.config.clone();
         macro_rules! toggle {
+            // What it uses while it moves: 1 a bit more, 2 more. In words, as not everyone tells the colours apart
+            ($name:expr, $on:expr, $can:expr, $do:expr, $cost:expr) => {{
+                let named = self.words.get($name, 13.0 * s, 400).w as f32;
+                let ink = self.words.get(if $cost > 1 { "Uses more" } else { "Uses a bit more" }, 10.0 * s, 500);
+                let r = Rect::new((x + named + 8.0 * s).round(), y + 4.0 * s, ink.w as f32 + 12.0 * s, 16.0 * s);
+                c.round(r, 8.0 * s, Colour::hex(if $cost > 1 { 0xff8a4c } else { 0xf2c14e }).alpha(0.22));
+                c.ink(&ink, r.x + 6.0 * s, r.y + (r.h - ink.h as f32) / 2.0, t.text);
+                toggle!($name, $on, $can, $do);
+            }};
             ($name:expr, $on:expr, $can:expr, $do:expr) => {{
                 let k = if $can { 1.0 } else { 0.35 };
                 self.say(c, $name, x, y + 12.0 * s, 13.0, 400, t.text.alpha(k), w - 60.0 * s, Side::Left);
@@ -1572,8 +1581,8 @@ impl Dock {
             }
             3 => {
                 heading!("Dance");
-                toggle!("Dance to the music", cf.dance, true, Do::Flip(|c| &mut c.dance));
-                toggle!("Icons too", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons));
+                toggle!("Dance to the music", cf.dance, true, Do::Flip(|c| &mut c.dance), 2);
+                toggle!("Icons too", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons), 1);
                 toggle!("Tell about songs, calls and downloads", cf.live, true, Do::Flip(|c| &mut c.live));
                 toggle!("And about the volume", cf.live_volume, cf.live, Do::Flip(|c| &mut c.live_volume));
                 heading!("Player");
@@ -1664,6 +1673,11 @@ impl Dock {
             }
             5 => {
                 heading!("This computer");
+                self.say(c, "The dock uses now", x, y + 12.0 * s, 13.0, 400, t.text, 160.0 * s, Side::Left);
+                let ink = self.words.get(&self.usage.1, 13.0 * s, 400);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.muted);
+                self.say(c, "What is marked \u{201c}Uses more\u{201d} keeps the processor busy while it moves.", x, y + 32.0 * s, 11.0, 400, t.muted, w, Side::Left);
+                y += 50.0 * s;
                 self.say(c, "Effects", x, y + 14.0 * s, 13.0, 400, t.text, 90.0 * s, Side::Left);
                 let wide = (w - 116.0 * s) / 3.0;
                 for (i, (name, key)) in [("Automatic", "auto"), ("Full", "full"), ("Light", "light")].into_iter().enumerate() {
@@ -1673,7 +1687,7 @@ impl Dock {
                 toggle!("Start with Windows", self.at_login, true, Do::Login);
                 toggle!("Say when there is a newer version", cf.updates, true, Do::Flip(|c| &mut c.updates));
                 toggle!("Icons spring when clicked", cf.lively, true, Do::Flip(|c| &mut c.lively));
-                toggle!("A little pet that dances to your music", cf.pet, true, Do::Flip(|c| &mut c.pet));
+                toggle!("A little pet", cf.pet, true, Do::Flip(|c| &mut c.pet), 1);
                 if cf.pet {
                     for (i, (name, key)) in crate::dock::pet::KINDS.into_iter().enumerate() {
                         button!(Rect { y: y + (i / 3) as f32 * 34.0 * s, ..third(i % 3) }, name, cf.pet_kind == key, Do::PetKind(key));
@@ -1681,7 +1695,7 @@ impl Dock {
                     y += 72.0 * s;
                     toggle!("Made of pixels", cf.pet_pixels, true, Do::Flip(|c| &mut c.pet_pixels));
                 }
-                toggle!("Weather on the dock", cf.weather_glass, true, Do::Flip(|c| &mut c.weather_glass));
+                toggle!("Weather on the dock", cf.weather_glass, true, Do::Flip(|c| &mut c.weather_glass), 1);
                 heading!("Share your settings");
                 for (i, name) in ["Export\u{2026}", "Import\u{2026}"].into_iter().enumerate() {
                     button!(Rect { y, ..third(i) }, name, false, Do::Share(i == 0));
