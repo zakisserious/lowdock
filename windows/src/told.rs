@@ -35,6 +35,8 @@ pub struct Told {
     calling: Option<(String, u32, bool)>,
     /// A call that isn't there, for check.ps1 to take a picture of
     pretend: Option<Caller>,
+    /// The same for a song
+    pub song: Option<Playing>,
     /// As last shown, for while it goes back in
     shown_volume: (f32, bool),
     shown_note: Option<Notice>,
@@ -62,6 +64,7 @@ impl Told {
             calls: None,
             calling: None,
             pretend: None,
+            song: None,
             shown_volume: (0.0, false),
             shown_note: None,
             deep: false,
@@ -75,6 +78,10 @@ impl Told {
     /// Which of its buttons the pointer is on
     pub fn on(&self, (x, y): (f32, f32)) -> Option<usize> {
         self.hits.iter().rposition(|h| h.0.holds(x, y))
+    }
+
+    pub fn open_player(&mut self) {
+        (self.live.open, self.left) = (true, None);
     }
 
     fn shows(&self, kind: What) -> bool {
@@ -166,7 +173,7 @@ impl Dock {
         let t = &mut self.told;
         if !on {
             t.live.dismiss();
-            t.live.open = false;
+            t.live.open &= self.open;
         }
         t.live.go(t.over, now);
         // The whole player goes once the pointer has left it
@@ -199,7 +206,7 @@ impl Dock {
         if let Some((loud, muted)) = scrolled {
             self.tell(Notice::Volume(loud, muted), 1500);
         }
-        let free = self.config.live && self.open && !self.popup_open() && !self.keys && !self.files_over && self.drag.is_none() && self.resize.is_none() && self.panel.is_none();
+        let free = self.open && !self.popup_open() && !self.keys && !self.files_over && self.drag.is_none() && self.resize.is_none() && self.panel.is_none();
         if (self.told.live.open || self.told.live.notice == Some(Notice::Song)) && self.playing().is_none() {
             self.told.live.open = false;
             if self.told.live.notice == Some(Notice::Song) {
@@ -207,7 +214,11 @@ impl Dock {
             }
         }
         self.told.live.open &= free;
-        let kind = if free { self.told.live.kind(self.told.calling.is_some()) } else { What::Nothing };
+        let kind = match free.then(|| self.told.live.kind(self.told.calling.is_some())) {
+            Some(What::Nothing) if self.words_above() => What::Words,
+            Some(k) if self.config.live || k == What::Player => k,
+            _ => What::Nothing,
+        };
         if kind == What::Nothing && !self.told.blob.out() {
             self.told.moving = false;
             if self.told.rect.take().is_some() {
@@ -230,9 +241,11 @@ impl Dock {
         match kind {
             What::Nothing => (self.told.blob.across.at, self.told.blob.tall.at),
             What::Volume => (212.0, 40.0),
+            What::Words => self.words_size(),
             What::Player => (338.0, 108.0),
             What::Song => {
-                let p = self.media.now.lock().unwrap().clone();
+                let p = self.playing();
+                let mut wide = |text: &str, size: f32, weight: i32| self.words.within(text, size * s, weight, 260.0 * s).w as f32 / s;
                 let most = p.map_or(0.0, |p| wide(&p.title, 13.0, 600).max(wide(&p.artist, 12.0, 400)));
                 ((70.0 + most).min(300.0), 54.0)
             }
@@ -249,7 +262,7 @@ impl Dock {
 
     /// Where it is, in the window, on a dock that is here as it is laid out
     pub fn place_drop(&mut self, pill: &Rect, g: &Geometry) -> Option<Rect> {
-        let music = matches!(self.told.blob.kind, What::Song | What::Player | What::Volume);
+        let music = matches!(self.told.blob.kind, What::Song | What::Player | What::Volume | What::Words);
         let from = self.items.iter().position(|i| music && i.kind == Kind::Media).map_or(pill.x + pill.w / 2.0, |i| g.left + g.centres[i]);
         let lift = |part: f32| if self.dance.amount > 0.0 { self.dance.at(part) * self.leap() } else { 0.0 };
         let r = self.told.blob.place(pill, from, self.sideways(), lift, self.scale).map(|r| self.to_window(r));
@@ -335,6 +348,7 @@ impl Dock {
                     hits.push((b, Do::Microphone));
                 }
             }
+            What::Words => self.draw_words(c, Rect::new(x + 22.0 * s, mid - h / 2.0 + 3.0 * s, w - 44.0 * s, h - 4.0 * s), true, false, k, t),
             // Its buttons have no way to be half there
             What::Player if k < 0.6 => {}
             What::Player => self.draw_player(c, x + 4.0 * s, mid - h / 2.0 + 2.0 * s, t, &mut hits),
@@ -349,7 +363,7 @@ impl Dock {
             return self.click_on(hit);
         }
         match self.told.blob.kind {
-            What::Song => (self.told.live.open, self.told.left) = (true, None),
+            What::Song | What::Words => self.told.open_player(),
             What::Note => self.told.live.dismiss(),
             _ => {}
         }
@@ -381,7 +395,8 @@ impl Dock {
             2 => self.tell(Notice::Volume(0.64, false), 1500),
             3 => self.told.pretend = Some(Caller { program: "c:\\windows\\system32\\notepad.exe".into(), silent: false }),
             4 => self.tell(Notice::Note(Sign::Battery(19, false), "Battery low".into(), "19% left".into()), 6000),
-            _ => self.told.pretend = None,
+            5 => self.told.song = Some(Playing::pretend()),
+            _ => (self.told.pretend, self.told.song) = (None, None),
         }
     }
 }

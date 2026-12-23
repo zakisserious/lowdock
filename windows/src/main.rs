@@ -50,6 +50,7 @@ mod view;
 mod wave;
 mod search;
 mod settings;
+mod share;
 mod shelf;
 mod sites;
 mod stats;

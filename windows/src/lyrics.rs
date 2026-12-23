@@ -1,5 +1,5 @@
 //! The words of the song that plays, line by line. They come from lrclib.net, which is only asked with `lyrics`
-//! switched on and the player's popup open. A copy of the program asks, as for the icons of websites, and ends
+//! switched on, and then with the player's popup open or `lyricsDrop`, which keeps them on the dock. A copy of the program asks, as for the icons of websites, and ends
 //! right after; so what a site sends is taken apart there, and nothing is written down.
 
 /// When a line begins, in seconds, and what it says. Empty where nobody sings.

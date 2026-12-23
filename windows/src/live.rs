@@ -14,6 +14,8 @@ pub enum Kind {
     Volume,
     Note,
     Call,
+    /// The words of the song, where the dock itself has no room for them
+    Words,
     /// The whole player, after a click on the song
     Player,
 }
@@ -178,8 +180,9 @@ impl Blob {
         self.rise.speed += 2.4;
     }
 
-    pub fn goo(&self) -> f32 {
-        GOO * (self.rise.at * 2.0).clamp(0.01, 1.0)
+    /// Once out it lets go of a dancing dock, whose waves would keep sticking to it and tearing off
+    pub fn goo(&self, dancing: f32) -> f32 {
+        GOO * ((self.rise.at * 2.0).min(1.0) * (1.0 - dancing * ((self.rise.at - 0.6) / 0.35).clamp(0.0, 1.0))).max(0.01)
     }
 
     /// How much what is on it can be seen

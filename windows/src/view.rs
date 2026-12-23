@@ -61,6 +61,10 @@ pub enum Do {
     Tab(usize),
     /// How the dock stays when windows are open: Hide, Float over, Keep room
     DockMode(u8),
+    DayNight,
+    LyricsSide(&'static str),
+    /// The settings to a file, or from one
+    Share(bool),
     /// An app kept in a folder
     GroupApp(String),
     Tool(crate::tools::Action),
@@ -285,7 +289,7 @@ impl Dock {
         self.paint(&mut c);
         if self.open {
             // Windows lets clicks through where nothing is drawn, and the dock reaches down to the edge
-            let r = self.resting();
+            let r = self.stretched();
             c.touchable(self.to_window(Rect::new(r.x, r.y, r.w, r.h + self.margin())));
         }
         let used = c.used;
@@ -303,7 +307,8 @@ impl Dock {
         let hot = self.hot();
         let (icon, pill_h) = (self.icon(), self.pill_height());
         let down = (1.0 - self.slide) * (pill_h + self.margin() + 32.0 * s); // its shadow goes too
-        let pill = Rect::new(g.left - self.pad(), self.resting().y + down, g.width + self.pad() * 2.0, pill_h);
+        let (wl, wr) = self.wings();
+        let pill = Rect::new(g.left - self.pad() - wl, self.resting().y + down, g.width + self.pad() * 2.0 + wl + wr, pill_h);
         let foot = pill.y + pill.h - 14.0 * s;
         let glass = self.config.glass;
         let solid = if glass { 0.8 } else { self.config.alpha() };
@@ -333,6 +338,7 @@ impl Dock {
         for (i, item) in self.items.clone().iter().enumerate() {
             self.draw_item(c, i, item, &g, foot, hot, &t);
         }
+        self.draw_wings(c, &pill, &t);
         self.draw_drop(c, &t);
 
         let popup = !matches!(self.popup, Popup::None);
@@ -375,7 +381,7 @@ impl Dock {
             radius: 22.0 * s,
             drop,
             round: (24.0 * s).min(drop.w.min(drop.h) / 2.0),
-            goo: self.told.blob.goo() * s,
+            goo: self.told.blob.goo(self.dance.amount) * s,
             behind,
             tint: t.surface,
             amount: self.config.alpha(),
@@ -395,6 +401,7 @@ impl Dock {
     fn draw_item(&mut self, c: &mut Canvas, i: usize, item: &Item, g: &Geometry, foot: f32, hot: Option<usize>, t: &Theme) {
         let (s, icon) = (self.scale, self.icon());
         let x = g.left + g.centres[i];
+        let x = x + self.aside(x - self.row_left() - self.cursor);
         if item.kind == Kind::Divider {
             let w = (1.5 * s).max(1.0);
             let h = icon * 0.72;
@@ -405,7 +412,8 @@ impl Dock {
         }
         let size = icon * g.scales[i];
         let bounce = self.bounce(item) * s + self.ride(g, i);
-        let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size - bounce, size, size));
+        let flat = self.squash(item);
+        let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size * (1.0 - flat) - bounce, size, size * (1.0 - flat)));
         if drop_target(self, item) {
             c.round(at.grown(6.0 * s), 14.0 * s, t.accent.alpha(0.22));
             c.outline(at.grown(6.0 * s), 14.0 * s, 1.5 * s, t.accent);
@@ -1366,7 +1374,7 @@ impl Dock {
         match self.page {
             0 => {
                 heading!("Colors");
-                button!(Rect::new(x, y, 108.0 * s, 28.0 * s), "My theme", cf.colors.is_empty(), Do::Theme);
+                button!(Rect::new(x, y, 108.0 * s, 28.0 * s), "My theme", cf.own(self.raw_theme.0).is_empty(), Do::Theme);
                 let mut at = x + 117.0 * s;
                 for (i, p) in PRESETS.iter().enumerate() {
                     if at + 28.0 * s > x + w + 0.5 {
@@ -1376,13 +1384,14 @@ impl Dock {
                     at += 37.0 * s;
                     let (one, two) = config::swatch(i);
                     c.round_between(r, 14.0 * s, one, two);
-                    let on = cf.colors.get("surface").is_some_and(|c| *c == format!("#{:06x}", p.2[0]));
+                    let on = cf.own(self.raw_theme.0).get("surface").is_some_and(|c| *c == format!("#{:06x}", p.2[0]));
                     c.outline(r, 14.0 * s, if on { 3.0 * s } else { 1.0 }, if on { t.accent } else { t.muted });
                     hits.push((r, Do::Preset(i)));
                 }
                 y += 38.0 * s;
                 slide!("Color", self.hue, String::new(), true, Slide::Hue);
                 slide!("Brightness", self.light, String::new(), true, Slide::Light);
+                toggle!("Day and night: other colors when Windows is dark", cf.day_night, true, Do::DayNight);
                 toggle!("Follow the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
                 heading!("Style");
                 for (i, name) in ["Solid", "See-Through", "Liquid Glass"].into_iter().enumerate() {
@@ -1459,6 +1468,16 @@ impl Dock {
                 heading!("Player");
                 toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
                 toggle!("Lyrics (sends song names to lrclib.net)", cf.lyrics, cf.media, Do::Flip(|c| &mut c.lyrics));
+                if cf.lyrics {
+                    toggle!("Keep lyrics on the dock", cf.lyrics_drop, cf.media, Do::Flip(|c| &mut c.lyrics_drop));
+                }
+                if cf.lyrics && cf.lyrics_drop {
+                    let wide = (w - 24.0 * s) / 4.0;
+                    for (i, (name, key)) in [("Left end", "left"), ("Right end", "right"), ("Both ends", "both"), ("Above", "above")].into_iter().enumerate() {
+                        button!(Rect::new(x + i as f32 * (wide + 8.0 * s), y, wide, 28.0 * s), name, cf.lyrics_side == key, Do::LyricsSide(key));
+                    }
+                    y += 38.0 * s;
+                }
                 toggle!("Mark apps that make sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
                 toggle!("Sound bars in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
             }
@@ -1542,6 +1561,12 @@ impl Dock {
                 y += 38.0 * s;
                 toggle!("Start with Windows", self.at_login, true, Do::Login);
                 toggle!("Say when there is a newer version", cf.updates, true, Do::Flip(|c| &mut c.updates));
+                toggle!("Icons spring when clicked", cf.lively, true, Do::Flip(|c| &mut c.lively));
+                heading!("Share your settings");
+                for (i, name) in ["Export\u{2026}", "Import\u{2026}"].into_iter().enumerate() {
+                    button!(Rect { y, ..third(i) }, name, false, Do::Share(i == 0));
+                }
+                y += 38.0 * s;
                 heading!("Tips");
                 self.say(c, "Right-click an app to keep it, remove it or open it at login.", x, y + 8.0 * s, 12.0, 400, t.muted, w, Side::Left);
                 self.say(c, "Drag icons to reorder them, or onto another to make a folder.", x, y + 24.0 * s, 12.0, 400, t.muted, w, Side::Left);

@@ -5,6 +5,8 @@
 
 #[path = "start.rs"]
 pub mod start;
+#[path = "sung.rs"]
+pub mod sung;
 #[path = "told.rs"]
 pub mod told;
 
@@ -332,6 +334,9 @@ pub struct Dock {
     /// All that plays, while it dances
     music: Option<crate::wave::Wave>,
     pub told: told::Told,
+    pub sung: sung::Sung,
+    /// The icon that was clicked last, and when
+    pub sprung: Option<(String, Instant)>,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -663,11 +668,12 @@ impl Dock {
 
     /// How far that lifts an icon
     pub fn ride(&self, g: &Geometry, i: usize) -> f32 {
+        let (left, right) = self.wings();
         // Not up behind its own menu
         if self.dance.amount <= 0.0 || !self.config.dance_icons || self.popup_open() && self.hot() == Some(i) {
             return 0.0;
         }
-        self.dance.at((g.centres[i] + self.pad()) / (g.width + self.pad() * 2.0)) * self.leap() * 0.85
+        self.dance.at((g.centres[i] + self.pad() + left) / (g.width + self.pad() * 2.0 + left + right)) * self.leap() * 0.85
     }
 
     /// Listens while something plays and the dock is in sight. Without that it settles.
@@ -705,7 +711,7 @@ impl Dock {
     }
 
     pub fn playing(&self) -> Option<Playing> {
-        self.media.now.lock().unwrap().clone()
+        self.told.song.clone().or_else(|| self.media.now.lock().unwrap().clone())
     }
 
     /// What the app with this key plays, or has paused
@@ -1599,7 +1605,7 @@ impl Dock {
 
         self.reach_edge(p);
         self.start_moved(moved);
-        let mut area = self.resting();
+        let mut area = self.stretched();
         if self.hovering {
             let more = self.icon() * (self.config.scale() - 1.0);
             area = Rect::new(area.x, area.y - more, area.w, area.h + more);
@@ -1871,7 +1877,9 @@ impl Dock {
         }
 
         self.follow_music(step);
+        self.follow_words(step);
         self.follow_live(step);
+        self.dirty |= self.squash_now();
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
         let (mag, slide) = (toward(self.mag, on as u8 as f32, 18.0), toward(self.slide, self.open as u8 as f32, 14.0));
@@ -1924,7 +1932,7 @@ impl Dock {
                     self.hide_from_pictures(true);
                 }
                 // It keeps out of the dock's way, so it moves when the dock grows, not once the pointer gets there
-                let r = self.resting();
+                let r = self.resting(); // the words of a song leave it room
                 let grown = self.status.beside != (r.x, r.w, r.h);
                 self.status.beside = (r.x, r.w, r.h);
                 let look = self.tones();
@@ -1949,7 +1957,7 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over;
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some();
         // Nothing to follow closely while it only sits there
         let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
             self.effects.between()
@@ -2089,8 +2097,35 @@ impl Dock {
         self.launching = Some((path.into(), Instant::now()));
     }
 
+    /// How flat the icon that was clicked is
+    pub fn squash(&self, item: &Item) -> f32 {
+        let Some((_, at)) = self.sprung.as_ref().filter(|s| s.0 == item.key()) else { return 0.0 };
+        let t = at.elapsed().as_secs_f32();
+        let ease = |t: f32, a: f32, b: f32| a + (b - a) * (0.5 - (t.clamp(0.0, 1.0) * std::f32::consts::PI).cos() / 2.0);
+        if t < 0.06 { ease(t / 0.06, 0.0, 0.15) } else if t < 0.16 { ease((t - 0.06) / 0.1, 0.15, -0.07) } else { ease((t - 0.16) / 0.11, -0.07, 0.0) }
+    }
+
+    /// Whether one still springs
+    fn squash_now(&mut self) -> bool {
+        let on = self.sprung.is_some();
+        self.sprung.take_if(|s| s.1.elapsed() > Duration::from_millis(280));
+        on
+    }
+
+    /// How far an icon moves aside for one that is dragged, which is `far` from it
+    pub fn aside(&self, far: f32) -> f32 {
+        if self.drag.is_none() || !self.config.lively || self.effects.light || self.dragged_out() {
+            return 0.0;
+        }
+        let d = far.abs() / self.cell();
+        if d < 2.2 { far.signum() * self.cell() * 0.13 * (1.0 - d / 2.2) * (d * 3.0).min(1.0) } else { 0.0 }
+    }
+
     fn activate(&mut self, i: usize, new: bool) {
         let Some(item) = self.items.get(i).cloned() else { return };
+        if self.config.lively && !self.effects.light && item.kind != Kind::Divider {
+            self.sprung = Some((item.key(), Instant::now()));
+        }
         if self.adding {
             self.add(&item);
             return;
@@ -2370,10 +2405,10 @@ impl Dock {
     }
 
     fn colours(&self) -> Vec<Row> {
-        let c = &self.config;
-        let mut rows = vec![Row { checked: c.colors.is_empty(), ..row("Follow My Theme", Act::FollowTheme) }, gap()];
+        let (c, light) = (&self.config, self.raw_theme.0);
+        let mut rows = vec![Row { checked: c.own(light).is_empty(), ..row("Follow My Theme", Act::FollowTheme) }, gap()];
         for (i, p) in PRESETS.iter().enumerate() {
-            let on = c.colors.get("surface").is_some_and(|s| *s == format!("#{:06x}", p.2[0]));
+            let on = c.own(light).get("surface").is_some_and(|s| *s == format!("#{:06x}", p.2[0]));
             rows.push(Row { checked: on, swatch: Some(Colour::hex(p.1)), ..row(p.0, Act::Preset(i)) });
         }
         rows.push(gap());
@@ -2565,9 +2600,9 @@ impl Dock {
             Act::AskEmpty => return self.turn_menu(vec![row("Permanently delete everything in it", Act::Empty), row("Cancel", Act::Nothing)]),
             Act::FollowTheme | Act::Preset(_) | Act::Look(_) => {
                 match act {
-                    Act::Preset(p) => self.config.colors = config::preset(p),
+                    Act::Preset(p) => *self.config.own_mut(self.raw_theme.0) = config::preset(p),
                     Act::Look(l) => self.set_look(l),
-                    _ => self.config.colors.clear(),
+                    _ => self.config.own_mut(self.raw_theme.0).clear(),
                 }
                 self.changed();
                 return self.turn_menu(self.colours());
@@ -3039,7 +3074,7 @@ impl Dock {
                 } else {
                     self.light = at;
                 }
-                c.colors = config::palette(self.hue, 0.04 + self.light * 0.92);
+                *c.own_mut(self.raw_theme.0) = config::palette(self.hue, 0.04 + self.light * 0.92);
             }
         }
         self.dirty = true;
@@ -3086,12 +3121,25 @@ impl Dock {
                 self.config.effects = e.into();
                 self.changed();
             }
+            Do::DayNight => {
+                self.config.flip_day_night(self.raw_theme.0);
+                self.changed();
+            }
+            Do::LyricsSide(side) => {
+                self.config.lyrics_side = side.into();
+                self.changed();
+            }
+            Do::Share(saving) => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg(if saving { "export" } else { "import" }).spawn();
+                }
+            }
             Do::Theme => {
-                self.config.colors.clear();
+                self.config.own_mut(self.raw_theme.0).clear();
                 self.changed();
             }
             Do::Preset(i) => {
-                self.config.colors = config::preset(i);
+                *self.config.own_mut(self.raw_theme.0) = config::preset(i);
                 self.changed();
             }
             Do::Allow(p) => {
@@ -3558,6 +3606,8 @@ impl Dock {
             self.close_popup();
         } else if let Some(i) = press.and_then(|p| p.0).filter(|i| self.hot() == Some(*i)) {
             self.activate(i, false);
+        } else if press.is_some_and(|p| p.0.is_none()) && self.on_wing() {
+            self.told.open_player();
         }
     }
 
@@ -3941,6 +3991,8 @@ pub fn run() -> Result<()> {
                     std::process::exit(2);
                 }
             }
+            "export" => crate::share::run(true, args.get(2)),
+            "import" => crate::share::run(false, args.get(2)),
             "update" => {
                 // The dock that is open may be another copy
                 let mine = || {
@@ -4063,6 +4115,8 @@ pub fn run() -> Result<()> {
             pictures: Default::default(),
             music: None,
             told: told::Told::new(),
+            sung: Default::default(),
+            sprung: None,
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),

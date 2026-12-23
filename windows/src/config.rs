@@ -52,9 +52,15 @@ pub struct Config {
     pub visualizer: bool,
     /// The words of the song that plays, from lrclib.net, which is told what song that is
     pub lyrics: bool,
+    /// ...and on the dock, for as long as it plays
+    pub lyrics_drop: bool,
+    /// On a longer end of it: "left", "right" or "both", or "above" it
+    pub lyrics_side: String,
     /// The dock's edge moves with the music, and the icons with it
     pub dance: bool,
     pub dance_icons: bool,
+    /// Icons spring when clicked, and make room when one is dragged
+    pub lively: bool,
     /// Tells about songs, calls, downloads and the like on a drop that comes out of the dock
     pub live: bool,
     /// Also about the volume when something else changes it
@@ -80,6 +86,10 @@ pub struct Config {
     pub magnification: f32,
     pub previews: bool,
     pub colors: HashMap<String, String>,
+    /// Two sets instead: by day and by night, as Windows is light or dark
+    pub day_night: bool,
+    pub day_colors: HashMap<String, String>,
+    pub night_colors: HashMap<String, String>,
     pub opacity: Option<f32>,
     pub glass: bool,
     /// Glass that follows every movement behind it. Windows can only allow that by leaving the dock out of
@@ -137,8 +147,11 @@ impl Default for Config {
             media: true,
             visualizer: true,
             lyrics: false,
+            lyrics_drop: false,
+            lyrics_side: "left".into(),
             dance: false,
             dance_icons: true,
+            lively: true,
             live: true,
             live_volume: false,
             music_colors: false,
@@ -156,6 +169,9 @@ impl Default for Config {
             magnification: 1.6,
             previews: true,
             colors: HashMap::new(),
+            day_night: false,
+            day_colors: HashMap::new(),
+            night_colors: HashMap::new(),
             opacity: None,
             glass: true,
             live_glass: false,
@@ -251,6 +267,25 @@ impl Config {
         {
             let _ = std::fs::rename(new, file);
         }
+    }
+
+    /// The colours in use, while Windows is light or dark
+    pub fn own(&self, light: bool) -> &HashMap<String, String> {
+        if !self.day_night { &self.colors } else if light { &self.day_colors } else { &self.night_colors }
+    }
+
+    pub fn own_mut(&mut self, light: bool) -> &mut HashMap<String, String> {
+        if !self.day_night { &mut self.colors } else if light { &mut self.day_colors } else { &mut self.night_colors }
+    }
+
+    /// The first time, the colours in use stay for the half of the day that they suit, and the other half gets a preset
+    pub fn flip_day_night(&mut self, light: bool) {
+        if !self.day_night && self.day_colors.is_empty() && self.night_colors.is_empty() {
+            let now = self.colors.clone();
+            let bright = now.get("surface").and_then(|c| Colour::parse(c)).map_or(light, |c| c.lightness() > 0.55);
+            (self.day_colors, self.night_colors) = if bright { (now, preset(0)) } else { (preset(1), now) };
+        }
+        self.day_night = !self.day_night;
     }
 
     pub fn scale(&self) -> f32 {
@@ -591,7 +626,7 @@ fn told_apart(accent: Colour, on: Colour) -> Colour {
 /// Windows' own light or dark and accent, with the user's colours over them
 pub fn theme(config: &Config, (light, accent): (bool, u32)) -> Theme {
     let base: [u32; 6] = if light { [0xf5f5f7, 0xffffff, 0x1d1d1f, 0x6e6e73, 0xc7c7cc, accent] } else { [0x17171b, 0x26262c, 0xf0f0f3, 0x9a9aa4, 0x44444e, accent] };
-    let sources = [&config.colors, &config.found_colors];
+    let sources = [config.own(light), &config.found_colors];
     let of = |c: &HashMap<String, String>, n: &str| c.get(n).and_then(|c| Colour::parse(c));
     let named = |n: &str| sources.into_iter().find_map(|c| of(c, n));
     let get = |i: usize| named(NAMES[i]).unwrap_or(Colour::hex(base[i]));

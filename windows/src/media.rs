@@ -31,6 +31,11 @@ pub struct Playing {
 }
 
 impl Playing {
+    /// A song that doesn't play, for check.ps1
+    pub fn pretend() -> Self {
+        Self { title: "Tea Time".into(), artist: "The Kettles".into(), app: String::new(), playing: true, position: 0.0, length: 180.0, can: [true; 4], art: None, at: Instant::now() }
+    }
+
     pub fn now(&self) -> f32 {
         let since = if self.playing { self.at.elapsed().as_secs_f32() } else { 0.0 };
         (self.position + since).min(self.length)
