@@ -1524,8 +1524,17 @@ PanelWindow {
                 readonly property real fullWidth: win.sideways ? tall : across
                 readonly property real fullHeight: win.sideways ? across : tall
                 readonly property real middle: fullWidth + 28 > pill.width ? pill.x + pill.width / 2 : Math.max(pill.x + 14 + fullWidth / 2, Math.min(pill.x + pill.width - 14 - fullWidth / 2, from))
-                // Over the highest wave, as words that ride on it can't be read
-                readonly property real waves: win.dancing * win.leap * 0.85
+                // It floats on the highest wave below it, up with a beat and slowly down, as words that jump can't be read
+                readonly property real under: visible && win.dancing > 0 ? Math.max(0, ...[-0.4, -0.2, 0, 0.2, 0.4].map(k => win.waveAt((middle + k * width - pill.x) / pill.width))) : 0
+                property real ride: 0
+                property real rode: 0
+                readonly property real waves: (ride + win.leap * 0.15) * win.dancing
+
+                onUnderChanged: {
+                    const now = Date.now(), time = Math.min(100, now - rode);
+                    rode = now;
+                    ride += (under - ride) * (1 - Math.exp(-time / (under > ride ? 150 : 900)));
+                }
 
                 visible: rise > 0.01 || open && root.floater.pulling // which it has to be to keep the pointer
                 width: fullWidth * grown
