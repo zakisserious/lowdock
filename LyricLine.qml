@@ -72,7 +72,7 @@ Item {
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        maximumLineCount: small ? 3 : 2
+        maximumLineCount: small && !view.more ? 3 : 2
         elide: Text.ElideRight
         color: view.theme.text
         font.family: "Rubik"

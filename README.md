@@ -233,7 +233,8 @@ town. Every value is checked; a file that doesn't pass changes nothing. Import k
 | `live` | Tell about the next song, calls, finished downloads, headphones and the battery on a drop that comes out of the dock |
 | `liveVolume` | And about the volume. Off to begin with, as most desktops show that themselves |
 | `lyrics` | Show the words of the song in the player. Off to begin with, as it asks [lrclib.net](https://lrclib.net); see below |
-| `lyricsDrop` | And on a drop that stays on the dock while the song plays, if `lyrics` is on. Off to begin with |
+| `lyricsDrop` | And on the dock while the song plays, if `lyrics` is on. Off to begin with |
+| `lyricsSide` | Where on the dock: it gets longer on the `"left"` (to begin with), the `"right"` or `"both"` sides, or the words are `"above"` it |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
 | `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them |

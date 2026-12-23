@@ -578,6 +578,14 @@ PanelWindow {
                     onToggled: panel.shell.set("lyricsDrop", !on)
                 }
 
+                Choice {
+                    visible: panel.config.lyrics && panel.config.lyricsDrop
+                    label: "Where they show"
+                    options: [["Left end", "left"], ["Right end", "right"], ["Both ends", "both"], ["Above", "above"]]
+                    now: panel.config.lyricsSide
+                    onPicked: to => panel.shell.set("lyricsSide", to)
+                }
+
                 Toggle {
                     label: "Mark apps that make sound"
                     on: panel.config.sounds

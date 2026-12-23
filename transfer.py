@@ -34,6 +34,7 @@ BOOLS = {
 }
 ENUMS = {
     "position": ({"bottom", "left", "right"}, "bottom"),
+    "lyricsSide": ({"left", "right", "both", "above"}, "left"),
     "effects": ({"auto", "full", "light"}, "auto"),
     "startIcon": ({"dock", "orb", "dots", "tiles", "petals"}, "dock"),
 }

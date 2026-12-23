@@ -580,7 +580,7 @@ PanelWindow {
         else if (k === Qt.Key_End)
             select(nextSlot(-1, -1));
         else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query)) {
-            feel.click(win.slots[hot], (geometry.centres[hot] + pad + wing) / pill.width);
+            feel.click(win.slots[hot], (geometry.centres[hot] + pad + wingLeft) / pill.width);
             root.activate(win.slots[hot], shift);
         } else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
             openMenu(geometry.left + (geometry.centres[hot] ?? 0));
@@ -745,10 +745,13 @@ PanelWindow {
         return { centres, scales, width: Math.max(x, rowWidth), left: rowLeft + cursor - anchor };
     }
 
-    // While a song is sung the dock is longer at both ends: on the left the line of now, on the right the next one.
-    // They stay as long as each other and for the whole song, so that no icon ever moves for it. Without enough
-    // room there, or on a side of the screen, the words are on the drop instead.
-    readonly property real wingRoom: sideways ? 0 : Math.min(290, (length - rowWidth) / 2 - pad - 16 - (config.clock ? 236 : 0))
+    // While a song is sung the dock is longer at one end, with the line of now over the next one, or at both, with
+    // one on each. It stays as long for the whole song, and no icon ever moves for it. Without enough room there,
+    // or on a side of the screen, the words are on the drop instead.
+    readonly property string wingSide: ["left", "right", "both"].includes(config.lyricsSide) ? config.lyricsSide : ""
+    readonly property real wingRoom: sideways || !wingSide ? 0 : Math.min(wingSide === "both" ? 290 : 330, (length - rowWidth) / 2 - pad - 16 - (config.clock && wingSide !== "left" ? 236 : 0))
+    readonly property real wingLeft: wingSide !== "right" ? wing : 0
+    readonly property real wingRight: wingSide !== "left" ? wing : 0
     readonly property bool winged: root.live.singing && wingRoom >= 150
     property bool sung: false // a moment longer, so that it doesn't close between two songs
     property real wing: sung && out ? wingRoom : 0
@@ -866,7 +869,7 @@ PanelWindow {
 
     mask: Region {
         readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad - win.wing, win.depth - tall, win.rowWidth + win.pad * 2 + win.wing * 2, tall))
+        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad - win.wingLeft, win.depth - tall, win.rowWidth + win.pad * 2 + win.wingLeft + win.wingRight, tall))
 
         x: area.x
         y: area.y
@@ -1047,7 +1050,7 @@ PanelWindow {
                 } else if (mouse.button === Qt.RightButton) {
                     win.openMenu(mouse.x);
                 } else if (win.hot >= 0) {
-                    feel.click(win.slots[win.hot], (win.geometry.centres[win.hot] + win.pad + win.wing) / pill.width);
+                    feel.click(win.slots[win.hot], (win.geometry.centres[win.hot] + win.pad + win.wingLeft) / pill.width);
                     root.activate(win.slots[win.hot], mouse.button === Qt.MiddleButton);
                 }
             }
@@ -1064,9 +1067,9 @@ PanelWindow {
             Rectangle {
                 id: pill
 
-                x: win.geometry.left - win.pad - win.wing
+                x: win.geometry.left - win.pad - win.wingLeft
                 y: parent.height - win.margin - height
-                width: win.geometry.width + win.pad * 2 + win.wing * 2
+                width: win.geometry.width + win.pad * 2 + win.wingLeft + win.wingRight
                 height: win.pillHeight
                 readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.9 : theme.alpha)
                 readonly property color line: Qt.alpha(theme.text, 0.13)
@@ -1528,15 +1531,15 @@ PanelWindow {
                 }
             }
 
-            // The words of the song, at both ends
+            // The words of the song, at the ends
             Repeater {
-                model: win.wing > 0 ? 2 : 0
+                model: win.wing > 0 ? win.wingSide === "both" ? ["left", "right"] : [win.wingSide] : []
 
                 Item {
                     id: end
 
-                    required property int index
-                    readonly property bool later: index === 1
+                    required property string modelData
+                    readonly property bool later: modelData === "right"
 
                     x: later ? pill.x + pill.width - win.wing : pill.x
                     y: pill.y
@@ -1549,7 +1552,8 @@ PanelWindow {
                         width: win.wingRoom - 32
                         height: parent.height
                         size: 15
-                        next: end.later
+                        next: end.later && win.wingSide === "both"
+                        more: win.wingSide !== "both"
                         fit: true
                         lyrics: root.lyrics
                         theme: win.theme

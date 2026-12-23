@@ -1881,7 +1881,8 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool live: true // tells about the next song, calls, downloads and the like on a drop
             property bool liveVolume: false // ...and about the volume, which most desktops do themselves
             property bool lyrics: false // the words of the song in the player; asks lrclib.net, so it is told what plays
-            property bool lyricsDrop: false // ...and on a drop, for as long as it plays
+            property bool lyricsDrop: false // ...and on the dock, for as long as it plays
+            property string lyricsSide: "left" // on a longer end of it: "left", "right" or "both", or "above" it
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
             property bool shelf: false // keeps files at hand
