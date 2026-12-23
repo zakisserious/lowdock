@@ -1140,6 +1140,19 @@ PanelWindow {
                     waves: pill.waves
                     glow: pill.glow
                 }
+
+                Loader {
+                    anchors.fill: parent
+                    active: config.weatherGlass && win.out && win.visible && (root.tools.weather?.now ? root.tools.weather.sky(root.tools.weather.now.code, root.tools.weather.now.day) !== "" : false)
+
+                    sourceComponent: WeatherGlass {
+                        width: pill.width
+                        height: pill.height
+                        weather: root.tools.weather
+                        theme: win.theme
+                        calm: root.light
+                    }
+                }
             }
 
             Repeater {
@@ -1488,6 +1501,15 @@ PanelWindow {
                         NumberAnimation { target: slot; property: "bounce"; to: 0; duration: 190; easing.type: Easing.InQuad }
                     }
                 }
+            }
+
+            Pet {
+                dock: win
+                theme: win.theme
+                active: config.pet
+                playing: root.player?.isPlaying ?? false
+                still: root.still.wanted
+                calm: root.light
             }
 
             Rectangle {

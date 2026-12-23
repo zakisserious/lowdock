@@ -16,7 +16,22 @@ Item {
     property bool kept: false // and whether it was kept in the dock
     property var before: []
 
-    Behavior on giving { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+    Behavior on giving {
+        enabled: feel.active
+        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+    }
+
+    // Turned off in the settings, or the desktop leaves animations out: stop at once and stay still
+    onActiveChanged: {
+        if (active)
+            return;
+        pressed = "";
+        spring.stop();
+        squash = 0;
+        popping.stop();
+        ghost.source = "";
+        ghost.opacity = 0;
+    }
 
     function click(id: string, at: real): void {
         if (!active)

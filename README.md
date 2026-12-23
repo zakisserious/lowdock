@@ -243,6 +243,7 @@ town. Every value is checked; a file that doesn't pass changes nothing. Import k
 | `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
 | `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
 | `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |
+| `weatherGlass` | Rain, snow or sunlight on the dock, from the weather that was already fetched. Off to begin with |
 | `stats` | How busy the processor, memory and network are, and how warm it is. Off to begin with |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
@@ -255,6 +256,7 @@ town. Every value is checked; a file that doesn't pass changes nothing. Import k
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `lively` | Icons spring when clicked and make room when one is dragged, and a click sends a small ripple along the dock. Still if your desktop's animations are off |
+| `pet` | A small pet on the dock's upper edge that walks, sleeps and dances. Off to begin with |
 | `previews` | Show an app's windows when you rest on it |
 | `colors` | Your own colours; see below |
 | `dayNight` | Use `dayColors` while your desktop is light and `nightColors` while it is dark, instead of `colors`. Off to begin with |

@@ -19,6 +19,7 @@ Scope {
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
+        onLoadFailed: if (still.desk === "plasma") still.wanted = false
         onLoaded: {
             const speed = text().match(/^AnimationDurationFactor=(.*)$/m);
             still.wanted = speed !== null && Number(speed[1]) === 0;
