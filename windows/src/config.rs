@@ -114,21 +114,24 @@ impl Default for Config {
             clock: true,
             type_over: true,
             updates: true,
-            found_colors: found_colors(),
+            found_colors: found_colors(&std::fs::read_to_string(desktop::config_dir().join(COLOURS)).unwrap_or_default()),
             stay: None,
         }
     }
 }
 
 /// Colours beside the settings, as matugen and the like write them
-pub fn found_colors() -> HashMap<String, String> {
-    let s = std::fs::read_to_string(desktop::config_dir().join("colors.json")).unwrap_or_default();
+pub fn found_colors(s: &str) -> HashMap<String, String> {
     serde_json::from_str(s.trim_start_matches('\u{feff}')).unwrap_or_default()
 }
 
+/// In the folder of the settings
+pub const FILE: &str = "dock.json";
+pub const COLOURS: &str = "colors.json";
+
 impl Config {
     pub fn load() -> Self {
-        let file = desktop::config_dir().join("dock.json");
+        let file = desktop::config_dir().join(FILE);
         let mut c = Self::open(&file).unwrap_or_else(|| {
             let c = Self { pinned: desktop::taskbar().into_iter().map(|a| Pin { name: a.name, path: a.path }).collect(), ..Self::default() };
             c.save();
@@ -168,10 +171,9 @@ impl Config {
         }))
     }
 
-    /// The settings if the file has been edited since `last`, which is what it held
-    pub fn edited(&self, last: &mut String) -> Option<Self> {
-        let s = std::fs::read_to_string(desktop::config_dir().join("dock.json")).ok()?;
-        if s == *last {
+    /// The settings if the file, which holds `s`, has been edited since it held `last`
+    pub fn edited(&self, s: String, last: &mut String) -> Option<Self> {
+        if s.is_empty() || s == *last {
             return None;
         }
         let old = std::mem::replace(last, s);
@@ -185,7 +187,7 @@ impl Config {
     pub fn save(&self) {
         let dir = desktop::config_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let (new, file) = (dir.join("dock.json.new"), dir.join("dock.json"));
+        let (new, file) = (dir.join("dock.json.new"), dir.join(FILE));
         if let Ok(s) = serde_json::to_string_pretty(self)
             && std::fs::write(&new, s).is_ok()
         {

@@ -410,6 +410,10 @@ pub fn bin_count() -> i64 {
     unsafe { SHQueryRecycleBinW(None, &mut q).map(|_| q.i64NumItems).unwrap_or(0) }
 }
 
+pub fn empty_bin() {
+    let _ = unsafe { SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION) };
+}
+
 pub fn open(path: &str) {
     unsafe {
         ShellExecuteW(None, w!("open"), PCWSTR(wide(path).as_ptr()), None, None, SW_SHOWNORMAL);

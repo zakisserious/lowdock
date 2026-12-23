@@ -4,6 +4,8 @@
 
 #[cfg(windows)]
 mod apps;
+#[cfg(windows)]
+mod aside;
 mod canvas;
 #[cfg(windows)]
 mod config;
