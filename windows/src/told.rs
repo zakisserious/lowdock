@@ -396,7 +396,16 @@ impl Dock {
             3 => self.told.pretend = Some(Caller { program: "c:\\windows\\system32\\notepad.exe".into(), silent: false }),
             4 => self.tell(Notice::Note(Sign::Battery(19, false), "Battery low".into(), "19% left".into()), 6000),
             5 => self.told.song = Some(Playing::pretend()),
-            _ => (self.told.pretend, self.told.song) = (None, None),
+            6 => self.sky.pretend = Some("rain"),
+            7 => self.sky.pretend = Some("snow"),
+            8 => self.sky.pretend = Some("sun"),
+            _ => {
+                (self.told.pretend, self.told.song) = (None, None);
+                self.sky.pretend = None;
+            }
+        }
+        if (6..=8).contains(&n) || n < 0 || n > 8 {
+            self.dirty = true;
         }
     }
 }

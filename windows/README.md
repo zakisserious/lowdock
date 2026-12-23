@@ -122,6 +122,10 @@ it finds and `weatherPlace` holds its name and coordinates, which are what is se
 website it sees your IP address. The dock never works out where you are. **In Fahrenheit** (`weatherFahrenheit`) is set
 when you choose a town in the United States.
 
+**Weather on the dock** in the settings (`weatherGlass` in `dock.json`, off to begin with) draws rain, snow or sunlight
+on the dock's glass from the weather it already fetched, with nothing more sent. Sunlight stands still; rain and snow
+move at ten frames a second, only while the dock is on screen and not in Light effects.
+
 ### System stats
 
 **Show system stats** in the settings (`stats` in `dock.json`, off to begin with) puts the processor and memory on the

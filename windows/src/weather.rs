@@ -182,6 +182,19 @@ pub fn icon(code: i32, day: bool) -> WeatherIcon {
     }
 }
 
+/// What to draw on the dock's glass: rain, snow, sunlight, or nothing for a dry cloud or night
+pub fn sky(code: i32, day: bool) -> &'static str {
+    if (71..=77).contains(&code) || code == 85 || code == 86 {
+        "snow"
+    } else if code >= 95 || (51..=67).contains(&code) || (80..=82).contains(&code) {
+        "rain"
+    } else if day && code <= 2 {
+        "sun"
+    } else {
+        ""
+    }
+}
+
 pub fn say(code: i32) -> &'static str {
     match code {
         0 => "Clear",
@@ -569,6 +582,17 @@ mod tests {
         assert_eq!(icon(86, true), WeatherIcon::Snow);
         assert_eq!(icon(95, true), WeatherIcon::Storm);
         assert_eq!(icon(80, true), WeatherIcon::Rain);
+    }
+
+    #[test]
+    fn knows_what_is_on_the_glass() {
+        for (code, day, kind) in [
+            (0, true, "sun"), (2, true, "sun"), (0, false, ""), (3, true, ""), (45, true, ""),
+            (51, true, "rain"), (61, false, "rain"), (67, true, "rain"), (80, true, "rain"), (82, true, "rain"), (95, true, "rain"),
+            (71, true, "snow"), (77, false, "snow"), (85, true, "snow"), (86, false, "snow"),
+        ] {
+            assert_eq!(sky(code, day), kind, "{code} {day}");
+        }
     }
 
     #[test]

@@ -321,6 +321,7 @@ pub struct Dock {
     pub bars_at: Option<(Rect, (usize, usize, Picture), Colour)>,
     pub dance: crate::dance::Dance,
     pub effects: crate::effects::Effects,
+    pub sky: crate::sky::Sky,
     /// How long the docks on other screens took this time
     spent: Duration,
     /// Every screen, as of a moment ago
@@ -674,6 +675,42 @@ impl Dock {
             return 0.0;
         }
         self.dance.at((g.centres[i] + self.pad() + left) / (g.width + self.pad() * 2.0 + left + right)) * self.leap() * 0.85
+    }
+
+    /// What the weather has the glass show now
+    fn sky_kind(&self) -> &'static str {
+        if !self.config.weather_glass || !self.open || self.effects.light {
+            return "";
+        }
+        if let Some(k) = self.sky.pretend {
+            return k;
+        }
+        self.tools.weather.now.as_ref().map_or("", |n| crate::weather::sky(n.code, n.day))
+    }
+
+    /// Only moves the weather on the glass, and only when nothing else is over the dock or moving it
+    fn follow_sky(&mut self, now: Instant) -> Option<[usize; 4]> {
+        let kind = self.sky_kind();
+        if kind.is_empty() {
+            if !self.sky.kind().is_empty() {
+                self.sky.stop();
+                self.dirty = true;
+            }
+            return None;
+        }
+        if kind == "sun" && self.sky.kind() == "sun" {
+            return None;
+        }
+        let r = self.sky_pill();
+        let free = !self.popup_open() && !self.keys && self.drag.is_none() && self.resize.is_none() && !self.told.blob.out();
+        match self.sky.follow(kind, r, self.scale, now, free) {
+            crate::sky::Moved::None => None,
+            crate::sky::Moved::Whole => {
+                self.dirty = true;
+                None
+            }
+            crate::sky::Moved::Part(part) => Some(part),
+        }
     }
 
     /// Listens while something plays and the dock is in sight. Without that it settles.
@@ -1879,6 +1916,7 @@ impl Dock {
         self.follow_music(step);
         self.follow_words(step);
         self.follow_live(step);
+        let sky_part = self.follow_sky(self.last_frame);
         self.dirty |= self.squash_now();
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
@@ -1944,6 +1982,11 @@ impl Dock {
                 if !self.glassy() {
                     self.pictured = Instant::now();
                 }
+            } else if let Some(part) = sky_part {
+                let since = Instant::now();
+                self.draw_sky(part);
+                self.effects.pace.took(since.elapsed(), Instant::now());
+                aside::tell_slow("drawing", since);
             }
         } else if self.dirty {
             self.dirty = false;
@@ -4108,6 +4151,7 @@ pub fn run() -> Result<()> {
             bars_at: None,
             dance: Default::default(),
             effects: Default::default(),
+            sky: Default::default(),
             spent: Duration::ZERO,
             screens: Vec::new(),
             filled: false,

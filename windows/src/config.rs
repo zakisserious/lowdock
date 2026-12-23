@@ -115,6 +115,8 @@ pub struct Config {
     pub weather: bool,
     pub weather_place: Option<crate::weather::Place>,
     pub weather_fahrenheit: bool,
+    /// Rain, snow or sunlight on the dock's glass, from the weather already fetched
+    pub weather_glass: bool,
     /// A shelf that files can be dropped on
     pub shelf: bool,
     /// From 0.1: "dodge", "always" or "hide"
@@ -186,6 +188,7 @@ impl Default for Config {
             weather: false,
             weather_place: None,
             weather_fahrenheit: false,
+            weather_glass: false,
             shelf: false,
             found_colors: found_colors(&std::fs::read_to_string(desktop::config_dir().join(COLOURS)).unwrap_or_default()),
             stay: None,

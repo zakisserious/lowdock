@@ -265,6 +265,8 @@ pub struct Canvas<'a> {
     pub px: &'a mut [[u8; 4]],
     /// What has been drawn on: left, top, right, bottom
     pub used: [usize; 4],
+    /// Only this part of it may be drawn on: left, top, right, bottom
+    pub clip: [usize; 4],
 }
 
 /// The edge of a dock that dances
@@ -312,6 +314,11 @@ fn edge(r: &Rect, radius: f32, x: f32, y: f32) -> (f32, f32, f32) {
         (0.0, 1.0)
     };
     (d, nx * px.signum(), ny * py.signum())
+}
+
+/// How much of a rounded rectangle covers a point, 0 to 1
+pub fn covered(r: &Rect, radius: f32, x: f32, y: f32) -> f32 {
+    (0.5 - edge(r, radius, x, y).0).clamp(0.0, 1.0)
 }
 
 fn over(p: [u8; 4], c: [f32; 4], keep: f32) -> [u8; 4] {
@@ -399,7 +406,43 @@ impl<'a> Canvas<'a> {
         for y in was[1]..was[3].min(h) {
             px[y * w + was[0]..y * w + was[2].min(w)].fill([0; 4]);
         }
-        Self { w, h, px, used: UNUSED }
+        Self { w, h, px, used: UNUSED, clip: [0, 0, w, h] }
+    }
+
+    /// Draws only inside `r` from now on, so that the rest of what was drawn stays as it is
+    pub fn set_clip(&mut self, r: &Rect) {
+        let (x0, y0, x1, y1) = self.region(whole(r.x), whole(r.y), (r.x + r.w).ceil() as i32, (r.y + r.h).ceil() as i32);
+        self.clip = [x0, y0, x1.max(x0), y1.max(y0)];
+    }
+
+    /// The pixels of a rectangle, inside the clip and the canvas
+    fn region(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> (usize, usize, usize, usize) {
+        let x0 = x0.clamp(0, self.w as i32).max(self.clip[0] as i32) as usize;
+        let y0 = y0.clamp(0, self.h as i32).max(self.clip[1] as i32) as usize;
+        let x1 = x1.clamp(0, self.w as i32).min(self.clip[2] as i32).max(x0 as i32) as usize;
+        let y1 = y1.clamp(0, self.h as i32).min(self.clip[3] as i32).max(y0 as i32) as usize;
+        (x0, y0, x1, y1)
+    }
+
+    /// Blank, as if nothing had been drawn here
+    pub fn wipe(&mut self, r: &Rect) {
+        let (x0, y0, x1, y1) = self.region(whole(r.x), whole(r.y), (r.x + r.w).ceil() as i32, (r.y + r.h).ceil() as i32);
+        for y in y0..y1 {
+            self.px[y * self.w + x0..y * self.w + x1].fill([0; 4]);
+        }
+    }
+
+    /// One pixel of a straight colour, for what draws its own shapes (the weather), clipped to `clip`
+    pub fn tint(&mut self, x: usize, y: usize, colour: Colour, k: f32) {
+        if k <= 0.0 || x < self.clip[0] || x >= self.clip[2] || y < self.clip[1] || y >= self.clip[3] || x >= self.w || y >= self.h {
+            return;
+        }
+        let a = colour.3 * k;
+        if a <= 0.0 {
+            return;
+        }
+        let p = &mut self.px[y * self.w + x];
+        *p = over(*p, [colour.2 * a, colour.1 * a, colour.0 * a, a].map(|v| v * 255.0), 1.0 - a);
     }
 
     /// Lays a premultiplied colour (0 to 255) over a pixel
@@ -416,12 +459,11 @@ impl<'a> Canvas<'a> {
 
     /// The pixels a rectangle touches, which are then used
     fn area(&mut self, r: &Rect) -> (usize, usize, usize, usize) {
-        let (x0, y0) = (whole(r.x).max(0) as usize, whole(r.y).max(0) as usize);
-        let (x1, y1) = (((r.x + r.w).ceil().max(0.0) as usize).min(self.w), ((r.y + r.h).ceil().max(0.0) as usize).min(self.h));
+        let (x0, y0, x1, y1) = self.region(whole(r.x), whole(r.y), (r.x + r.w).ceil() as i32, (r.y + r.h).ceil() as i32);
         if x0 < x1 && y0 < y1 {
             self.used = both(self.used, [x0, y0, x1, y1]);
         }
-        (x0.min(x1), y0.min(y1), x1, y1)
+        (x0, y0, x1, y1)
     }
 
     /// Colours by how far outside the rounded rectangle `r` a pixel of `all` is
@@ -455,13 +497,12 @@ impl<'a> Canvas<'a> {
 
     /// Too faint to see, but enough for the pointer to find
     pub fn touchable(&mut self, r: Rect) {
-        let across = r.x.max(0.0) as usize..((r.x + r.w).max(0.0) as usize).min(self.w);
-        let down = r.y.max(0.0) as usize..((r.y + r.h).max(0.0).ceil() as usize).min(self.h);
-        if !across.is_empty() && !down.is_empty() {
-            self.used = both(self.used, [across.start, down.start, across.end, down.end]);
+        let (x0, y0, x1, y1) = self.region(whole(r.x), whole(r.y), (r.x + r.w).ceil() as i32, (r.y + r.h).ceil() as i32);
+        if x0 < x1 && y0 < y1 {
+            self.used = both(self.used, [x0, y0, x1, y1]);
         }
-        for y in down {
-            for p in &mut self.px[y * self.w..][across.clone()] {
+        for y in y0..y1 {
+            for p in &mut self.px[y * self.w + x0..y * self.w + x1] {
                 if p[3] == 0 {
                     p[3] = 1;
                 }
@@ -489,23 +530,27 @@ impl<'a> Canvas<'a> {
         if p.w == 0 || p.h == 0 || x + p.w > self.w || y + p.h > self.h {
             return;
         }
-        self.used = both(self.used, [x, y, x + p.w, y + p.h]);
-        for j in 0..p.h {
-            self.px[(y + j) * self.w + x..(y + j) * self.w + x + p.w].copy_from_slice(&p.px[j * p.w..(j + 1) * p.w]);
+        let (x0, y0, x1, y1) = self.region(x as i32, y as i32, (x + p.w) as i32, (y + p.h) as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        self.used = both(self.used, [x0, y0, x1, y1]);
+        for row in y0..y1 {
+            let j = row - y;
+            self.px[row * self.w + x0..row * self.w + x1].copy_from_slice(&p.px[j * p.w + (x0 - x)..j * p.w + (x1 - x)]);
         }
     }
 
     /// Over what is there, with its top left corner here, which may be outside
     pub fn lay(&mut self, p: &Picture, left: i32, top: i32) {
-        let (x0, y0) = (left.max(0), top.max(0));
-        let (x1, y1) = ((left + p.w as i32).min(self.w as i32), (top + p.h as i32).min(self.h as i32));
+        let (x0, y0, x1, y1) = self.region(left, top, left + p.w as i32, top + p.h as i32);
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        self.used = both(self.used, [x0 as usize, y0 as usize, x1 as usize, y1 as usize]);
+        self.used = both(self.used, [x0, y0, x1, y1]);
         for y in y0..y1 {
-            let from = &p.px[(y - top) as usize * p.w + (x0 - left) as usize..][..(x1 - x0) as usize];
-            let to = &mut self.px[y as usize * self.w + x0 as usize..][..(x1 - x0) as usize];
+            let from = &p.px[(y as i32 - top) as usize * p.w + (x0 as i32 - left) as usize..][..x1 - x0];
+            let to = &mut self.px[y * self.w + x0..][..x1 - x0];
             to.iter_mut().zip(from).for_each(|(t, f)| lay_one(t, *f));
         }
     }
@@ -1217,6 +1262,20 @@ mod tests {
         c.fade(Rect::new(50.0, 10.0, 2.0, 60.0), 1.0, Colour::hex(0xffffff).alpha(0.34), true);
         let at = |y: usize| px[y * 100 + 50][3];
         assert!(at(40) > at(10) && at(40) > at(69) && at(10) < 40);
+    }
+
+    #[test]
+    fn clip_keeps_to_its_part() {
+        let mut px = vec![[0u8; 4]; 100 * 50];
+        let mut c = Canvas::new(100, 50, &mut px, UNUSED);
+        let clip = Rect::new(10.0, 10.0, 20.0, 10.0);
+        c.set_clip(&clip);
+        c.round(Rect::new(0.0, 0.0, 100.0, 50.0), 0.0, Colour::hex(0xffffff));
+        assert_eq!(c.used, [10, 10, 30, 20]);
+        assert_eq!((c.px[10 * 100 + 10][3], c.px[9 * 100 + 10][3], c.px[10 * 100 + 30][3], c.px[20 * 100 + 10][3]), (255, 0, 0, 0));
+        c.wipe(&Rect::new(0.0, 0.0, 100.0, 50.0));
+        drop(c);
+        assert!(px.iter().all(|p| p[3] == 0));
     }
 
     #[test]

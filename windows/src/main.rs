@@ -53,6 +53,8 @@ mod settings;
 mod share;
 mod shelf;
 mod sites;
+#[cfg(windows)]
+mod sky;
 mod stats;
 mod weather;
 mod thumbs;
