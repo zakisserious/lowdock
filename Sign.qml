@@ -1,8 +1,7 @@
 import QtQuick
-import QtQuick.Effects
 import Quickshell
 
-// One of the desktop's plain icons, such as "go-home-symbolic", in a colour of our own
+// One of the desktop's plain icons, such as "go-home-symbolic", in exactly the colour it is given
 Item {
     id: sign
 
@@ -30,12 +29,12 @@ Item {
         fillMode: Image.PreserveAspectFit
     }
 
-    MultiEffect {
+    ShaderEffect {
+        readonly property Image source: plain
+        readonly property color ink: sign.ink
+
         anchors.fill: parent
         visible: sign.path !== ""
-        source: plain
-        brightness: 1
-        colorization: 1
-        colorizationColor: sign.ink
+        fragmentShader: Qt.resolvedUrl("sign.frag.qsb")
     }
 }
