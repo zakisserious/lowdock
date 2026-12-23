@@ -224,7 +224,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `typeOver` | Typing with the pointer on the dock starts a search |
 | `clipboard` | What you copied, to copy it again. Off to begin with. Kept in memory only, until the dock stops |
 | `clipboardPaused` | Keep nothing of what is copied for now |
-| `stats` | How busy the processor and memory are. Off to begin with. On Windows it reads them only while the dock is on screen |
+| `stats` | How busy the processor and memory are, and on Windows the network and the processor's temperature when Windows reports it. Off to begin with. On Windows it reads them only while the dock is on screen |
 | `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
 | `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
 | `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |

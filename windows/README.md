@@ -126,7 +126,9 @@ when you choose a town in the United States.
 ### System stats
 
 **Show system stats** in the settings (`stats` in `dock.json`, off to begin with) puts the processor and memory on the
-dock. Click it for a minute of the processor and how much memory is in use. Nothing is read while the dock is hidden.
+dock. Click it for a minute of the processor, how much memory is in use, how much the network sends and receives, and
+the processor's temperature when Windows tells it without administrator rights (otherwise that line is left out).
+Nothing is read while the dock is hidden.
 
 ### Colours
 
