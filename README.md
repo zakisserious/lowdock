@@ -199,6 +199,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | Key | Meaning |
 |---|---|
 | `pinned` | Apps in order, by desktop file name without `.desktop` |
+| `groups` | App folders on the dock: `[{"name": "Games", "apps": [...]}]`, with paths like `pinned` on Windows. `pinned` stays the flat list of every app |
 | `openAtLogin` | Apps to start at login |
 | `ignored` | Window classes to leave out |
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |

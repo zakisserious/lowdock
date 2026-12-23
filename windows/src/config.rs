@@ -10,10 +10,19 @@ pub struct Pin {
     pub path: String,
 }
 
+/// A folder of pinned apps on the dock. Its apps are pinned paths, shown in its place instead of one by one.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub name: String,
+    #[serde(default)]
+    pub apps: Vec<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
     pub pinned: Vec<Pin>,
+    pub groups: Vec<Group>,
     pub ignored: Vec<String>,
     pub open_at_login: Vec<String>,
     /// Whether to start with Windows has been answered
@@ -89,6 +98,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             pinned: Vec::new(),
+            groups: Vec::new(),
             ignored: Vec::new(),
             open_at_login: Vec::new(),
             asked_login: false,
@@ -155,6 +165,7 @@ impl Config {
             (c.auto_hide, c.show_on_empty) = (stay != "always", stay != "hide");
         }
         c.folders.iter_mut().for_each(|f| *f = f.replace('/', "\\")); // which only some of Windows takes
+        c.groups.retain(|g| !g.name.trim().is_empty());
         c.icon_size = c.icon_size.clamp(28.0, 96.0);
         c.magnification = c.magnification.clamp(1.0, 2.2);
         c
@@ -405,6 +416,15 @@ mod cover_tests {
             assert_eq!((std::fs::read(&file).unwrap(), std::fs::read(&broken).unwrap()), (bad.clone(), bad));
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn groups_sit_beside_pinned() {
+        let c: Config = serde_json::from_str(r#"{"pinned":[{"name":"A","path":"a"}],"groups":[{"name":"Stuff","apps":["a"]}]}"#).unwrap();
+        assert_eq!(c.pinned.len(), 1);
+        assert_eq!(c.groups.len(), 1);
+        assert_eq!(c.groups[0].name, "Stuff");
+        assert_eq!(c.groups[0].apps, vec!["a".to_string()]);
     }
 
     #[test]
