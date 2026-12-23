@@ -228,7 +228,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
 | `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
 | `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |
-| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them |
+| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them. Drag one out to copy or link it |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |

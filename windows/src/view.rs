@@ -1008,7 +1008,7 @@ impl Dock {
                     hits.push((b, Do::Tool(crate::tools::Action::RemoveShelf(i))));
                 }
                 let foot = r.y + grid_h;
-                self.say(c, "They stay where they are", r.x + 10.0 * s, foot + 19.0 * s, 12.0, 400, t.muted, 220.0 * s, Side::Left);
+                self.say(c, "Drag them out to other apps", r.x + 10.0 * s, foot + 19.0 * s, 12.0, 400, t.muted, 220.0 * s, Side::Left);
                 let label = "Take All Off";
                 let ink = self.words.get(label, 12.0 * s, 400);
                 let bw = ink.w as f32 + 20.0 * s;

@@ -103,6 +103,176 @@ impl Shelf {
     }
 }
 
+/// Lets another program take this file, by copy or link; it is never moved or deleted
+#[cfg(windows)]
+pub fn drag(path: &str) {
+    use windows::Win32::System::{Com::IDataObject, Ole::*};
+    let data: IDataObject = Dragged { path: path.to_string() }.into();
+    let source: IDropSource = Carried.into();
+    let mut effect = DROPEFFECT_NONE;
+    unsafe {
+        // Never DROPEFFECT_MOVE: what is on the shelf stays where it is
+        let _ = DoDragDrop(&data, &source, DROPEFFECT_COPY | DROPEFFECT_LINK, &mut effect);
+    }
+}
+
+#[cfg(windows)]
+const CF_HDROP: u16 = 15;
+
+#[cfg(windows)]
+fn format_etc() -> windows::Win32::System::Com::FORMATETC {
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, TYMED_HGLOBAL};
+    windows::Win32::System::Com::FORMATETC { cfFormat: CF_HDROP, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }
+}
+
+#[cfg(windows)]
+fn drop_bytes(path: &str) -> Vec<u8> {
+    use windows::Win32::{Foundation::POINT, UI::Shell::DROPFILES};
+    let wide: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
+    let head = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, pt: POINT::default(), fNC: false.into(), fWide: true.into() };
+    let mut out = vec![0u8; size_of::<DROPFILES>() + wide.len() * 2];
+    unsafe {
+        std::ptr::copy_nonoverlapping(&head as *const DROPFILES as *const u8, out.as_mut_ptr(), size_of::<DROPFILES>());
+        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, out.as_mut_ptr().add(size_of::<DROPFILES>()), wide.len() * 2);
+    }
+    out
+}
+
+#[cfg(windows)]
+mod carry {
+    use super::{CF_HDROP, drop_bytes, format_etc};
+    use std::mem::ManuallyDrop;
+    use windows::{
+        Win32::{
+            Foundation::*,
+            System::{
+                Com::*,
+                Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT},
+                Ole::*,
+                SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
+            },
+        },
+        core::*,
+    };
+
+    #[implement(IDataObject)]
+    pub(super) struct Dragged {
+        pub path: String,
+    }
+
+    impl IDataObject_Impl for Dragged_Impl {
+        fn GetData(&self, format: *const FORMATETC) -> Result<STGMEDIUM> {
+            let Some(f) = (unsafe { format.as_ref() }) else { return Err(Error::from_hresult(E_INVALIDARG)) };
+            if f.cfFormat != CF_HDROP || f.dwAspect != DVASPECT_CONTENT.0 || f.tymed & TYMED_HGLOBAL.0 as u32 == 0 {
+                return Err(Error::from_hresult(DV_E_FORMATETC));
+            }
+            let bytes = drop_bytes(&self.path);
+            unsafe {
+                let h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len())?;
+                let p = GlobalLock(h);
+                if p.is_null() {
+                    let _ = GlobalFree(Some(h));
+                    return Err(Error::from_hresult(E_OUTOFMEMORY));
+                }
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), p as *mut u8, bytes.len());
+                let _ = GlobalUnlock(h);
+                Ok(STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: h }, pUnkForRelease: ManuallyDrop::new(None) })
+            }
+        }
+
+        fn GetDataHere(&self, _: *const FORMATETC, _: *mut STGMEDIUM) -> Result<()> {
+            Err(Error::from_hresult(E_NOTIMPL))
+        }
+
+        fn QueryGetData(&self, format: *const FORMATETC) -> HRESULT {
+            let Some(f) = (unsafe { format.as_ref() }) else { return DV_E_FORMATETC };
+            if f.cfFormat == CF_HDROP && f.dwAspect == DVASPECT_CONTENT.0 && f.tymed & TYMED_HGLOBAL.0 as u32 != 0 { HRESULT(0) } else { DV_E_FORMATETC }
+        }
+
+        fn GetCanonicalFormatEtc(&self, _: *const FORMATETC, out: *mut FORMATETC) -> HRESULT {
+            if !out.is_null() {
+                unsafe { *out = format_etc() };
+            }
+            DATA_S_SAMEFORMATETC
+        }
+
+        fn SetData(&self, _: *const FORMATETC, _: *const STGMEDIUM, _: BOOL) -> Result<()> {
+            Err(Error::from_hresult(E_NOTIMPL))
+        }
+
+        fn EnumFormatEtc(&self, direction: u32) -> Result<IEnumFORMATETC> {
+            if direction == DATADIR_GET.0 as u32 { Ok(Formats.into()) } else { Err(Error::from_hresult(E_NOTIMPL)) }
+        }
+
+        fn DAdvise(&self, _: *const FORMATETC, _: u32, _: Ref<IAdviseSink>) -> Result<u32> {
+            Err(Error::from_hresult(E_NOTIMPL))
+        }
+
+        fn DUnadvise(&self, _: u32) -> Result<()> {
+            Err(Error::from_hresult(E_NOTIMPL))
+        }
+
+        fn EnumDAdvise(&self) -> Result<IEnumSTATDATA> {
+            Err(Error::from_hresult(E_NOTIMPL))
+        }
+    }
+
+    #[implement(IEnumFORMATETC)]
+    pub(super) struct Formats;
+
+    impl IEnumFORMATETC_Impl for Formats_Impl {
+        fn Next(&self, celt: u32, elt: *mut FORMATETC, fetched: *mut u32) -> HRESULT {
+            if celt == 0 {
+                if !fetched.is_null() {
+                    unsafe { *fetched = 0 };
+                }
+                return HRESULT(0);
+            }
+            if !elt.is_null() {
+                unsafe { *elt = format_etc() };
+            }
+            if !fetched.is_null() {
+                unsafe { *fetched = 1 };
+            }
+            if celt == 1 { HRESULT(0) } else { S_FALSE }
+        }
+
+        fn Skip(&self, celt: u32) -> Result<()> {
+            if celt == 0 { Ok(()) } else { Err(Error::from_hresult(S_FALSE)) }
+        }
+
+        fn Reset(&self) -> Result<()> {
+            Ok(())
+        }
+
+        fn Clone(&self) -> Result<IEnumFORMATETC> {
+            Ok(Formats.into())
+        }
+    }
+
+    #[implement(IDropSource)]
+    pub(super) struct Carried;
+
+    impl IDropSource_Impl for Carried_Impl {
+        fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
+            if escape.as_bool() {
+                DRAGDROP_S_CANCEL
+            } else if !keys.contains(MK_LBUTTON) {
+                DRAGDROP_S_DROP
+            } else {
+                HRESULT(0)
+            }
+        }
+
+        fn GiveFeedback(&self, _: DROPEFFECT) -> HRESULT {
+            DRAGDROP_S_USEDEFAULTCURSORS
+        }
+    }
+}
+
+#[cfg(windows)]
+use carry::{Carried, Dragged};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +317,16 @@ mod tests {
         s.add(&[dir.join("folder").to_string_lossy().into_owned(), dir.join("file.txt").to_string_lossy().into_owned(), dir.join("gone.txt").to_string_lossy().into_owned()]);
         assert_eq!(s.kinds, [Kind::Folder, Kind::File, Kind::Gone]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gives_a_file_as_a_wide_drop() {
+        let bytes = drop_bytes("C:\\a b\\c.txt");
+        let head = size_of::<windows::Win32::UI::Shell::DROPFILES>();
+        assert_eq!(bytes.len(), head + ("C:\\a b\\c.txt".encode_utf16().count() + 2) * 2);
+        let wide: Vec<u16> = bytes[head..].chunks_exact(2).map(|b| u16::from_ne_bytes([b[0], b[1]])).collect();
+        assert_eq!(String::from_utf16(&wide[..wide.len() - 2]).unwrap(), "C:\\a b\\c.txt");
+        assert_eq!(&wide[wide.len() - 2..], &[0, 0]);
     }
 }
