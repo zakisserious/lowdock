@@ -17,12 +17,15 @@ Item {
     property string onto: "" // what it would go into a folder with
     property bool out: false // dragged out of the folder
     property var moved: null // the order if it were dropped now
+    property var next: null // that, once the pointer rests: whatever it passes stays where it is
     readonly property var shown: moved ?? ids
 
     function carry(id: string, x: real, y: real): void {
         held = id;
         out = within !== "" && (x < -20 || y < -40 || x > width + 20 || y > height + 30);
         onto = "";
+        const wanted = next;
+        next = null;
         if (out) {
             moved = null;
             return;
@@ -39,8 +42,21 @@ Item {
             return;
         }
         others.splice(target ? others.indexOf(target) + (beside > 0 ? 1 : 0) : others.length, 0, id);
-        if (others.join() !== shown.join())
-            moved = others;
+        if (others.join() === shown.join())
+            return;
+        next = others;
+        if (wanted?.join() !== others.join())
+            rest.restart();
+    }
+
+    Timer {
+        id: rest
+
+        interval: 130
+        onTriggered: if (pins.next) {
+            pins.moved = pins.next;
+            pins.next = null;
+        }
     }
 
     function drop(kept: bool): void {
@@ -49,11 +65,12 @@ Item {
             menu.takeOut(id, within);
         else if (kept && onto)
             menu.join(id, onto);
-        else if (kept && moved)
-            menu.setOrder(moved, within);
+        else if (kept && (next || moved))
+            menu.setOrder(next ?? moved, within);
         held = "";
         onto = "";
         out = false;
+        next = null;
         moved = null;
         menu.carrying("", 0, 0);
     }

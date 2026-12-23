@@ -211,7 +211,7 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
     signal tick
 
     Timer {
-        interval: 100
+        interval: bar.shell.desk.name === "plasma" ? 500 : 100
         repeat: true
         running: bar.windows.length > 0
         onTriggered: bar.tick()

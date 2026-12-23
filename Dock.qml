@@ -220,7 +220,8 @@ PanelWindow {
     Timer {
         property int ticks: 0
 
-        interval: root.desk.name === "plasma" ? 100 : 50 // KWin sends each picture the long way round
+        // KWin sends each picture the long way round, at a cost, so they come fast only while the dock is looked at
+        interval: root.desk.name === "plasma" ? win.engaged ? 120 : 500 : 50
         repeat: true
         running: win.liveWindows.length > 0
         onTriggered: {
@@ -589,7 +590,7 @@ PanelWindow {
 
     Timer {
         interval: win.listening ? 1 : 150
-        running: win.listening !== (win.current && config.typeOver && win.hovering && !win.chosen && win.out && !win.keys && !win.popupOpen && !win.holding && !fileDrop.containsDrag && !win.panelOpen)
+        running: win.listening !== (win.current && config.typeOver && win.hovering && !win.chosen && win.out && !win.keys && !win.popupOpen && (win.listening || !win.holding) && !fileDrop.containsDrag && !win.panelOpen)
         onTriggered: win.listening = !win.listening
     }
 
@@ -963,6 +964,7 @@ PanelWindow {
                 }
             }
             onReleased: mouse => {
+                win.listening = false; // not before, as a drag ends when the keyboard goes to another window
                 win.pressedId = "";
                 if (win.resizeFrom) {
                     win.resizeFrom = null;
@@ -1482,7 +1484,8 @@ PanelWindow {
                 readonly property real fullWidth: win.sideways ? tall : across
                 readonly property real fullHeight: win.sideways ? across : tall
                 readonly property real middle: fullWidth + 28 > pill.width ? pill.x + pill.width / 2 : Math.max(pill.x + 14 + fullWidth / 2, Math.min(pill.x + pill.width - 14 - fullWidth / 2, from))
-                readonly property real waves: win.dancing > 0 ? Math.max(0, win.waveAt((middle - pill.x) / pill.width)) : 0
+                // Over the highest wave, as words that ride on it can't be read
+                readonly property real waves: win.dancing * win.leap * 0.85
 
                 visible: rise > 0.01 || open && root.floater.pulling // which it has to be to keep the pointer
                 width: fullWidth * grown

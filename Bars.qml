@@ -46,7 +46,7 @@ exec cava -p "$f"`]
 
     PwNodePeakMonitor {
         node: bars.node
-        enabled: bars.active && bars.plain && (bars.node?.audio?.channels.length ?? 0) > 1 // it can't measure one
+        enabled: bars.active && bars.plain && (bars.node?.audio?.channels.length ?? 0) > 1 && !bars.node.audio.channels.includes(PwAudioChannel.Unknown) // it can't measure those
         onPeaksChanged: bars.loud = Math.max(bars.loud, Math.min(1, Math.sqrt(peak) * 1.2))
     }
 

@@ -27,7 +27,7 @@ Rectangle {
 
     PwNodePeakMonitor {
         node: mark.streams[0] ?? null
-        enabled: mark.active && !mark.muted && mark.measured && (!mark.calm || mark.listening)
+        enabled: mark.active && !(node?.audio?.channels.includes(PwAudioChannel.Unknown) ?? false) && !mark.muted && mark.measured && (!mark.calm || mark.listening)
         onPeaksChanged: mark.loud = Math.max(Math.min(1, Math.sqrt(peak) * 1.2), mark.loud)
         onEnabledChanged: if (!enabled) mark.loud = 0
     }

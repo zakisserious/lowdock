@@ -162,7 +162,7 @@ exec cava -p "$f"`]
 
     PwNodePeakMonitor {
         node: Pipewire.defaultAudioSink
-        enabled: beat.listens && (Pipewire.defaultAudioSink?.audio?.channels.length ?? 0) > 1 // it can't measure one
+        enabled: beat.listens && (Pipewire.defaultAudioSink?.audio?.channels.length ?? 0) > 1 && !Pipewire.defaultAudioSink.audio.channels.includes(PwAudioChannel.Unknown) // it can't measure those
         onPeaksChanged: beat.loud = Math.max(beat.loud, Math.min(1, Math.sqrt(peak) * 1.2))
     }
 
