@@ -25,7 +25,7 @@ ShellRoot {
     readonly property bool shown: mainDock.out || others.instances.some(d => d.out)
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
-    readonly property string version: "1.7.0"
+    readonly property string version: "1.7.1"
     property bool settingsOpen: false
     property bool startOpen: false
     readonly property bool panelOpen: settingsOpen || startOpen
