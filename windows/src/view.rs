@@ -10,7 +10,7 @@ use crate::{
 
 /// Glass as it was drawn, for as long as it stays the same
 pub struct Layer {
-    key: [f32; 24],
+    key: [f32; 22],
     used: bool,
     at: (i32, i32),
     look: Picture,
@@ -130,10 +130,10 @@ impl Dock {
     /// Glass, or a plain panel, in window coordinates
     /// Bending what is behind is most of the work of drawing, and what comes out seldom changes, so it is kept
     pub fn slab(&self, c: &mut Canvas, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32) {
-        self.slab_as(r, radius, tint, amount, solid, None, "bottom", |look, (x, y)| c.lay(look, x, y));
+        self.slab_as(r, radius, tint, amount, solid, "bottom", |look, (x, y)| c.lay(look, x, y));
     }
 
-    fn slab_as(&self, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32, spot: Option<(f32, f32)>, position: &str, lay: impl FnOnce(&Picture, (i32, i32))) {
+    fn slab_as(&self, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32, position: &str, lay: impl FnOnce(&Picture, (i32, i32))) {
         let glass = self.glassy() && self.behind.is_some();
         let t = self.theme();
         let face = |p: &str| -> f32 {
@@ -145,7 +145,7 @@ impl Dock {
         };
         let key = [
             r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32, t.accent.0, t.accent.1, t.accent.2, t.accent2.0, t.accent2.1, t.accent2.2, t.text.0, t.text.1,
-            t.text.2, face(position), spot.map_or(0.0, |s| s.0), spot.map_or(0.0, |s| s.1),
+            t.text.2, face(position),
         ];
         let mut kept = self.kept.borrow_mut();
         if !kept.iter().any(|k| k.key == key) {
@@ -153,7 +153,7 @@ impl Dock {
             let (x, y) = (all.x.floor(), all.y.floor());
             let mut look = Picture::new((all.x + all.w - x).ceil() as usize, (all.y + all.h - y).ceil() as usize);
             let (w, h) = (look.w, look.h);
-            self.fresh_slab(&mut Canvas::new(w, h, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - x, r.y - y, r.w, r.h), (x, y), radius, tint, amount, solid, &t, spot, position);
+            self.fresh_slab(&mut Canvas::new(w, h, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - x, r.y - y, r.w, r.h), (x, y), radius, tint, amount, solid, &t, position);
             kept.push(Layer { key, used: true, at: (x as i32, y as i32), look });
         }
         if let Some(k) = kept.iter_mut().find(|k| k.key == key) {
@@ -164,13 +164,13 @@ impl Dock {
 
     /// `corner` is where the canvas is in the window
     #[allow(clippy::too_many_arguments)]
-    fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32, t: &Theme, spot: Option<(f32, f32)>, position: &str) {
+    fn fresh_slab(&self, c: &mut Canvas, r: Rect, corner: (f32, f32), radius: f32, tint: Colour, amount: f32, solid: f32, t: &Theme, position: &str) {
         let s = self.scale;
         match &self.behind {
             Some((sharp, soft, from)) if self.glassy() => c.glass(r, radius * s, sharp, soft, (from.0 - corner.0, from.1 - corner.1), tint, amount, s),
             _ => {
                 c.shadow(r, radius * s, 18.0 * s);
-                c.lit_slab(r, radius * s, tint.alpha(solid), t.text.alpha(0.13), t.accent.alpha(0.5), t.accent2, spot, position, s);
+                c.lit_slab(r, radius * s, tint.alpha(solid), t.text.alpha(0.13), t.accent.alpha(0.5), t.accent2, position, s);
             }
         }
     }
@@ -287,14 +287,18 @@ impl Dock {
         let solid = if glass { 0.8 } else { self.config.alpha() };
         let r = self.to_window(pill);
         let along_center = if self.sideways() { r.y + r.h / 2.0 } else { r.x + r.w / 2.0 };
-        let spot = Some((self.row_left() + self.cursor - along_center, self.mag));
+        let lamp = self.row_left() + self.cursor - along_center;
         self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
         if self.dance.amount > 0.0 {
             let glow = t.glow.alpha(if self.effects.light { 0.0 } else { self.dance.amount * (0.3 + 0.7 * self.dance.glow) });
             let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, glow2: t.glow2, scale: s };
-            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, spot, &self.config.position, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
+            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, &self.config.position, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
         } else {
-            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, spot, &self.config.position, |look, (x, y)| c.lay(look, x, y));
+            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, &self.config.position, |look, (x, y)| c.lay(look, x, y));
+        }
+
+        if !self.effects.light {
+            c.lamp(r, 22.0 * s, lamp, self.mag, t.accent, self.sideways(), s);
         }
 
         self.hits.clear();

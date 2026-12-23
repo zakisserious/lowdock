@@ -364,7 +364,7 @@ pub struct Dock {
     pub open: bool,
     pub slide: f32,
     pub mag: f32,
-    cursor: f32,
+    pub cursor: f32,
     /// In the window
     pub pointer: (f32, f32),
     pub hovering: bool,

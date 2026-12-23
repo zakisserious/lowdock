@@ -765,15 +765,13 @@ impl<'a> Canvas<'a> {
         });
     }
 
-    /// The dock without glass: lit from above, with a hint of the accent, a rim from `rim` to `rim2`,
-    /// and a light at `spot` along its own x, which is where the pointer is.
+    /// The dock without glass: lit from above, with a hint of the accent and a rim from `rim` to `rim2`
     #[allow(clippy::too_many_arguments)]
-    pub fn lit_slab(&mut self, r: Rect, radius: f32, fill: Colour, line: Colour, rim: Colour, rim2: Colour, spot: Option<(f32, f32)>, position: &str, scale: f32) {
+    pub fn lit_slab(&mut self, r: Rect, radius: f32, fill: Colour, line: Colour, rim: Colour, rim2: Colour, position: &str, scale: f32) {
         let s = scale.max(0.1);
         let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let sideways = position != "bottom";
         let (half_along, half_deep) = if sideways { (r.h / 2.0, r.w / 2.0) } else { (r.w / 2.0, r.h / 2.0) };
-        let (sx, lamp) = spot.unwrap_or((0.0, 0.0));
         let pale = (0.2126 * fill.0 + 0.7152 * fill.1 + 0.0722 * fill.2).clamp(0.0, 1.0);
         let fa = fill.3.clamp(0.0, 1.0);
         let shade = |x: f32, y: f32, d: f32, nx: f32, ny: f32| -> Option<[f32; 4]> {
@@ -804,14 +802,6 @@ impl<'a> Canvas<'a> {
             lay_rgb(&mut rgb, &mut a, [line.0, line.1, line.2], line.3 * border);
             let ring = (border * rim.3 * (0.55 - 0.25 * level)).clamp(0.0, 1.0);
             lay_rgb(&mut rgb, &mut a, edge_c, ring);
-            if lamp > 0.0 {
-                let ax = (lx - sx) / (half_deep * 1.5).max(0.001);
-                let ay = (ly - half_deep * 0.35) / (half_deep * 1.15).max(0.001);
-                let map = (1.0 - ax * ax - ay * ay).max(0.0);
-                let light = (lamp * map * map * inside).clamp(0.0, 1.0);
-                lay_rgb(&mut rgb, &mut a, edge_c, light * 0.2);
-                lay_rgb(&mut rgb, &mut a, edge_c, light * border);
-            }
             let up = (-lny).max(0.0);
             if up > 0.0 {
                 let band = smooth(-2.6 * s, -1.6 * s, d) * smooth(-0.6 * s, -1.4 * s, d);
@@ -838,6 +828,27 @@ impl<'a> Canvas<'a> {
                 }
             }
         }
+    }
+
+    /// The pointer's light on the dock, `at` from its middle. Drawn over it each time, as only this small part moves
+    pub fn lamp(&mut self, r: Rect, radius: f32, at: f32, strength: f32, colour: Colour, sideways: bool, scale: f32) {
+        if strength <= 0.0 {
+            return;
+        }
+        let half = if sideways { r.w } else { r.h } / 2.0;
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let reach = half * 1.5;
+        let near = if sideways { Rect::new(r.x, (cy + at - reach).max(r.y), r.w, reach * 2.0) } else { Rect::new((cx + at - reach).max(r.x), r.y, reach * 2.0, r.h) };
+        self.each(&near, |x, y| {
+            let (d, _, _) = edge(&r, radius, x, y);
+            let inside = smooth(0.5, -0.5, d);
+            let (along, deep) = if sideways { (y - cy, x - cx) } else { (x - cx, y - cy) };
+            let (ax, ay) = ((along - at) / reach.max(0.001), deep / (half * 1.4).max(0.001));
+            let map = (1.0 - ax * ax - ay * ay).max(0.0);
+            let border = smooth(-1.5 * scale, -0.5 * scale, d);
+            let a = (strength * map * map * inside * (0.2 + 0.8 * border)).clamp(0.0, 1.0);
+            (a > 0.0).then(|| [colour.2 * a, colour.1 * a, colour.0 * a, a].map(|v| v * 255.0))
+        });
     }
 
     /// A picture whose alpha is how much of `colour` to lay down
@@ -1163,7 +1174,10 @@ mod tests {
         let r = Rect::new(40.0, 20.0, 120.0, 60.0);
         let draw = |spot: Option<(f32, f32)>| {
             let mut px = vec![[0u8; 4]; 200 * 100];
-            Canvas::new(200, 100, &mut px, UNUSED).lit_slab(r, 12.0, Colour::hex(0x304060), Colour::hex(0xffffff).alpha(0.13), Colour::hex(0x3366ff).alpha(0.5), Colour::hex(0x66ffcc), spot, "bottom", 1.0);
+            Canvas::new(200, 100, &mut px, UNUSED).lit_slab(r, 12.0, Colour::hex(0x304060), Colour::hex(0xffffff).alpha(0.13), Colour::hex(0x3366ff).alpha(0.5), Colour::hex(0x66ffcc), "bottom", 1.0);
+            if let Some((at, strength)) = spot {
+                Canvas::new(200, 100, &mut px, UNUSED).lamp(r, 12.0, at, strength, Colour::hex(0x3366ff), false, 1.0);
+            }
             px
         };
         let plain = draw(None);
