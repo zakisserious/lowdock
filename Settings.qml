@@ -210,8 +210,8 @@ PanelWindow {
                     Button {
                         width: 108
                         text: "My theme"
-                        chosen: !Object.keys(panel.config.colors).length
-                        onClicked: panel.shell.set("colors", {})
+                        chosen: !Object.keys(panel.config[panel.theme.own]).length
+                        onClicked: panel.shell.set(panel.theme.own, {})
                     }
 
                     Repeater {
@@ -231,8 +231,8 @@ PanelWindow {
                                 GradientStop { position: 0.25; color: swatch.modelData.swatch ?? swatch.modelData.accent }
                                 GradientStop { position: 0.95; color: swatch.modelData.swatch ?? swatch.modelData.accent2 }
                             }
-                            border.width: panel.config.colors.surface === modelData.surface ? 3 : 1
-                            border.color: panel.config.colors.surface === modelData.surface ? panel.theme.accent : panel.theme.muted
+                            border.width: panel.config[panel.theme.own].surface === modelData.surface ? 3 : 1
+                            border.color: panel.config[panel.theme.own].surface === modelData.surface ? panel.theme.accent : panel.theme.muted
                             scale: swatchMouse.containsMouse ? 1.12 : 1
 
                             MouseArea {
@@ -252,7 +252,7 @@ PanelWindow {
                     to: 0.999
                     value: Math.max(0, panel.theme.surface.hslHue)
                     rainbow: true
-                    onMoved: to => panel.config.colors = panel.palette(to, Math.max(0.1, Math.min(0.9, panel.theme.surface.hslLightness)))
+                    onMoved: to => panel.config[panel.theme.own] = panel.palette(to, Math.max(0.1, Math.min(0.9, panel.theme.surface.hslLightness)))
                 }
 
                 Slide {
@@ -260,7 +260,14 @@ PanelWindow {
                     from: 0.04
                     to: 0.94
                     value: panel.theme.surface.hslLightness
-                    onMoved: to => panel.config.colors = panel.palette(Math.max(0, panel.theme.surface.hslHue), to)
+                    onMoved: to => panel.config[panel.theme.own] = panel.palette(Math.max(0, panel.theme.surface.hslHue), to)
+                }
+
+                Toggle {
+                    label: "Day and night"
+                    note: !on ? "Other colors when your desktop is light than when it's dark" : panel.theme.day ? "It's day: these are the colors for a light desktop" : "It's night: these are the colors for a dark desktop"
+                    on: panel.config.dayNight
+                    onToggled: panel.shell.setDayNight(!on)
                 }
 
                 Toggle {

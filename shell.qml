@@ -948,7 +948,23 @@ ShellRoot {
     }
 
     function usePreset(p: var): void {
-        set("colors", { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent, accent2: p.accent2 });
+        set(theme.own, coloursOf(p));
+    }
+
+    function coloursOf(p: var): var {
+        return { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent, accent2: p.accent2 };
+    }
+
+    // The first time, the colours in use stay for the half of the day that they suit, and the other half gets a preset
+    function setDayNight(on: bool): void {
+        if (on && !Object.keys(config.dayColors).length && !Object.keys(config.nightColors).length) {
+            const light = theme.surface.hslLightness > 0.55;
+            const preset = name => coloursOf(theme.presets.find(p => p.name === name));
+            const now = config.colors;
+            config.dayColors = light ? now : preset("White");
+            config.nightColors = light ? preset("Black") : now;
+        }
+        set("dayNight", on);
     }
 
     // Stays open, so colours can be tried one after another. Takes the opacity because config still
@@ -958,14 +974,14 @@ ShellRoot {
             win.menuRows = colourMenu(alpha);
             return true;
         };
-        const current = config.colors.surface ?? "";
+        const current = config[theme.own].surface ?? "";
         const seeThrough = !config.glass && (opacity ?? theme.caelestiaAlpha) < 1;
         return [
             {
                 text: "Follow My Theme",
-                checked: !Object.keys(config.colors).length,
+                checked: !Object.keys(config[theme.own]).length,
                 run: () => {
-                    set("colors", {});
+                    set(theme.own, {});
                     if (!config.glass)
                         set("opacity", null);
                     return again(null);
@@ -1694,6 +1710,9 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property real magnification: 1.6
             property bool previews: true
             property var colors: ({}) // overrides for any of theme.defaults
+            property bool dayNight: false // two sets instead: by day and by night, as the desktop is light or dark
+            property var dayColors: ({})
+            property var nightColors: ({})
             property var opacity: null // 0 to 1, or null to match Caelestia
             property bool glass: false
             property string effects: "auto" // or "full", or "light" for a slow computer
@@ -1741,6 +1760,9 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             { name: "Gold", surface: "#1c1710", raised: "#2f271b", text: "#faf0dc", muted: "#a8977a", line: "#4f4330", accent: "#ffcf5c", accent2: "#ff8f4a" },
             { name: "Coffee", surface: "#211813", raised: "#35281f", text: "#f6e9de", muted: "#a98f7e", line: "#543f31", accent: "#e8b48a", accent2: "#f28f79" }
         ]
+        readonly property bool day: Application.styleHints.colorScheme === Qt.ColorScheme.Light
+        // Which of the settings has the colours in use
+        readonly property string own: !config.dayNight ? "colors" : day ? "dayColors" : "nightColors"
         property var file: null // colors.json, written by matugen or anything else
         property var caelestia: null
         property var pywal: null
@@ -1764,7 +1786,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
         // First source that has a usable value for this colour
         function pick(name: string): color {
-            for (const source of [config.musicColors ? music : null, config.colors, file, caelestia, pywal]) {
+            for (const source of [config.musicColors ? music : null, config[own], file, caelestia, pywal]) {
                 const value = source?.[name] ?? (name === "accent2" && source?.accent ? beside(source.accent) : null);
                 try {
                     if (value)

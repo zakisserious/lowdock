@@ -250,6 +250,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `lively` | Icons spring when clicked and make room when one is dragged, and a click sends a small ripple along the dock. Still if your desktop's animations are off |
 | `previews` | Show an app's windows when you rest on it |
 | `colors` | Your own colours; see below |
+| `dayNight` | Use `dayColors` while your desktop is light and `nightColors` while it is dark, instead of `colors`. Off to begin with |
+| `dayColors`, `nightColors` | Those, written like `colors` |
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
 | `glass` | The liquid glass look |
 | `effects` | `"auto"`, `"full"`, or `"light"` for a slow computer: no glass or glow, and fewer and shorter movements. Auto is light without a graphics card, on a small computer, on battery saver, or once the dock was drawn too slowly |
@@ -261,7 +263,7 @@ Pick them in the settings popup, or leave the dock following your theme.
 
 Each colour comes from the first of these that has it:
 
-1. `colors` in `dock.json`
+1. `colors` in `dock.json`, or `dayColors` or `nightColors` if `dayNight` is on
 2. `colors.json` beside it, which matugen or any other tool can write
 3. Caelestia's current scheme
 4. pywal (`~/.cache/wal/colors.json`)
