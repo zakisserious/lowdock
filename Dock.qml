@@ -734,7 +734,7 @@ PanelWindow {
     WlrLayershell.layer: (low || !config.autoHide && !win.settled && !win.summoned) && !win.keys && !win.panelOpen ? WlrLayer.Top : WlrLayer.Overlay
 
     property bool low: false
-    readonly property bool lowWanted: win.settled && !win.atEdge && !cover.touched && !engaged && !popupHover.hovered
+    readonly property bool lowWanted: win.settled && !win.atEdge && !cover.touched && !engaged && !popupHover.hovered && !(statusLoader.item?.hovered ?? false)
     onLowChanged: if (!low) coverTimer.restart()
 
     // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
@@ -1691,6 +1691,12 @@ PanelWindow {
     // Panels above a resting dock may take the pointer there, as Caelestia does around the edges of an
     // empty workspace. This covers the dock, and touching it brings the dock to the front. It then closes,
     // which makes Hyprland look again at what is under the pointer.
+    readonly property bool covered: cover.visible
+
+    function touch(): void {
+        cover.touch();
+    }
+
     Scope {
         PanelWindow {
             id: cover
@@ -1750,7 +1756,7 @@ PanelWindow {
     LazyLoader {
         id: statusLoader
 
-        active: win.config.clock && win.out
+        active: win.config.clock && win.visible // until it has gone, with the dock
 
         Status {
             shell: win.root

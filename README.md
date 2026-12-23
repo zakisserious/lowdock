@@ -29,7 +29,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
   and `shut down` do that. The last two ask twice.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
-  wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth.
+  wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
+  calendar, or the network, sound or battery for quick settings.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
 - **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
   next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.

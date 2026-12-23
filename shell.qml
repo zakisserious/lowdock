@@ -25,7 +25,7 @@ ShellRoot {
     readonly property bool shown: mainDock.out || others.instances.some(d => d.out)
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
-    readonly property string version: "1.7.2"
+    readonly property string version: "1.7.3"
     property bool settingsOpen: false
     property bool startOpen: false
     readonly property bool panelOpen: settingsOpen || startOpen
@@ -1344,7 +1344,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     }
 
     Timer {
-        interval: 300
+        interval: config.clock ? 700 : 300 // time to get from the dock to the clock
         running: root.open && (win.popupOpen || (config.autoHide ? !root.resting : root.summoned)) && !root.panelOpen && !root.keys && !peek.running && !win.pointed && !root.atEdge && !win.dragId && !closeTimer.running
         onTriggered: root.hide()
     }
