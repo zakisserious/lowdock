@@ -27,7 +27,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
   are cut short show in full when you rest on them. Click its button, or put `lowdock menu` on a key.
 - **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
   and `shut down` do that. The last two ask twice.
-- **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume. Drag the player that comes out of the dock, or its cover, away to keep it in a small window of its own; drop it back on the dock or close its cross to put it away.
+- **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
   calendar, or the network, sound or battery for quick settings.
@@ -36,10 +36,13 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu, or turn it down
   there. Scrolling on it with Ctrl held does the same.
 - **A dock that dances.** Switch it on in the settings, and its upper edge moves with the music. So do the icons, if you like.
+- **A pet.** A cat, dog, bunny, penguin, duck or slime walks along the dock, sits, naps, runs to your pointer and dances to
+  your music. Click it, it likes that. Smooth or made of pixels.
+- **Weather on the glass.** Rain, snow or sunlight on the dock when it is like that outside, if you use the weather tool.
 - **It tells you things.** The next song, a finished download or a call you are in comes out of the dock as a drop of its glass.
   Click the song for the whole player, or the microphone to mute it.
 - **Lyrics.** Switch them on in the settings, and the player shows the line that is sung. They can stay on the dock too, for
-  as long as the song plays.
+  as long as the song plays: on its left or right end, on both, or above it.
 - **A player to put anywhere.** Drag the player off the dock and it becomes a small window that stays where you leave it.
   Drop it on the dock again, or close it, to put it away.
 - **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
@@ -50,6 +53,11 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Polite.** Reserves no screen space and only takes keyboard focus when you ask it to.
 - **USB drives.** A stick or memory card shows up while it's in. Click to open it, right click to eject it.
 - **Colors from the music.** If you like, the dock takes on the colors of the cover of what's playing.
+- **Day and night.** One set of colors for when your desktop is light and another for when it is dark.
+- **Share your look.** Export your settings to a file and import them on another computer, Linux or Windows. Your apps,
+  files and town stay out of it.
+- **Easy on the computer.** Next to nothing at rest, lighter effects by itself on a weak computer, and the settings mark
+  [what uses more](#what-it-uses).
 - **Put windows where you want them.** Right click an app, then Move Window: left half, right half, the whole screen, two side by side, or the next screen.
 - **Out of the way of games and films.** It goes when something is fullscreen. Hold the pointer at the edge for half a second to bring it out anyway.
 - **Any number of screens.** Every screen has the dock, with the apps you keep in it and those with a window on that screen.
@@ -61,6 +69,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Add anything.** Installed apps, websites with their own icon, folders, scripts or commands.
 - **Updates with a click.** Right click a divider: when there is a newer version, it is the first thing there. Nothing is
   fetched or changed until you choose it.
+
+![The six pets, dancing](assets/pets.webp)
 
 ![The Start menu on Hyprland, finding an app in it, then working out 10 km in miles by typing over the dock](assets/hyprland-start.gif)
 ![What's playing, and which app is making sound](assets/playing.png)
@@ -196,6 +206,22 @@ The pointer still works alongside, and clicking anywhere else closes the dock.
 
 **Hide** parks an app's windows on a hidden workspace, as Hyprland has no minimise. Click the icon to bring them
 back.
+
+## What it uses
+
+The settings mark what keeps the processor busy, and say what the dock uses right now under **More**. This is what version
+1.8 took on a desktop PC with two screens, as a part of one processor core. A slower computer takes more.
+
+| | Of one core |
+|---|---|
+| At rest, with glass, the clock and the tools | 0 to 0.3% |
+| A pet that walks | about 2% |
+| Rain or snow on the dock | about 3% |
+| Dancing to the music | about 6% |
+| The icons dancing too | about 4% more |
+
+A pet that naps takes next to nothing, and nothing moves while the dock is hidden. **Effects** on Light leaves out the
+glass and moves the pet half as often; on Automatic, the dock does that by itself on a weak computer.
 
 ## Settings
 

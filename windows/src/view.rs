@@ -1590,7 +1590,7 @@ impl Dock {
                 toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
                 toggle!("Lyrics (sends song names to lrclib.net)", cf.lyrics, cf.media, Do::Flip(|c| &mut c.lyrics));
                 if cf.lyrics {
-                    toggle!("Keep lyrics on the dock", cf.lyrics_drop, cf.media, Do::Flip(|c| &mut c.lyrics_drop));
+                    toggle!("Keep lyrics on the dock", cf.lyrics_drop, cf.media, Do::Flip(|c| &mut c.lyrics_drop), 2);
                 }
                 if cf.lyrics && cf.lyrics_drop {
                     let wide = (w - 24.0 * s) / 4.0;

@@ -798,7 +798,8 @@ pub fn own_use() -> (u64, usize) {
         let _ = K32GetProcessMemoryInfo(me, &mut m as *mut _ as *mut _, size_of_val(&m) as u32);
     }
     let of = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
-    (of(kernel) + of(user), m.PrivateUsage)
+    // Wine doesn't know what is its own
+    (of(kernel) + of(user), if m.PrivateUsage > 0 { m.PrivateUsage } else { m.WorkingSetSize })
 }
 
 /// Turns the bytes of a picture file into a picture

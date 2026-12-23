@@ -113,8 +113,12 @@ or `above`). Click them for the player. When each word is sung is a guess from h
 
 ### A pet
 
-**A little pet** in the settings (`pet`, off to begin with) walks along the dock's upper edge, naps, and hops while music plays.
-There are six (`petKind`): `cat`, `dog`, `bunny`, `penguin`, `duck` and `slime`. While it naps it costs nothing.
+![The six pets, dancing](../assets/pets.webp)
+
+**A little pet** in the settings (`pet`, off to begin with) walks along the dock's upper edge from end to end, sits, naps,
+runs to the pointer when that is on the dock, and dances while music plays. Click it, it likes that. There are six (`petKind`):
+`cat`, `dog`, `bunny`, `penguin`, `duck` and `slime`, smooth or **Made of pixels** (`petPixels`). It holds still while a menu
+is open.
 
 ### File shelf
 
@@ -188,8 +192,20 @@ pointer is.
 
 ### What it uses
 
-On a PC with two screens: about 17 MB of memory, a little more while the Start menu is open, and 2 more for the small
-helper that brings the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
+Version 0.6.1 on a PC with two screens: about 17 MB of memory, a little more while the Start menu is open, and 2 more for the
+small helper that brings the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
+
+What came after that has only been measured under Wine on Linux so far, where the dock has about 27 MB of its own:
+
+| | Of one core |
+|---|---|
+| At rest | 0.4% |
+| A pet that walks | about 2% |
+| Rain or snow on the dock | about 1% |
+| Lyrics on the dock | about 9% |
+| Dancing to the music, with the icons | about 15% |
+
+The settings mark these, and say what the dock uses right now under **More**.
 
 ## Commands
 
