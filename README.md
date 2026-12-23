@@ -207,7 +207,9 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `trash` | Show the Trash |
 | `start` | Show a button for the Start menu |
 | `startIcon` | How that looks: `"dock"`, `"orb"`, `"dots"`, `"tiles"`, `"petals"`, or the path of a picture |
-| `startPinned` | Apps on the Start menu's first page. Those on the dock if there are none |
+| `startPinned` | Apps on the Start menu's first page. Those on the dock if there are none. Drag one onto another there for a folder |
+| `startFolders` | The apps in each of its folders, by name |
+| `startRecent` | Show the files opened last on its first page |
 | `search` | Show the search button |
 | `drives` | Show USB sticks and memory cards while they're in |
 | `musicColors` | Take the colors of what's playing from its cover. Off to begin with |

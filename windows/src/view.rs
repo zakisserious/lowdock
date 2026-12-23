@@ -33,6 +33,8 @@ pub enum Do {
     Folder,
     /// One of those in the Start menu
     App(usize),
+    /// One of the Start menu's own buttons, rows and answers
+    Start(usize),
     Page(crate::dock::start::Page),
     Place(usize),
     /// One of search::ACTIONS
@@ -244,7 +246,7 @@ impl Dock {
     }
 
     /// Previous, play or pause, and next
-    fn control(&self, c: &mut Canvas, b: Rect, k: usize, playing: bool, can: bool, t: &Theme) {
+    pub fn control(&self, c: &mut Canvas, b: Rect, k: usize, playing: bool, can: bool, t: &Theme) {
         let s = self.scale;
         if can && self.over(&b) {
             c.round(b, 9.0 * s, t.text.alpha(0.14));
@@ -557,9 +559,9 @@ impl Dock {
 
     fn draw_popup(&mut self, c: &mut Canvas, foot: f32, t: &Theme) {
         let s = self.scale;
-        let popup = std::mem::replace(&mut self.popup, Popup::None);
+        let mut popup = std::mem::replace(&mut self.popup, Popup::None);
         let mut hits: Hits = Vec::new();
-        let r = match &popup {
+        let r = match &mut popup {
             Popup::None => return,
             Popup::Menu { rows, along, chosen } => {
                 let tall: f32 = rows.iter().map(crate::dock::Row::tall).sum::<f32>() + 12.0;
@@ -618,7 +620,7 @@ impl Dock {
                 }
                 let mut tip = None;
                 for (k, f) in files.iter().enumerate().skip(*first).take(16) {
-                    let n = k - first;
+                    let n = k - *first;
                     let at = Rect::new(r.x + (6.0 + (n % 4) as f32 * 100.0) * s, r.y + (6.0 + (n / 4) as f32 * 104.0) * s, 100.0 * s, 104.0 * s);
                     if self.over(&at) || self.keys && *chosen == k {
                         c.round(at, 10.0 * s, t.text.alpha(0.12));
@@ -687,9 +689,11 @@ impl Dock {
                 r
             }
             Popup::Start(m) => self.draw_start(c, m, foot, t, &mut hits),
-            Popup::Preview { key, along } if key == "&media" => self.draw_media(c, foot, *along, t, &mut hits),
+            Popup::Preview { key, along } if key.as_str() == "&media" => self.draw_media(c, foot, *along, t, &mut hits),
             Popup::Preview { key, along } => {
-                let windows: Vec<Window> = self.items.iter().find(|i| i.key() == *key).map(|i| i.windows.clone()).unwrap_or_default();
+                let key = key.as_str().to_string();
+                let along = *along;
+                let windows: Vec<Window> = self.items.iter().find(|i| i.key() == key).map(|i| i.windows.clone()).unwrap_or_default();
                 let room = if self.sideways() { c.w as f32 - self.margin() - self.pill_height() - self.icon() * (self.config.scale() - 1.0) - 20.0 * s } else { c.w as f32 } - 12.0 * s;
                 let windows: Vec<Window> = windows.into_iter().take(((room / (176.0 * s)) as usize).max(1)).collect();
                 let most = (340.0 * s).min(room / windows.len().max(1) as f32 - 20.0 * s);
@@ -704,12 +708,12 @@ impl Dock {
                     })
                     .collect();
                 // What it plays, and the buttons for it
-                let player = self.media_of(key);
+                let player = self.media_of(&key);
                 let cards_wide = cards.iter().map(|k| k.4).sum::<f32>();
                 let across = if player.is_some() { cards_wide.max(300.0 * s) } else { cards_wide } + 8.0 * s;
-                let r = self.popup_at(across, high + if player.is_some() { 104.0 } else { 52.0 } * s, foot, *along);
+                let r = self.popup_at(across, high + if player.is_some() { 104.0 } else { 52.0 } * s, foot, along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
-                let icon = self.items.iter().find(|i| i.key() == *key).cloned().and_then(|i| self.picture_of(&i));
+                let icon = self.items.iter().find(|i| i.key() == key).cloned().and_then(|i| self.picture_of(&i));
                 let mut x = r.x + (r.w - cards_wide) / 2.0;
                 for (w, seen, wide, tall, all) in cards {
                     let at = Rect::new(x, r.y + 4.0 * s, all, high + 44.0 * s);
@@ -1027,6 +1031,7 @@ impl Dock {
                 }
                 toggle!("Use lowdock's own Start menu", cf.start_menu, cf.replace_taskbar && cf.start, Do::Flip(|c| &mut c.start_menu));
                 toggle!("Open it with the Windows key", cf.start_key, cf.replace_taskbar && cf.start && cf.start_menu, Do::Flip(|c| &mut c.start_key));
+                toggle!("Show recent files on it", cf.start_recent, cf.replace_taskbar && cf.start && cf.start_menu, Do::Flip(|c| &mut c.start_recent));
                 heading!("Search");
                 toggle!("Search button", cf.search, true, Do::Flip(|c| &mut c.search));
                 toggle!("Find files too", cf.search_files, true, Do::Flip(|c| &mut c.search_files));

@@ -538,6 +538,35 @@ pub fn shows_recent() -> bool {
     registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"), w!("Start_TrackDocs")) != Some(0) && registry(off, w!("NoRecentDocsHistory")).unwrap_or(0) == 0
 }
 
+/// The files opened last, newest first, from the shortcuts Windows keeps for them. Slow, so not for the dock's
+/// own thread. Nothing is returned when Windows is set not to remember them.
+pub fn recent_files(most: usize) -> Vec<(String, std::time::SystemTime)> {
+    if !shows_recent() {
+        return Vec::new();
+    }
+    let mut links: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(recent())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    links.sort_by_key(|l| std::cmp::Reverse(l.0));
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (when, link) in links.into_iter().take(80) {
+        if out.len() >= most {
+            break;
+        }
+        let Some(path) = target(&link.to_string_lossy()) else { continue };
+        if path.is_empty() || !Path::new(&path).is_file() || !seen.insert(path.to_lowercase()) {
+            continue;
+        }
+        out.push((path, when));
+    }
+    out
+}
+
 /// Whether apps are light, and the accent colour
 pub fn theme() -> (bool, u32) {
     let light = registry(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme")) == Some(1);
@@ -952,6 +981,11 @@ pub const SIGNS: i32 = 1;
 pub struct Words(HashMap<(String, i32, i32, i32), std::rc::Rc<Picture>>);
 
 impl Words {
+    /// Lets go of the pictures of words, as when the Start menu closes
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
     pub fn get(&mut self, s: &str, size: f32, weight: i32) -> std::rc::Rc<Picture> {
         self.within(s, size, weight, 4000.0)
     }

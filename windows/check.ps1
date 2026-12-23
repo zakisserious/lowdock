@@ -532,6 +532,10 @@ foreach ($how in "full", "light") {
     Cost "at rest, $how" 0.3
     $p = Spot 0; At $p[0] $p[1]; Wait-A 1; [W]::Click($true); Wait-A 1; [W]::Key(0x1B); Away; Wait-A 5
     Private-Memory "after a menu, $how" 20
+    [W]::Key(0x5B); Wait-A 1
+    Private-Memory "with Start open, $how" 22
+    [W]::Key(0x1B); Away; Wait-A 5
+    Private-Memory "after Start, $how" 20
     Stop-Process $dock; Wait-A 1.5
     $env:LOWDOCK_DANCE = "1"; Start-With @{ effects = $how }; Remove-Item Env:LOWDOCK_DANCE; Wait-A 3; Picture "l-dance-$how"
     Cost "dancing, $how" $(if ($how -eq "full") { 12 } else { 5 })

@@ -29,15 +29,20 @@ in the corner has your tray icons, the network, Bluetooth, sound, battery, time 
 
 ### The Start menu
 
-The Start button and the Windows key open lowdock's own Start menu, on the screen the pointer is on. On the left are your
-pinned apps, all apps, and groups such as Games, Internet and Coding, then Documents, Downloads and Pictures. On the right
-are the apps, with what you use most and what is new under the pinned ones. At the bottom are Settings, Lock, Sleep, Restart
-and Shut Down. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
-Type to search apps, files and the web; Tab goes from group to group. Over a fullscreen window the
-Windows key opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the
-settings (`startKey` and `startMenu` in `dock.json`). Its own look is chosen in the settings or with `startIcon` in
-`dock.json`: `dock`, `orb`, `dots`, `tiles`, `petals`, or the path of a picture. Right-click the button for the desktop,
-Task View, Task Manager, Settings and Run.
+The Start button and the Windows key open lowdock's own Start menu, on the screen the pointer is on. Its first page has
+your pinned apps in a grid (drag one onto another to make a folder, and right-click a folder to rename it), then what you
+use most, the files opened last with a small picture for photos, and what is playing. Empty parts are left out. On the
+left are Home, all apps, groups such as Games, Internet and Coding, then Documents, Downloads and Pictures. At the bottom
+are the dock's settings and one power button: Lock, Sleep, Sign out, Restart and Shut Down, with Restart and Shut Down
+asking again. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
+Type to search apps, files and the web: the best match is shown large with what can be done with it, other matches below
+in groups, and one wrong letter is forgiven. Tab goes from group to group, or between the actions of the best match, and
+Shift+Tab goes back. Recent files can be switched off with **Show recent files on the Start menu** (`startRecent` in
+`dock.json`); the pinned grid is `startPinned` and its folders `startFolders`. Over a fullscreen window the Windows key
+opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the settings
+(`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Task Manager, Settings
+and Run. Its own look is chosen in
+the settings or with `startIcon`: `dock`, `orb`, `dots`, `tiles`, `petals`, or the path of a picture.
 
 ### On the icons
 
@@ -122,8 +127,8 @@ pointer is.
 
 ### What it uses
 
-On a PC with two screens: about 17 MB of memory, 19 with the Start menu open, and 2 more for the small helper that brings
-the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
+On a PC with two screens: about 17 MB of memory, a little more while the Start menu is open, and 2 more for the small
+helper that brings the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
 
 ## Commands
 
