@@ -121,6 +121,8 @@ backup; on KDE it adds an autostart entry and a shortcut. The first time, your d
 | `lowdock menu` | Open the Start menu, or close it |
 | `lowdock keys` | Open the dock to use from the keyboard |
 | `lowdock app 1` | Open or go to the first app in the dock, and so on |
+| `lowdock export FILE` | Save your settings without personal things to FILE |
+| `lowdock import FILE` | Load settings from FILE, keeping a backup of your own |
 | `lowdock refresh` | Look at the wallpaper and colours again |
 | `lowdock update` | Get the newest version, if there is one |
 | `lowdock restart`, `start`, `stop` | Control the running dock |
@@ -201,7 +203,10 @@ back.
 
 Right-click a divider and choose **Dock Settings**, or run `lowdock settings`. Changes apply straight away.
 
-They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself:
+They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself. To move them to another computer,
+run `lowdock export FILE` and `lowdock import FILE` (or use the **More** page of the settings). The file is
+`{ "lowdock": 1, "from": "linux", "settings": { ... } }` and leaves out apps, folders, the terminal and your weather
+town. Every value is checked; a file that doesn't pass changes nothing. Import keeps a numbered backup `dock.json.bak`.
 
 | Key | Meaning |
 |---|---|

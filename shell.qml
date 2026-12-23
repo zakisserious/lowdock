@@ -1372,6 +1372,10 @@ ShellRoot {
             configFile.writeAdapter();
     }
 
+    function reloadSettings(): void {
+        configFile.reload();
+    }
+
     // A dock.json with a slip in it can't be read, and would be lost if settings were saved over it
     Process {
         id: keepBroken
