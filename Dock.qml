@@ -40,7 +40,7 @@ PanelWindow {
     readonly property bool settled: config.autoHide ? resting : out && !(root.fullscreenOn(screen) ?? true)
 
     readonly property bool givingBack: giveBack.running
-    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false)
+    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false) || root.floater.pulling || root.floater.returning
 
     function place(to: ShellScreen): void {
         screen = to;
@@ -366,6 +366,26 @@ PanelWindow {
         return r;
     }
 
+    // Whether a place on the screen is on the dock, or where that comes out
+    function holds(at: point): bool {
+        const r = toWindow(Qt.rect(rowLeft - pad - 12, depth - margin - pillHeight - 12, rowWidth + pad * 2 + 24, margin + pillHeight + 12));
+        return at.x >= r.x - scene.x && at.x <= r.x - scene.x + r.width && at.y >= r.y - scene.y && at.y <= r.y - scene.y + r.height;
+    }
+
+    // The player is dragged off the dock, from its preview or from the drop
+    function pull(at: point, from: point): void {
+        const p = scene.mapFromItem(null, at.x, at.y);
+        root.floater.pull(Qt.point(screen.x + p.x, screen.y + p.y), from);
+    }
+
+    function pulled(): void {
+        if (!root.floater.pulling)
+            return;
+        root.floater.letGo();
+        previewId = "";
+        drop.open = false;
+    }
+
     // When always shown, the dock reserves its own space inside the frame instead
     readonly property int edge: ({ left: 0, right: 2 })[config.position] ?? 3 // as indexed in reservedOn()
     readonly property int frame: !win.reserves ? root.reservedOn(screen)[edge] : 0
@@ -500,7 +520,9 @@ PanelWindow {
             else if (enter && menuRows[menuIndex]?.text) {
                 if (!menuRows[menuIndex].run())
                     closePopup();
-            } else if (k === Qt.Key_Escape || k === Qt.Key_Left || k === Qt.Key_Right)
+            } else if (menuRows[menuIndex]?.turn && (k === Qt.Key_Left || k === Qt.Key_Right))
+                menuRows[menuIndex].turn(k === Qt.Key_Right ? 0.05 : -0.05);
+            else if (k === Qt.Key_Escape || k === Qt.Key_Left || k === Qt.Key_Right)
                 closePopup();
             else
                 event.accepted = false;
@@ -598,10 +620,12 @@ PanelWindow {
 
     // Previews follow the pointer from app to app and, unlike the menu, never get in the way of
     // a click on the dock
-    readonly property bool previewsAllowed: win.current && config.previews && win.out && !win.keys && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === ""
+    readonly property bool previewsAllowed: win.current && config.previews && win.out && !win.keys && !popupOpen && !holding && !fileDrop.containsDrag && root.launching === "" && !root.live.notice?.app
     readonly property string previewWanted: {
         if (!previewsAllowed)
             return "";
+        if (root.floater.pulling || mediaCard.pressed) // it may be pulled out of it, so it has to stay
+            return previewId;
         const id = popupHover.hovered ? previewId : hovering && hot >= 0 ? win.slots[hot] : "";
         return id === "&media" || root.desk.pictures && win.windowsByApp[id]?.length ? id : "";
     }
@@ -781,7 +805,7 @@ PanelWindow {
 
     mask: Region {
         readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-        readonly property rect area: win.toWindow(win.holding || win.catching ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
+        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
 
         x: area.x
         y: area.y
@@ -939,8 +963,12 @@ PanelWindow {
                 wheeled += wheel.angleDelta.y || wheel.angleDelta.x;
                 if (Math.abs(wheeled) < 120)
                     return;
-                if (win.hot >= 0 && !win.popupOpen)
-                    root.scroll(win.slots[win.hot], wheeled > 0 ? -1 : 1);
+                if (win.hot >= 0 && !win.popupOpen) {
+                    if (wheel.modifiers & Qt.ControlModifier)
+                        root.turn(win.slots[win.hot], wheeled > 0 ? -1 : 1);
+                    else
+                        root.scroll(win.slots[win.hot], wheeled > 0 ? -1 : 1);
+                }
                 wheeled = 0;
             }
             onClicked: mouse => {
@@ -1220,7 +1248,7 @@ PanelWindow {
                             x: -5
                             y: -4
                             streams: config.sounds ? sounds.byApp[slot.modelData] ?? [] : []
-                            muted: sounds.muted(slot.modelData)
+                            muted: config.sounds && sounds.muted(slot.modelData)
                             active: win.visible
                             calm: !win.engaged
                             color: theme.raised
@@ -1316,14 +1344,14 @@ PanelWindow {
 
                 property bool open: false // to the whole player
                 readonly property string kind: open ? "player" : root.live.kind
-                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting
+                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting && !root.floater.pulling
                 property real rise: shown ? 1 : 0
                 property real across: face.wanted.width
                 property real tall: face.wanted.height
                 // Out of the way of what the pointer is on
                 property real gap: 9 + (win.engaged && !dropHover.hovered ? win.overflow * win.mag + (label.visible ? 34 : 0) : 0)
                 readonly property real grown: Math.max(0.05, Math.min(1.12, 0.25 + 0.75 * rise))
-                readonly property string slotId: kind === "song" || kind === "player" || kind === "volume" ? "&media" : ""
+                readonly property string slotId: face.kind === "volume" ? face.notice?.app ?? "&media" : /^(song|player|lyrics)$/.test(face.kind) ? "&media" : ""
                 readonly property real from: {
                     const i = win.slots.indexOf(slotId);
                     return i < 0 || !slotId ? pill.x + pill.width / 2 : win.geometry.left + win.geometry.centres[i];
@@ -1333,12 +1361,12 @@ PanelWindow {
                 readonly property real middle: fullWidth + 28 > pill.width ? pill.x + pill.width / 2 : Math.max(pill.x + 14 + fullWidth / 2, Math.min(pill.x + pill.width - 14 - fullWidth / 2, from))
                 readonly property real waves: win.dancing > 0 ? Math.max(0, win.waveAt((middle - pill.x) / pill.width)) : 0
 
-                visible: rise > 0.01
+                visible: rise > 0.01 || open && root.floater.pulling // which it has to be to keep the pointer
                 width: fullWidth * grown
                 height: fullHeight * grown
                 x: middle - width / 2
                 y: pill.y + pill.height / 2 - height / 2 - (pill.height / 2 + gap + waves + fullHeight / 2) * Math.max(0, rise)
-                onShownChanged: if (!shown) open = false
+                onShownChanged: if (!shown && !root.floater.pulling) open = false
 
                 Behavior on rise { SpringAnimation { spring: 3.6; damping: 0.3; epsilon: 0.003 } }
                 Behavior on across { enabled: drop.visible; SpringAnimation { spring: 4; damping: 0.36; epsilon: 0.2 } }
@@ -1373,7 +1401,7 @@ PanelWindow {
 
                 Timer {
                     interval: 700
-                    running: drop.open && !dropHover.hovered
+                    running: drop.open && !dropHover.hovered && !face.held && !root.floater.pulling
                     onTriggered: drop.open = false
                 }
 
@@ -1406,11 +1434,13 @@ PanelWindow {
                         onLatestChanged: if (latest) notice = latest
                         Component.onCompleted: if (now) kind = now
                         onPressed: {
-                            if (kind === "song")
+                            if (kind === "song" || kind === "lyrics")
                                 drop.open = true;
                             else if (kind === "note")
                                 root.live.dismiss();
                         }
+                        onPulled: (at, from) => win.pull(at, from)
+                        onDropped: win.pulled()
                     }
                 }
             }
@@ -1541,6 +1571,7 @@ PanelWindow {
                 readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
                 visible: (win.popupOpen || preview) && !win.aboveShooting
+                opacity: root.floater.pulling ? 0 : 1
                 // Previews glide from app to app
                 property bool settled: false
 
@@ -1611,6 +1642,8 @@ PanelWindow {
                         clip: true
 
                         MediaCard {
+                        id: mediaCard
+
                         anchors.horizontalCenter: parent.horizontalCenter
                         z: current ? 1 : 0
                         player: config.media ? root.player : null
@@ -1618,6 +1651,10 @@ PanelWindow {
                         current: win.previewId === "&media"
                         showBars: config.visualizer
                         node: current ? sounds.byApp[root.appOfPlayer(player)]?.[0] ?? null : null
+                        lyrics: root.lyrics
+                        movable: true
+                        onPulled: (at, from) => win.pull(at, from)
+                        onDropped: win.pulled()
                         onCurrentChanged: if (current) win.previewGroup = this
                         onRaised: root.raisePlayer()
                     }
@@ -2211,7 +2248,7 @@ component MenuRow: Rectangle {
     Text {
         id: rowText
 
-        visible: !row.divider
+        visible: !row.divider && !row.modelData.turn
         anchors.verticalCenter: parent.verticalCenter
         x: 36
         width: parent.width - (row.modelData.swatch ? 72 : 46)
@@ -2236,6 +2273,18 @@ component MenuRow: Rectangle {
             const run = row.modelData.run;
             if (!run())
                 win.closePopup();
+        }
+    }
+
+    // How loud an app is
+    Loader {
+        active: !!row.modelData.turn
+        anchors.fill: parent
+
+        sourceComponent: VolumeRow {
+            sounds: win.sounds
+            app: row.modelData.app
+            theme: win.theme
         }
     }
 }
