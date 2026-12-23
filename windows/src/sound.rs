@@ -22,6 +22,8 @@ pub enum Ask {
     Mute(String, bool),
     /// For a program with this in its file name
     Louder(String, f32),
+    /// Only this program
+    App(String, f32),
     /// Everything
     Master(f32),
     MuteAll,
@@ -33,6 +35,8 @@ pub struct Sounds {
     pub active: Arc<AtomicBool>,
     /// How loud everything is, and whether it is muted
     pub master: Arc<Mutex<(f32, bool)>>,
+    /// The program that was last made louder or softer by itself, how loud it is now, and when that was
+    pub turned: Arc<Mutex<Option<(String, f32, Instant)>>>,
     ask: Sender<Ask>,
 }
 
@@ -69,13 +73,19 @@ fn streams(devices: &IMMDeviceEnumerator) -> Result<Vec<Stream>> {
     }
 }
 
+/// In whole hundredths, so that as many steps back end where they began
+fn louder(from: f32, by: f32) -> f32 {
+    (((from + by) * 100.0).round() / 100.0).clamp(0.0, 1.0)
+}
+
 impl Sounds {
     pub fn start() -> Self {
         let now = Arc::new(Mutex::new(HashMap::new()));
         let active = Arc::new(AtomicBool::new(false));
         let (ask, asked) = channel();
         let master = Arc::new(Mutex::new((1.0, false)));
-        let (out, on, all_of_it) = (now.clone(), active.clone(), master.clone());
+        let turned = Arc::new(Mutex::new(None));
+        let (out, on, all_of_it, last) = (now.clone(), active.clone(), master.clone(), turned.clone());
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             let devices: Result<IMMDeviceEnumerator> = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) };
@@ -122,6 +132,7 @@ impl Sounds {
                         *all_of_it.lock().unwrap() = new;
                     }
                 }
+                let mut set: Option<f32> = None;
                 for s in &all {
                     unsafe {
                         match &asked {
@@ -132,9 +143,20 @@ impl Sounds {
                                 let v = s.volume.GetMasterVolume().unwrap_or(1.0);
                                 let _ = s.volume.SetMasterVolume((v + by).clamp(0.0, 1.0), std::ptr::null());
                             }
+                            Some(Ask::App(p, by)) if *p == s.program => {
+                                let v = louder(s.volume.GetMasterVolume().unwrap_or(1.0), *by);
+                                let _ = s.volume.SetMasterVolume(v, std::ptr::null());
+                                if *by > 0.0 {
+                                    let _ = s.volume.SetMute(false, std::ptr::null());
+                                }
+                                set = Some(set.map_or(v, |m| m.max(v)));
+                            }
                             _ => {}
                         }
                     }
+                }
+                if let (Some(Ask::App(p, _)), Some(v)) = (&asked, set) {
+                    *last.lock().unwrap() = Some((p.clone(), v, Instant::now()));
                 }
                 let mut new: HashMap<String, (f32, bool)> = HashMap::new();
                 for s in &all {
@@ -145,10 +167,22 @@ impl Sounds {
                 *out.lock().unwrap() = new;
             }
         });
-        Self { now, active, master, ask }
+        Self { now, active, master, turned, ask }
     }
 
     pub fn ask(&self, a: Ask) {
         let _ = self.ask.send(a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::louder;
+
+    #[test]
+    fn steps_end_where_they_began() {
+        let go = |from: f32, by: f32, n: usize| (0..n).fold(from, |v, _| louder(v, by));
+        assert_eq!(go(go(0.5, 0.05, 7), -0.05, 7), 0.5);
+        assert_eq!((go(0.9, 0.05, 9), go(0.1, -0.05, 9)), (1.0, 0.0));
     }
 }

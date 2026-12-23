@@ -11,7 +11,7 @@ use crate::{
     canvas::{Canvas, Colour, Picture, Rect, UNUSED},
     config::{self, Config, PRESETS, Pin},
     desktop::{self, App, File, Sheet, Window, Words},
-    icons,
+    icons, lyrics,
     media::{self, Media, Playing},
     mirror::Mirror,
     search,
@@ -338,6 +338,7 @@ pub struct Dock {
     start_apps: bool,
 
     media: Media,
+    lyrics: lyrics::Lyrics,
     sounds: Sounds,
     pub views: crate::thumbs::Thumbs,
     taskbar: Taskbar,
@@ -672,12 +673,30 @@ impl Dock {
         if let Popup::Preview { key, .. } = &self.popup {
             if key == "&media" {
                 all.extend(self.playing().map(|p| (p.now() as usize, 0, p.playing)));
+                if let Some(p) = self.playing().filter(|_| self.config.lyrics) {
+                    self.lyrics.want(&p);
+                    all.extend(self.words_now(&p).map(|w| (w.1.map_or(0, |i| i + 1), 1, true)));
+                }
             }
             all.extend(self.media_of(key).map(|p| (usize::MAX, p.can.iter().fold(0, |n, c| n * 2 + *c as u8), p.playing)));
         }
+        all.extend(self.items.iter().enumerate().filter_map(|(i, item)| Some((i, (self.turned(item)? * 100.0) as u8, true))));
         // And how far what's playing is
         all.extend(self.playing().filter(|_| self.config.media).map(|p| (p.title.len(), (p.now() / p.length.max(1.0) * 40.0) as u8, p.playing)));
         all
+    }
+
+    /// How loud an app is, for a moment after it was made louder or softer by itself
+    pub fn turned(&self, item: &Item) -> Option<f32> {
+        let last = self.sounds.turned.lock().unwrap();
+        last.as_ref().filter(|t| item.kind == Kind::App && t.0 == item.app.program && t.2.elapsed() < Duration::from_millis(1500)).map(|t| t.1)
+    }
+
+    /// The words of what plays, and which line of them is sung now
+    pub fn words_now(&self, p: &Playing) -> Option<(Arc<Vec<lyrics::Line>>, Option<usize>)> {
+        let lines = if self.config.lyrics { self.lyrics.of(p)? } else { return None };
+        let at = lyrics::at(&lines, p.now() + 0.15);
+        Some((lines, at))
     }
 
     pub fn master(&self) -> (f32, bool) {
@@ -693,7 +712,10 @@ impl Dock {
             Kind::Media => self.playing().map(|p| p.title).unwrap_or_default(),
             Kind::Countdown => self.countdown.map_or(String::new(), |c| if c.left() > 0.0 { format!("{} left", search::clock(c.left().ceil() as u32)) } else { "Time's up".into() }),
             Kind::Do(n) if self.sure == Some(*n) => format!("Press Enter again to {}", search::ACTIONS[*n].0.to_lowercase()),
-            _ => self.items[i].app.name.clone(),
+            _ => match self.turned(&self.items[i]) {
+                Some(v) => format!("{}  {:.0}%", self.items[i].app.name, v * 100.0),
+                None => self.items[i].app.name.clone(),
+            },
         }
     }
 
@@ -1864,6 +1886,15 @@ impl Dock {
         }
     }
 
+    /// With Ctrl, only the app that the pointer is on gets louder or softer
+    fn scroll_app(&mut self, by: isize) {
+        let app = self.hot().map(|i| &self.items[i]).filter(|i| i.kind == Kind::App);
+        match app {
+            Some(i) if !matches!(self.popup, Popup::Start(_) | Popup::Stack { .. }) => self.sounds.ask(sound::Ask::App(i.app.program.clone(), by as f32 * -0.05)),
+            _ => self.scroll(by),
+        }
+    }
+
     fn open_stack(&mut self, i: usize) {
         let path = self.items[i].app.path.clone();
         self.close_popup();
@@ -2896,7 +2927,9 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             });
         }
         WM_MOUSEWHEEL => {
-            with(|d| d.scroll(if (w.0 >> 16) as i16 > 0 { -1 } else { 1 }));
+            const CTRL: usize = 8;
+            let by = if (w.0 >> 16) as i16 > 0 { -1 } else { 1 };
+            with(|d| if w.0 & CTRL != 0 { d.scroll_app(by) } else { d.scroll(by) });
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_HOTKEY if w.0 as i32 == ESCAPE => {
@@ -3027,6 +3060,12 @@ pub fn run() -> Result<()> {
                 let _ = unsafe { OleInitialize(None) };
                 if args.get(2).is_some_and(|a| crate::sites::fetch(a)) {
                     tell(TOLD, 4, 0);
+                }
+            }
+            // Its answer goes to the dock that started it
+            "lyrics" => {
+                if let [_, _, title, artist, length] = &args[..] {
+                    lyrics::fetch(title, artist, length.parse().unwrap_or(0.0));
                 }
             }
             "update" => {
@@ -3170,6 +3209,7 @@ pub fn run() -> Result<()> {
             at_login,
             start_apps: args.iter().any(|a| a == "--login"),
             media: Media::start(),
+            lyrics: Default::default(),
             sounds: Sounds::start(),
             views: Default::default(),
             taskbar: Taskbar::new(),

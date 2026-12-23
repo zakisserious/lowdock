@@ -33,6 +33,8 @@ pub struct Config {
     pub media: bool,
     /// Bars that move with the sound, in the preview of what plays it
     pub visualizer: bool,
+    /// The words of the song that plays, from lrclib.net, which is told what song that is
+    pub lyrics: bool,
     /// The dock's edge moves with the music, and the icons with it
     pub dance: bool,
     pub dance_icons: bool,
@@ -95,6 +97,7 @@ impl Default for Config {
             search_files: true,
             media: true,
             visualizer: true,
+            lyrics: false,
             dance: false,
             dance_icons: true,
             music_colors: false,

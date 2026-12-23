@@ -370,7 +370,7 @@ $list = New-Object Windows.Media.Playback.MediaPlaybackList
 $add = [Collections.Generic.ICollection[Windows.Media.Playback.MediaPlaybackItem]].GetMethod("Add")
 foreach ($n in "One", "Two", "Three") {
     $i = New-Object Windows.Media.Playback.MediaPlaybackItem ([Windows.Media.Core.MediaSource]::CreateFromUri([Uri]("file:///" + "$env:TEMP/tune.wav".Replace("\", "/"))))
-    $p = $i.GetDisplayProperties(); $p.Type = "Music"; $p.MusicProperties.Title = "Song $n"; $i.ApplyDisplayProperties($p); [void]$add.Invoke($list.Items, @($i.PSObject.BaseObject))
+    $p = $i.GetDisplayProperties(); $p.Type = "Music"; $p.MusicProperties.Title = "Song $n"; $p.MusicProperties.Artist = "Nobody"; $i.ApplyDisplayProperties($p); [void]$add.Invoke($list.Items, @($i.PSObject.BaseObject))
 }
 $player = New-Object Windows.Media.Playback.MediaPlayer; $player.Source = $list; $player.Play()
 $f = New-Object Windows.Forms.Form; $f.Text = "Test player"; $f.StartPosition = "Manual"; $f.Left = 200; $f.Top = 60; $f.Width = 640; $f.Height = 360; $f.BackColor = "MidnightBlue"
@@ -379,7 +379,9 @@ $t = New-Object Windows.Forms.Timer; $t.Interval = 200; $t.add_Tick({ "$($player
 '@ | Set-Content "$env:TEMP/player.ps1"
 $shell = "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 $before = Get-Content $settings -Raw
-$j = $before | ConvertFrom-Json; $j | Add-Member -Force position "bottom"; $j | Add-Member -Force autoHide $false; $j.pinned = @([pscustomobject]@{ name = "Test player"; path = $shell }) + @($j.pinned); $j.ignored = @($j.ignored | Where-Object { $_ -ne $shell.ToLower() })
+# Lyrics come from a file here, and are made up
+"[00:00.00]The kettle hums at seven", "[00:03.00]Two cups wait on the shelf", "[00:06.00]Pour it slow" | Set-Content "$env:TEMP/tea.lrc"; $env:LOWDOCK_LYRICS = "$env:TEMP/tea.lrc"
+$j = $before | ConvertFrom-Json; $j | Add-Member -Force lyrics $true; $j | Add-Member -Force position "bottom"; $j | Add-Member -Force autoHide $false; $j.pinned = @([pscustomobject]@{ name = "Test player"; path = $shell }) + @($j.pinned); $j.ignored = @($j.ignored | Where-Object { $_ -ne $shell.ToLower() })
 $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings
 $s = 1
 $play = Start-Process $shell -ArgumentList "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "$env:TEMP\player.ps1" -PassThru
@@ -397,7 +399,9 @@ Expect "and in the same place plays it again" ((Press-It 0 "play")[-1] -eq "Play
 Expect "the next" ((Press-It 36 "next")[-1] -eq "Playing 1")
 Expect "and the one before" ((Press-It -36 "back")[-1] -eq "Playing 0")
 }
-Away; Stop-Process $dock, $play; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
+# After what plays are only the folder and the bin
+Away; $k = Box; At ([int]($k.X + $k.W - 8 - 2.5 * ($k.Icon + 10))) ([int]($k.Y + $k.H / 2)); Wait-A 2.5; Picture "m-lyrics"
+Away; Stop-Process $dock, $play; Remove-Item Env:LOWDOCK_LYRICS; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
 
 # A page of Windows' settings is found by typing, and a website on the dock gets its own icon
 $before = Get-Content $settings -Raw; $sites = "$env:APPDATA/lowdock/sites"; Remove-Item $sites -Recurse -ErrorAction SilentlyContinue

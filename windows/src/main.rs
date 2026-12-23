@@ -19,6 +19,7 @@ mod drop;
 #[cfg(windows)]
 mod icons;
 mod links;
+mod lyrics;
 #[cfg(windows)]
 mod media;
 mod mirror;

@@ -393,6 +393,11 @@ impl Dock {
                 }
             }
         }
+        if let Some(v) = self.turned(item) {
+            let r = Rect::new(at.x + size * 0.08, at.y + size - 9.0 * s, size * 0.84, 8.0 * s);
+            c.round(r, 4.0 * s, t.surface.alpha(0.9));
+            c.round(Rect::new(r.x + s, r.y + s, (r.w - 2.0 * s) * v, 6.0 * s), 3.0 * s, t.accent);
+        }
         // What the app would show on the taskbar: how far something is, and how many are unread
         let badge = |f: fn(&tray::Badge) -> bool| item.windows.iter().filter_map(|w| self.badges.get(&w.handle)).find(|b| f(b)).cloned();
         if let Some(b) = badge(|b| b.state > 0) {
@@ -648,10 +653,26 @@ impl Dock {
 
     fn draw_media(&mut self, c: &mut Canvas, foot: f32, along: f32, t: &Theme, hits: &mut Hits) -> Rect {
         let s = self.scale;
-        let r = self.popup_at(342.0 * s, 116.0 * s, foot, along);
+        let p = self.playing();
+        let words = p.as_ref().and_then(|p| self.words_now(p));
+        // The words go above, so that the buttons stay where they are when those come
+        let more = if words.is_some() { 82.0 * s } else { 0.0 };
+        let r = self.popup_at(342.0 * s, 116.0 * s + more, foot, along);
         self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
-        let Some(p) = self.playing() else { return r };
-        let (x, y) = (r.x + 6.0 * s, r.y + 6.0 * s);
+        let Some(p) = p else { return r };
+        if let Some((lines, now)) = words {
+            let most = r.w - 28.0 * s;
+            let line = |i: Option<usize>| i.and_then(|i| lines.get(i)).map_or("", |l| l.1.as_str());
+            let next = now.map_or(0, |i| i + 1);
+            self.say(c, line(now.and_then(|i| i.checked_sub(1))), r.x + 14.0 * s, r.y + 19.0 * s, 12.0, 400, t.muted, most, Side::Left);
+            // A long one is written smaller before it is cut short
+            let sung = Some(line(now)).filter(|l| !l.is_empty()).unwrap_or("\u{266a}");
+            let size = [15.0, 13.5, 12.0].into_iter().find(|z| self.words.get(sung, z * s, 600).w as f32 <= most).unwrap_or(12.0);
+            self.say(c, sung, r.x + 14.0 * s, r.y + 41.0 * s, size, 600, t.text, most, Side::Left);
+            self.say(c, line(Some(next)), r.x + 14.0 * s, r.y + 63.0 * s, 12.0, 400, t.muted, most, Side::Left);
+            c.round(Rect::new(r.x + 14.0 * s, r.y + 82.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
+        }
+        let (x, y) = (r.x + 6.0 * s, r.y + 6.0 * s + more);
         let art = Rect::new(x + 8.0 * s, y + 8.0 * s, 88.0 * s, 88.0 * s);
         match &p.art {
             Some(a) => c.framed(a, art, 10.0 * s, 1.0),
@@ -802,6 +823,7 @@ impl Dock {
         toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
         toggle!("Move bars with the sound in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
+        toggle!("Show lyrics (sends song names to lrclib.net)", cf.lyrics, cf.media, Do::Flip(|c| &mut c.lyrics));
         toggle!("Move the dock's edge with the music", cf.dance, true, Do::Flip(|c| &mut c.dance));
         toggle!("Move the icons with it", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons));
         toggle!("Take colors from the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));

@@ -40,6 +40,8 @@ Settings and Run.
 
 ### On the icons
 
+Hold Ctrl and scroll on an app that plays sound to change the volume of only that app.
+
 A dot stands for each window, up to three, and a longer mark for the app you are in. Clicking that app goes to its next
 window, or puts it away if it has only one. Unread counts and download progress show on the icons of apps that put them on the taskbar, and an app's own menu entries, such as a new private
 window, are in its menu, with the files it had open last. Those are left out where Windows is set not to remember them.
@@ -75,6 +77,20 @@ Once a day, lowdock asks GitHub which version is the newest, and says so in the 
 Click **Update to lowdock** there and it gets the new version, checks that it is the file that was published, takes its
 place and starts again with your settings. It does so only when you click, and sends nothing but its own name.
 **Say when there is a newer version** in the settings (`updates` in `dock.json`) turns that off.
+
+### Lyrics
+
+**Show lyrics** in the settings (`lyrics` in `dock.json`, off to begin with) puts the words of the song above the player
+that opens on what's playing, line by line as they are sung. When you open that player, lowdock asks
+[lrclib.net](https://lrclib.net) for the title and artist of the song, once for each song, and sends nothing else. Without a
+title, an artist and a length of 30 seconds to 20 minutes it doesn't ask. The words of the last twelve songs are kept in memory
+and never written to the disk.
+
+### Colours
+
+Every set of colours has a second accent (`accent2` in `colors` and `colors.json`), for the light at both ends of the dock's
+edge while it dances. If you don't give one, it is a little further round the colour wheel than `accent`. While music plays that
+light has the colours of its cover; **Take colors from the music** gives those to all of the dock.
 
 ### Websites and Windows' settings
 
