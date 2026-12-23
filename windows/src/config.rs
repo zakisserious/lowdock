@@ -33,6 +33,9 @@ pub struct Config {
     pub media: bool,
     /// Bars that move with the sound, in the preview of what plays it
     pub visualizer: bool,
+    /// The dock's edge moves with the music, and the icons with it
+    pub dance: bool,
+    pub dance_icons: bool,
     /// Takes the colours of what's playing from its cover
     pub music_colors: bool,
     /// USB sticks and the like, while they are in
@@ -92,6 +95,8 @@ impl Default for Config {
             search_files: true,
             media: true,
             visualizer: true,
+            dance: false,
+            dance_icons: true,
             music_colors: false,
             drives: true,
             sounds: true,

@@ -1,7 +1,7 @@
 //! Drawing the dock, its popups and its settings, and noting what each spot does when clicked.
 
 use crate::{
-    canvas::{Canvas, Colour, Picture, Rect, both},
+    canvas::{Canvas, Colour, Picture, Rect, Wave, both},
     config::{self, PRESETS, Theme},
     desktop::Window,
     dock::{Dock, Item, Kind, Popup, present},
@@ -129,6 +129,10 @@ impl Dock {
     /// Glass, or a plain panel, in window coordinates
     /// Bending what is behind is most of the work of drawing, and what comes out seldom changes, so it is kept
     pub fn slab(&self, c: &mut Canvas, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32) {
+        self.slab_as(r, radius, tint, amount, solid, |look, (x, y)| c.lay(look, x, y));
+    }
+
+    fn slab_as(&self, r: Rect, radius: f32, tint: Colour, amount: f32, solid: f32, lay: impl FnOnce(&Picture, (i32, i32))) {
         let glass = self.config.glass && self.behind.is_some();
         let key = [r.x, r.y, r.w, r.h, radius, tint.0, tint.1, tint.2, amount, solid, self.scale, glass as u8 as f32];
         let mut kept = self.kept.borrow_mut();
@@ -142,7 +146,7 @@ impl Dock {
         }
         if let Some(k) = kept.iter_mut().find(|k| k.key == key) {
             k.used = true;
-            c.lay(&k.look, k.at.0, k.at.1);
+            lay(&k.look, k.at);
         }
     }
 
@@ -263,7 +267,13 @@ impl Dock {
         let solid = if glass { 0.8 } else { self.config.alpha() };
         let r = self.to_window(pill);
         self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
-        self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
+        if self.dance.amount > 0.0 {
+            let glow = t.accent.alpha(self.dance.amount * (0.3 + 0.7 * self.dance.glow));
+            let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, scale: s };
+            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
+        } else {
+            self.slab(c, r, 22.0, t.surface, self.config.alpha(), solid);
+        }
 
         self.hits.clear();
         for (i, item) in self.items.clone().iter().enumerate() {
@@ -279,7 +289,7 @@ impl Dock {
             let ink = self.words.within(&name, 13.0 * s, 400, 420.0 * s);
             let (lw, lh) = (ink.w as f32 + 24.0 * s, 30.0 * s);
             let (fw, fh) = if self.sideways() { (lh, lw) } else { (lw, lh) };
-            let r = self.to_window(Rect::new(g.left + g.centres[i] - fw / 2.0, foot - icon * g.scales[i] - fh - 10.0 * s, fw, fh));
+            let r = self.to_window(Rect::new(g.left + g.centres[i] - fw / 2.0, foot - icon * g.scales[i] - self.ride(&g, i) - fh - 10.0 * s, fw, fh));
             let r = Rect::new(r.x.clamp(0.0, (c.w as f32 - r.w).max(0.0)), r.y, r.w, r.h);
             self.tip(c, r, &ink, &t);
         }
@@ -302,7 +312,7 @@ impl Dock {
             return;
         }
         let size = icon * g.scales[i];
-        let bounce = self.bounce(item) * s;
+        let bounce = self.bounce(item) * s + self.ride(g, i);
         let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size - bounce, size, size));
         let active = item.windows.iter().any(|w| w.handle == self.front);
         // A tile behind the app in use, and behind what the pointer is on where that doesn't grow
@@ -791,6 +801,8 @@ impl Dock {
         toggle!("Find files when I search", cf.search_files, true, Do::Flip(|c| &mut c.search_files));
         toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
         toggle!("Move bars with the sound in previews", cf.visualizer, true, Do::Flip(|c| &mut c.visualizer));
+        toggle!("Move the dock's edge with the music", cf.dance, true, Do::Flip(|c| &mut c.dance));
+        toggle!("Move the icons with it", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons));
         toggle!("Take colors from the music", cf.music_colors, true, Do::Flip(|c| &mut c.music_colors));
         toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));

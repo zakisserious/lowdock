@@ -78,7 +78,6 @@ PanelWindow {
     function shoot(): void {
         if (!config.glass)
             return;
-        pictured = liveWindows;
         shooting = true;
         shot.source = null;
         shotDelay.restart();
@@ -89,7 +88,10 @@ PanelWindow {
         id: shotDelay
 
         interval: root.desk.name === "plasma" ? 200 : 35 // let the empty window reach the screen first
-        onTriggered: shot.source = win.screen
+        onTriggered: {
+            win.pictured = win.behind(root.desk.placedOn(win.screen) ?? []);
+            shot.source = win.screen;
+        }
     }
 
     Timer {
@@ -182,15 +184,26 @@ PanelWindow {
 
     // Windows behind the glass, drawn live through it
     readonly property var placed: glass && win.out && visible ? root.desk.placedOn(screen) ?? [] : []
-    readonly property var liveWindows: {
+    readonly property var liveWindows: behind(placed).map(p => p.window)
+
+    function behind(all: var): var {
         const a = glassArea;
-        return placed.filter(p => p.window && p.known && p.x < a.x + a.width && p.x + p.width > a.x && p.y < a.y + a.height && p.y + p.height > a.y).map(p => p.window);
+        return all.filter(p => p.window && p.known && p.x < a.x + a.width && p.x + p.width > a.x && p.y < a.y + a.height && p.y + p.height > a.y);
     }
 
-    // A window in the still picture that has since gone would haunt the glass of a dock that stays out
+    // A window in the still picture that has since gone, or moved off a part of it, would haunt the glass
+    // of a dock that stays out
     property var pictured: []
 
-    onLiveWindowsChanged: if (!config.autoHide && win.out && pictured.some(w => !liveWindows.includes(w))) hauntTimer.restart()
+    onPlacedChanged: {
+        if (!glass || shooting || !win.out)
+            return;
+        if (pictured.some(was => {
+            const now = placed.find(p => p.window === was.window);
+            return !now || now.x > was.x || now.y > was.y || now.x + now.width < was.x + was.width || now.y + now.height < was.y + was.height;
+        }))
+            hauntTimer.restart();
+    }
 
     Timer {
         id: hauntTimer
@@ -669,6 +682,23 @@ PanelWindow {
         return { centres, scales, width: Math.max(x, rowWidth), left: rowLeft + cursor - anchor };
     }
 
+    // With the music, its upper edge moves and the icons ride on that. They are found by where they
+    // are along the dock, so they are as easy to hit. A smooth wave over 16 places; edge.frag and glass.frag draw the same.
+    property real dancing: root.beat.active && win.out ? 1 : 0
+    readonly property real leap: icon * 0.8
+    readonly property var wave: root.beat.levels.map(v => v * leap * dancing)
+
+    function waveAt(part: real): real {
+        const at = part * 17 - 1;
+        let sum = 0;
+        for (let i = Math.max(0, Math.floor(at) - 1); i <= Math.min(wave.length - 1, Math.floor(at) + 2); i++) {
+            const t = Math.abs(at - i);
+            sum += wave[i] * (t < 1 ? 2 / 3 - t * t + t * t * t / 2 : t < 2 ? (2 - t) ** 3 / 6 : 0);
+        }
+        return sum;
+    }
+
+    Behavior on dancing { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
     Behavior on mag { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     Behavior on slide { NumberAnimation { duration: 260; easing.type: win.out ? Easing.OutCubic : Easing.InCubic } }
 
@@ -933,10 +963,33 @@ PanelWindow {
                 y: parent.height - win.margin - height
                 width: win.geometry.width + win.pad * 2
                 height: win.pillHeight
+                readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
+                readonly property color line: Qt.alpha(theme.text, 0.13)
+                readonly property matrix4x4 waves: Qt.matrix4x4(...win.wave.map((_, i) => win.wave[i % 4 * 4 + (i >> 2)])) // by columns
+                readonly property color glow: Qt.alpha(theme.accent, win.dancing * (0.3 + 0.7 * win.root.beat.glow))
+
                 radius: 22
-                color: win.glass ? "transparent" : Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
-                border.width: win.glass ? 0 : 1
-                border.color: Qt.alpha(theme.text, 0.13)
+                color: win.glass || ripple.visible ? "transparent" : fill
+                border.width: win.glass || ripple.visible ? 0 : 1
+                border.color: line
+
+                ShaderEffect {
+                    id: ripple
+
+                    readonly property real radius: pill.radius
+                    readonly property real above: win.leap * 1.25 + 10
+                    readonly property size size: Qt.size(width, height)
+                    readonly property color fill: pill.fill
+                    readonly property color line: pill.line
+                    readonly property matrix4x4 waves: pill.waves
+                    readonly property color glow: pill.glow
+
+                    visible: !win.glass && win.dancing > 0
+                    y: -above
+                    width: parent.width
+                    height: parent.height + above
+                    fragmentShader: Qt.resolvedUrl("edge.frag.qsb")
+                }
 
                 Glass {
                     visible: win.glass
@@ -945,6 +998,9 @@ PanelWindow {
                     watch: [pill.x, pill.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
                     tint: theme.surface
                     tintAmount: config.opacity ?? 0.3
+                    above: win.dancing > 0 ? win.leap * 1.25 : 0
+                    waves: pill.waves
+                    glow: pill.glow
                 }
             }
 
@@ -971,6 +1027,15 @@ PanelWindow {
                     readonly property var badge: root.badges[modelData] ?? null
                     readonly property bool dragged: !win.dragOut && win.dragId !== "" && win.dragId === modelData
                     property real bounce: 0
+                    // On the wave it rides up, and leans as that does
+                    readonly property bool riding: win.dancing > 0 && config.danceIcons && !separator && !dragged
+                    readonly property real part: (x - pill.x) / pill.width
+                    property real loose: win.hot === index && (win.popupOpen || win.previewId !== "") ? 0 : 1 // not up behind its own menu
+
+                    Behavior on loose { NumberAnimation { duration: 160 } }
+
+                    readonly property real lean: riding ? Math.atan((win.waveAt(part - 0.02) - win.waveAt(part + 0.02)) / (pill.width * 0.04)) * 40 : 0
+                    readonly property real up: bounce + (riding ? win.waveAt(part) * 0.85 * loose : 0)
 
                     x: dragged ? win.rowLeft + Math.max(0, Math.min(win.rowWidth, win.cursor)) : win.geometry.left + (win.geometry.centres[index] ?? 0)
                     y: pill.y + pill.height - (dragged ? 24 : 14)
@@ -996,7 +1061,7 @@ PanelWindow {
 
                         visible: !slot.separator && !slot.dragged && (under || inUse)
                         x: -width / 2
-                        y: -slot.size - 4 - slot.bounce
+                        y: -slot.size - 4 - slot.up
                         width: slot.size + 8
                         height: slot.size + 8
                         radius: 10 + slot.size * 0.06
@@ -1009,7 +1074,7 @@ PanelWindow {
                     Rectangle {
                         visible: win.keys && win.hot === slot.index
                         x: -width / 2
-                        y: -slot.size - 6 - slot.bounce
+                        y: -slot.size - 6 - slot.up
                         width: slot.size + 12
                         height: slot.size + 12
                         radius: 12 + slot.size * 0.12
@@ -1032,9 +1097,10 @@ PanelWindow {
 
                         visible: !slot.separator && !(slot.media && root.player?.trackArtUrl)
                         x: -width / 2
-                        y: -height - slot.bounce
+                        y: -height - slot.up
                         width: slot.size
                         height: slot.size
+                        rotation: slot.lean
                         transform: [ // upright on a dock turned onto its side
                             Scale { origin.x: iconImage.width / 2; origin.y: iconImage.height / 2; yScale: win.flipped ? -1 : 1 },
                             Rotation { origin.x: iconImage.width / 2; origin.y: iconImage.height / 2; angle: -win.turn }
@@ -1078,9 +1144,10 @@ PanelWindow {
                         id: iconSquare
 
                         x: -slot.size / 2
-                        y: -slot.size - slot.bounce
+                        y: -slot.size - slot.up
                         width: slot.size
                         height: slot.size
+                        rotation: slot.lean
                         transform: [
                             Scale { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; yScale: win.flipped ? -1 : 1 },
                             Rotation { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; angle: -win.turn }
@@ -1185,7 +1252,7 @@ PanelWindow {
 
                 visible: appId !== "" && !popup.visible && !win.dragId && !win.aboveShooting
                 x: win.geometry.left + (win.geometry.centres[win.hot] ?? 0) - width / 2
-                y: pill.y + pill.height - 14 - win.icon * (win.geometry.scales[win.hot] ?? 1) - height - 10
+                y: pill.y + pill.height - 14 - win.icon * (win.geometry.scales[win.hot] ?? 1) - height - 10 - (win.dancing > 0 && config.danceIcons ? win.waveAt((x + width / 2 - pill.x) / pill.width) * 0.85 : 0)
                 // On a turned dock the background is laid out turned too, and the name turned back upright
                 width: win.sideways ? 30 : labelText.implicitWidth + 24
                 height: win.sideways ? labelText.implicitWidth + 24 : 30

@@ -20,6 +20,7 @@ Scope {
     property var screens: []
     property string focused: ""
     property string desktop: ""
+    property bool bare: false // showing the desktop, with every window out of sight but not minimized
     property var stack: []
 
     signal pictured(id: string, path: string, width: int, height: int)
@@ -46,7 +47,7 @@ Scope {
         const s = screenOf(screen);
         if (!s)
             return null;
-        return windows.filter(w => !w.minimized && (!w.desktops.length || w.desktops.includes(desktop))).map(w => ({
+        return bare ? [] : windows.filter(w => !w.minimized && (!w.desktops.length || w.desktops.includes(desktop))).map(w => ({
                     window: w,
                     appId: w.appId,
                     known: true,
@@ -146,6 +147,7 @@ Scope {
         } else if (d.windows) {
             desktop = d.desktop;
             stack = d.stack;
+            bare = d.bare ?? false;
             // The same window keeps the same object, in the order they were opened
             const kept = windows.filter(w => d.windows.some(n => n.id === w.wid));
             const gone = windows.filter(w => !kept.includes(w));

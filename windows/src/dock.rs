@@ -295,6 +295,9 @@ pub struct Dock {
     pub bars: [f32; crate::wave::BARS],
     /// Where the bars are, and what is behind them
     pub bars_at: Option<(Rect, (usize, usize, Picture), Colour)>,
+    pub dance: crate::dance::Dance,
+    /// All that plays, while it dances
+    music: Option<crate::wave::Wave>,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -603,6 +606,45 @@ impl Dock {
             return wave(t, 0.45, 26.0);
         }
         0.0
+    }
+
+    /// How high the edge gets when it dances
+    pub fn leap(&self) -> f32 {
+        self.icon() * 0.8
+    }
+
+    /// How far that lifts an icon
+    pub fn ride(&self, g: &Geometry, i: usize) -> f32 {
+        // Not up behind its own menu
+        if self.dance.amount <= 0.0 || !self.config.dance_icons || self.popup_open() && self.hot() == Some(i) {
+            return 0.0;
+        }
+        self.dance.at((g.centres[i] + self.pad()) / (g.width + self.pad() * 2.0)) * self.leap() * 0.85
+    }
+
+    /// Listens while something plays and the dock is in sight. Without that it settles.
+    fn follow_music(&mut self, step: f32) {
+        let on = self.config.dance && (self.open || self.mirrors.iter().any(|m| m.shown)) && self.playing().is_some_and(|p| p.playing);
+        if on != self.music.is_some() {
+            if on && self.dance.amount <= 0.0 {
+                self.dance = Default::default();
+            }
+            self.music = on.then(|| crate::wave::Wave::of(None));
+        }
+        if !on && self.dance.amount <= 0.0 {
+            return;
+        }
+        let to = on as u8 as f32;
+        self.dance.amount += (to - self.dance.amount) * (1.0 - (-10.0 * step).exp());
+        if (to - self.dance.amount).abs() < 0.004 {
+            self.dance.amount = to;
+        }
+        let now = self.music.as_ref().map_or([0.0; crate::wave::BARS], |w| *w.now.lock().unwrap());
+        self.dance.hear(&now);
+        self.dance.go(step.max(0.001));
+        // Also the last time, to draw it flat
+        self.dirty |= self.slide > 0.0;
+        self.dance_mirrors();
     }
 
     pub fn playing(&self) -> Option<Playing> {
@@ -1460,6 +1502,7 @@ impl Dock {
             self.focused |= now;
         }
 
+        self.follow_music(step);
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
         let (mag, slide) = (toward(self.mag, on as u8 as f32, 18.0), toward(self.slide, self.open as u8 as f32, 14.0));
@@ -1538,7 +1581,7 @@ impl Dock {
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
         let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open;
         // Nothing to follow closely while it only sits there
-        let next = if !still || busy || self.dirty || self.panel.is_some() { 15 } else { 50 };
+        let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() { 15 } else { 50 };
         unsafe {
             SetTimer(Some(self.hwnd), TICK, next, None);
         }
@@ -1552,7 +1595,9 @@ impl Dock {
     /// A thin line of the screen that the dock doesn't cover, beside what its glass shows
     fn strip(&self) -> Rect {
         let r = self.resting();
-        let r = self.to_window(Rect::new(r.x, r.y - 26.0 * self.scale, r.w, 2.0));
+        // Clear of where it dances, or it would see itself
+        let over = 26.0 * self.scale + if self.config.dance { self.leap() * crate::dance::MOST } else { 0.0 };
+        let r = self.to_window(Rect::new(r.x, r.y - over, r.w, 2.0));
         Rect::new((r.x + self.at.x as f32).floor(), (r.y + self.at.y as f32).floor(), r.w.max(2.0).floor(), r.h.max(2.0).floor())
     }
 
@@ -3094,6 +3139,8 @@ pub fn run() -> Result<()> {
             wave: None,
             bars: Default::default(),
             bars_at: None,
+            dance: Default::default(),
+            music: None,
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),

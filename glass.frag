@@ -23,6 +23,9 @@ layout(std140, binding = 0) uniform buf {
     vec2 axisY;       // its side, with names and menus turned back upright
     vec2 area;        // the picture's size
     vec4 tint;
+    float above;      // more room over the slab, for the wave
+    mat4 waves;       // how high the upper edge is at 16 places from left to right, while the dock dances
+    vec4 glow;        // light along that edge, its alpha how much
 };
 
 layout(binding = 1) uniform sampler2D backdrop;
@@ -38,16 +41,39 @@ vec3 behind(vec2 at, float spread)
     return sum / 18.0;
 }
 
+// How high the wave is and how steep, from four of its places. They are smoothed over, not passed through.
+vec2 part(vec4 high, vec4 t)
+{
+    vec4 a = min(abs(t), 2.0);
+    vec4 near = 2.0 / 3.0 - a * a + a * a * a * 0.5;
+    vec4 rest = 2.0 - a;
+    vec4 inner = step(a, vec4(1.0));
+    vec4 steep = mix(-0.5 * rest * rest, a * (1.5 * a - 2.0), inner) * sign(t);
+    return vec2(dot(high, mix(rest * rest * rest / 6.0, near, inner)), dot(high, steep));
+}
+
 void main()
 {
-    vec2 p = qt_TexCoord0 * size - size * 0.5;
-    vec2 halfSize = size * 0.5 - margin;
+    vec2 halfSize = vec2(size.x, size.y - above) * 0.5 - margin;
+    vec2 p = qt_TexCoord0 * size - vec2(size.x, size.y + above) * 0.5;
     float r = min(radius, min(halfSize.x, halfSize.y));
+
+    // The upper half is stretched to reach the wave
+    float along = (p.x / halfSize.x + 1.0) * 8.5;
+    vec2 wave = part(waves[0], along - vec4(1.0, 2.0, 3.0, 4.0)) + part(waves[1], along - vec4(5.0, 6.0, 7.0, 8.0))
+        + part(waves[2], along - vec4(9.0, 10.0, 11.0, 12.0)) + part(waves[3], along - vec4(13.0, 14.0, 15.0, 16.0));
+    float high = wave.x;
+    float steep = wave.y * 17.0 / (2.0 * halfSize.x);
+    float squeeze = p.y < 0.0 ? halfSize.y / (halfSize.y + high) : 1.0;
+    p.y *= squeeze;
 
     vec2 q = abs(p) - halfSize + r;
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; // below 0 inside
     vec2 n = q.x > 0.0 && q.y > 0.0 ? normalize(q) : q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    float up = p.y < 0.0 ? n.y : 0.0;
+    d /= mix(1.0, squeeze * sqrt(1.0 + steep * steep), up); // pixels again
     n *= vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    n = normalize(n - vec2(steep * up, 0.0));
 
     // Profile of the curved rim: 0 where it meets the flat middle, 1 at the very edge
     float t = clamp(1.0 + d / bezel, 0.0, 1.0);
@@ -72,8 +98,12 @@ void main()
     colour += t * t * t * 0.07;
     colour += 0.05 * smoothstep(0.1, -1.0, p.y / halfSize.y);
 
+    float crest = glow.a * up * (0.35 + 0.65 * clamp(high / max(above, 1.0) * 1.6, 0.0, 1.0));
+    colour = mix(colour, glow.rgb, crest * (0.38 * exp(min(d, 0.0) / 8.0) + 0.4 * exp(min(d, 0.0) / 1.3)));
+
     float inside = smoothstep(0.6, -0.6, d);
     float far = max(d - 1.0, 0.0) / max(margin, 1.0);
     float shadow = 0.30 * pow(max(0.0, 1.0 - far), 3.0) * (1.0 - inside);
-    fragColor = vec4(clamp(colour, 0.0, 1.0) * inside, inside + shadow) * qt_Opacity;
+    float halo = crest * (1.0 - inside) * 0.42 * exp(-max(d, 0.0) / 3.0);
+    fragColor = vec4(clamp(colour, 0.0, 1.0) * inside + glow.rgb * halo, inside + max(shadow, halo)) * qt_Opacity;
 }

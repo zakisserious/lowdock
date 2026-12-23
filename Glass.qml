@@ -13,6 +13,11 @@ ShaderEffect {
     property color tint
     property real tintAmount: 0.3
 
+    // A dock that dances: how high its upper edge is at 16 places, room for that, and light on it
+    property real above: 0
+    property matrix4x4 waves: Qt.matrix4x4(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    property color glow: "transparent"
+
     readonly property real margin: 22
     readonly property real bezel: Math.min(18, Math.min(parent.width, parent.height) * 0.42)
     readonly property real bend: bezel * 1.9
@@ -37,8 +42,8 @@ ShaderEffect {
     readonly property point axisY: placed.y
 
     x: -margin
-    y: -margin
+    y: -margin - above
     width: parent.width + margin * 2
-    height: parent.height + margin * 2
+    height: parent.height + margin * 2 + above
     fragmentShader: Qt.resolvedUrl("glass.frag.qsb")
 }

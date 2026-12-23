@@ -409,6 +409,10 @@ ShellRoot {
         active: (config.sounds || config.visualizer && win.previewId !== "") && root.shown
     }
 
+    readonly property Beat beat: Beat {
+        active: config.dance && root.shown && (root.player?.isPlaying ?? false)
+    }
+
     // The one playing, or else the one that last was
     property var lastPlayer: null
     readonly property var player: {
@@ -1553,6 +1557,8 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders
             property bool visualizer: true // bars that move with the sound, in the preview of what plays it
+            property bool dance: false // the dock's upper edge moves with the music
+            property bool danceIcons: true // ...and the icons with it
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
             property bool clock: false // the time and the system tray, for a desktop without a bar

@@ -2,7 +2,8 @@
 // programs that ask for them in their desktop file. See lowdock-kwin.desktop.
 //
 // Prints JSON lines:
-//   {"windows": [...], "stack": [ids, bottom first], "desktops": [...], "desktop": id}
+//   {"windows": [...], "stack": [ids, bottom first], "desktops": [...], "desktop": id, "bare": whether
+//    the desktop is shown instead of them}
 //   {"screens": [...], "focused": name}
 //   {"shot": id, "path": file, "width": w, "height": h}, or without a path if it couldn't be taken
 // Reads commands, one a line:
@@ -55,6 +56,7 @@ static char *stack; // ids, separated by ";"
 static struct org_kde_plasma_window_management *manager;
 static struct org_kde_plasma_virtual_desktop_management *desktop_manager;
 static bool changed;
+static bool bare; // the desktop is shown instead of the windows, which aren't minimized
 static pthread_mutex_t printing = PTHREAD_MUTEX_INITIALIZER;
 
 static void *must(void *p)
@@ -136,7 +138,7 @@ static void report(void)
     }
     printf("],\"desktop\":");
     print_string(current_desktop);
-    putchar('}');
+    printf(",\"bare\":%s}", bare ? "true" : "false");
     end_line();
     pthread_mutex_unlock(&printing);
 }
@@ -304,12 +306,17 @@ static void on_stack_ids(void *data, struct org_kde_plasma_window_management *m,
     changed = true;
 }
 
-static void skip_show_desktop(void *data, struct org_kde_plasma_window_management *m, uint32_t s) { }
+static void on_show_desktop(void *data, struct org_kde_plasma_window_management *m, uint32_t s)
+{
+    bare = s == ORG_KDE_PLASMA_WINDOW_MANAGEMENT_SHOW_DESKTOP_ENABLED;
+    changed = true;
+}
+
 static void skip_window(void *data, struct org_kde_plasma_window_management *m, uint32_t id) { }
 static void skip_stack(void *data, struct org_kde_plasma_window_management *m, struct wl_array *ids) { }
 
 static const struct org_kde_plasma_window_management_listener manager_events = {
-    .show_desktop_changed = skip_show_desktop,
+    .show_desktop_changed = on_show_desktop,
     .window = skip_window,
     .stacking_order_changed = skip_stack,
     .stacking_order_uuid_changed = on_stack_ids,

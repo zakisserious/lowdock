@@ -225,6 +225,19 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Move the dock's edge with the music"
+                    on: panel.config.dance
+                    onToggled: panel.shell.set("dance", !on)
+                }
+
+                Toggle {
+                    enabled: panel.config.dance
+                    label: "Move the icons with it"
+                    on: panel.config.danceIcons
+                    onToggled: panel.shell.set("danceIcons", !on)
+                }
+
+                Toggle {
                     label: "Take colors from the music"
                     on: panel.config.musicColors
                     onToggled: panel.shell.set("musicColors", !on)

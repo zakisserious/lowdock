@@ -32,6 +32,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
   calendar, or the network, sound or battery for quick settings.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
+- **A dock that dances.** Switch it on in the settings, and its upper edge moves with the music. So do the icons, if you like.
 - **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
   next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
@@ -209,6 +210,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `searchFiles` | Find files when searching: in Desktop, Documents, Downloads, Pictures, Music and Videos, by name |
 | `media` | Show what's playing |
 | `visualizer` | Move bars with the sound in previews |
+| `dance` | Move the dock's upper edge with the music. Off to begin with. Follows the notes if you have `cava` |
+| `danceIcons` | Move the icons with it, if `dance` is on |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |

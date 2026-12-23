@@ -10,6 +10,7 @@ use crate::{
     status::Status,
 };
 use std::{
+    cell::RefCell,
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -32,6 +33,8 @@ pub struct Mirror {
     size: (f32, f32),
     sheet: Option<Sheet>,
     shown_at: Option<POINT>,
+    /// Its empty dock as last drawn
+    kept: RefCell<Vec<crate::view::Layer>>,
     behind: Option<(Picture, Picture, (f32, f32))>,
     items: Vec<Item>,
     icons: HashMap<String, Option<Rc<Picture>>>,
@@ -40,7 +43,7 @@ pub struct Mirror {
     restless: u32,
 
     pub room: Room,
-    shown: bool,
+    pub shown: bool,
     /// What it was drawn with
     key: u64,
     looked: Instant,
@@ -104,6 +107,7 @@ impl Dock {
             std::mem::swap(&mut d.size, &mut m.size);
             std::mem::swap(&mut d.sheet, &mut m.sheet);
             std::mem::swap(&mut d.shown_at, &mut m.shown_at);
+            std::mem::swap(&mut d.kept, &mut m.kept);
             std::mem::swap(&mut d.behind, &mut m.behind);
             std::mem::swap(&mut d.items, &mut m.items);
             std::mem::swap(&mut d.status, &mut m.status);
@@ -113,7 +117,7 @@ impl Dock {
         m.status.same_as(&self.status);
         swap(self, m);
         let popup = std::mem::replace(&mut self.popup, Popup::None);
-        let (rect, hits, kept, query) = (self.popup_rect.take(), std::mem::take(&mut self.hits), std::mem::take(&mut self.kept), std::mem::take(&mut self.query));
+        let (rect, hits, bars_at, query) = (self.popup_rect.take(), std::mem::take(&mut self.hits), self.bars_at.take(), std::mem::take(&mut self.query));
         let (drag, press, launching) = (self.drag.take(), self.press.take(), self.launching.take());
         let was = (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new);
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer) = (false, false, false, false, true, 1.0, 0.0, (-1.0, -1.0));
@@ -121,7 +125,7 @@ impl Dock {
         f(self);
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new) = was;
         (self.drag, self.press, self.launching) = (drag, press, launching);
-        (self.popup_rect, self.hits, self.kept, self.query) = (rect, hits, kept, query);
+        (self.popup_rect, self.hits, self.bars_at, self.query) = (rect, hits, bars_at, query);
         self.popup = popup;
         swap(self, m);
     }
@@ -163,6 +167,7 @@ impl Dock {
                 size: (0.0, 0.0),
                 sheet: None,
                 shown_at: None,
+                kept: Default::default(),
                 behind: None,
                 items: Vec::new(),
                 icons: HashMap::new(),
@@ -231,6 +236,21 @@ impl Dock {
         self.mirrors = all;
     }
 
+    /// How deep the window of a mirror is: the dock with its shadow, and room to dance
+    fn mirror_deep(&self) -> i32 {
+        let icon = self.config.icon_size * self.scale;
+        (icon + 70.0 * self.scale + if self.config.dance { icon * 0.8 * crate::dance::MOST } else { 0.0 }) as i32
+    }
+
+    /// Only the dock itself, as the rest is as it was
+    pub fn dance_mirrors(&mut self) {
+        let mut all = std::mem::take(&mut self.mirrors);
+        for m in all.iter_mut().filter(|m| m.shown && m.sheet.is_some()) {
+            self.stage(m, |d| d.draw());
+        }
+        self.mirrors = all;
+    }
+
     fn put_away(&self, m: &mut Mirror) {
         if std::mem::take(&mut m.shown) {
             m.status.shown = false;
@@ -250,8 +270,8 @@ impl Dock {
         m.work = m.room.without(s.1, s.0, &self.config.position);
         let mut zones = [Rect::new(0.0, 0.0, 0.0, 0.0); 2];
         self.stage(m, |d| {
-            let deep = (d.config.icon_size * d.scale + 70.0 * d.scale) as i32;
-            let (at, w, h) = d.window_in(d.work, d.scale, Some(deep));
+            d.kept.take();
+            let (at, w, h) = d.window_in(d.work, d.scale, Some(d.mirror_deep()));
             d.at = at;
             d.size = (w as f32, h as f32);
             if d.sheet.as_ref().is_none_or(|k| (k.w, k.h) != (w as usize, h as usize)) {
@@ -304,7 +324,7 @@ impl Dock {
             && self.open
             && self.rests_on(s)
         {
-            let (at, _, _) = self.window_in(self.work, self.scale, Some((self.config.icon_size * self.scale + 70.0 * self.scale) as i32));
+            let (at, _, _) = self.window_in(self.work, self.scale, Some(self.mirror_deep()));
             if self.behind.is_some() {
                 m.behind = moved(self.behind.take(), self.at, at);
             }

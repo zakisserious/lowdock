@@ -7,6 +7,7 @@ mod apps;
 #[cfg(windows)]
 mod aside;
 mod canvas;
+mod dance;
 #[cfg(windows)]
 mod config;
 #[cfg(windows)]

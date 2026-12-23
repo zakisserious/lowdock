@@ -264,6 +264,18 @@ pub struct Canvas<'a> {
     pub used: [usize; 4],
 }
 
+/// The edge of a dock that dances
+pub struct Wave<'a> {
+    /// Which edge of the screen the dock is at
+    pub position: &'a str,
+    /// How high it is at a part of the way along, in pixels, and the highest it can be
+    pub high: &'a dyn Fn(f32) -> f32,
+    pub most: f32,
+    /// Its light, of which the alpha is how much
+    pub glow: Colour,
+    pub scale: f32,
+}
+
 pub const UNUSED: [usize; 4] = [usize::MAX, usize::MAX, 0, 0];
 
 /// What holds both
@@ -430,6 +442,46 @@ impl<'a> Canvas<'a> {
                         let k = 255 - a as u32;
                         (0..4).for_each(|i| t[i] = (f[i] as u32 + (t[i] as u32 * k + 127) / 255).min(255) as u8);
                     }
+                }
+            }
+        }
+    }
+
+    /// As `lay`, for a picture of the slab `r`, but with the half of that away from the edge of the screen
+    /// stretched so that it reaches a wave, and light along it
+    pub fn lay_wave(&mut self, p: &Picture, left: i32, top: i32, r: Rect, radius: f32, wave: &Wave) {
+        let (l, t, w, h) = (left as f32, top as f32, p.w as f32, p.h as f32);
+        let most = wave.most.ceil();
+        // Which way the wave is
+        let side = match wave.position {
+            "left" => 0,
+            "right" => 1,
+            _ => 2,
+        };
+        let all = [Rect::new(l, t, w + most, h), Rect::new(l - most, t, w + most, h), Rect::new(l, t - most, w, h + most)][side];
+        let (x0, y0, x1, y1) = self.area(&all);
+        let (from, to, start, long, half) = if side == 2 { (x0, x1, r.x, r.w, r.h / 2.0) } else { (y0, y1, r.y, r.h, r.w / 2.0) };
+        let high: Vec<f32> = (from..to).map(|i| (wave.high)((i as f32 + 0.5 - start) / long).clamp(-half / 2.0, wave.most)).collect();
+        let s = wave.scale;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let up = high[if side == 2 { x } else { y } - from];
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                // How deep in the slab it is, and what of the picture is there
+                let d = [r.x + r.w - fx, fx - r.x, fy - r.y][side];
+                let e = if d < -up { d + up } else if d < half { half - (half - d) * half / (half + up) } else { d };
+                let (u, v) = [(r.x + r.w - e, fy), (r.x + e, fy), (fx, r.y + e)][side];
+                let mut c = p.between(u - l - 0.5, v - t - 0.5);
+                if wave.glow.3 > 0.0 && e < half {
+                    let (d, nx, ny) = edge(&r, radius, u, v);
+                    let out = [nx, -nx, -ny][side].max(0.0);
+                    let near = if d < 0.0 { 0.42 * (d / (7.0 * s)).exp() + 0.5 * (d / (1.3 * s)).exp() } else { 0.42 * (-d / (3.0 * s)).exp() * smooth(9.0, 4.0, d / s) };
+                    let light = wave.glow.3 * out * near * (0.35 + 0.65 * (up / wave.most.max(1.0) * 1.6).clamp(0.0, 1.0));
+                    let g = [wave.glow.2, wave.glow.1, wave.glow.0, 1.0];
+                    c = std::array::from_fn(|i| c[i] * (1.0 - light) + g[i] * 255.0 * light);
+                }
+                if c[3] >= 0.5 {
+                    self.over(x, y, c);
                 }
             }
         }
@@ -739,6 +791,35 @@ mod tests {
         let t = std::time::Instant::now();
         (0..20).for_each(|_| c.lay(&layer, 478, 38));
         println!("glass: {one:?}, again: {:?}", t.elapsed() / 20);
+    }
+
+    #[test]
+    fn a_wave_raises_only_its_own_side() {
+        for (position, r) in [("bottom", Rect::new(60.0, 60.0, 120.0, 40.0)), ("left", Rect::new(20.0, 60.0, 40.0, 120.0)), ("right", Rect::new(140.0, 60.0, 40.0, 120.0))] {
+            let mut look = vec![[0u8; 4]; 200 * 200];
+            Canvas::new(200, 200, &mut look, UNUSED).round(r, 12.0, Colour::hex(0xffffff));
+            let look = Picture { w: 200, h: 200, px: look };
+            let draw = |high: &dyn Fn(f32) -> f32, glow: f32| {
+                let mut px = vec![[0u8; 4]; 240 * 240];
+                let wave = Wave { position, high, most: 30.0, glow: Colour(1.0, 1.0, 1.0, glow), scale: 1.0 };
+                Canvas::new(240, 240, &mut px, UNUSED).lay_wave(&look, 20, 20, Rect::new(r.x + 20.0, r.y + 20.0, r.w, r.h), 12.0, &wave);
+                px
+            };
+            let flat = draw(&|_| 0.0, 0.0);
+            assert!((0..200 * 200).all(|i| flat[(i / 200 + 20) * 240 + i % 200 + 20][3].abs_diff(look.px[i][3]) <= 1), "{position}");
+            let high = draw(&|part| if (0.3..0.7).contains(&part) { 20.0 } else { 0.0 }, 0.0);
+            // From the middle of the slab: outwards, towards the edge of the screen, and along it
+            let (mx, my) = ((r.x + r.w / 2.0) as i32 + 20, (r.y + r.h / 2.0) as i32 + 20);
+            let (ox, oy) = match position {
+                "left" => (1, 0),
+                "right" => (-1, 0),
+                _ => (0, -1),
+            };
+            let at = |px: &[[u8; 4]], out: i32, along: i32| px[((my + oy * out + ox.abs() * along) * 240 + mx + ox * out + oy.abs() * along) as usize][3];
+            assert_eq!((at(&flat, 35, 0), at(&high, 35, 0), at(&high, 45, 0)), (0, 255, 0), "{position}");
+            assert_eq!((at(&high, 35, 45), at(&high, 15, 45), at(&high, -18, 0), at(&high, -25, 0)), (0, 255, 255, 0), "{position}");
+            assert!(at(&draw(&|_| 0.0, 1.0), 22, 0) > 0, "no light, {position}");
+        }
     }
 
     #[test]
