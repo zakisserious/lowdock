@@ -1310,7 +1310,7 @@ impl Dock {
             self.say(c, line(Some(next)), r.x + 14.0 * s, r.y + 63.0 * s, 12.0, 400, t.muted, most, Side::Left);
             c.round(Rect::new(r.x + 14.0 * s, r.y + 82.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
         }
-        self.draw_player(c, r.x + 6.0 * s, r.y + 6.0 * s + more, t, hits);
+        self.draw_player(c, r.x + 6.0 * s, r.y + 6.0 * s + more, t, hits, 0.0, true);
         if let Some(program) = program {
             let row = Rect::new(r.x + 8.0 * s, r.y + r.h - 36.0 * s, r.w - 16.0 * s, 28.0 * s);
             self.volume_row(c, row, &program, t, hits);
@@ -1338,8 +1338,9 @@ impl Dock {
         hits.push((Rect::new(at.x + 2.0 * s, at.y, 32.0 * s, at.h), Do::VolumeMute(program.to_string())));
     }
 
-    /// What plays, with all its buttons
-    pub fn draw_player(&mut self, c: &mut Canvas, x: f32, y: f32, t: &Theme, hits: &mut Hits) {
+    /// What plays, with all its buttons. `beside` is room left at the right of the title, and `bars` whether
+    /// the sound moves there too.
+    pub fn draw_player(&mut self, c: &mut Canvas, x: f32, y: f32, t: &Theme, hits: &mut Hits, beside: f32, bars: bool) {
         let s = self.scale;
         let Some(p) = self.playing() else { return };
         let art = Rect::new(x + 8.0 * s, y + 8.0 * s, 88.0 * s, 88.0 * s);
@@ -1351,9 +1352,9 @@ impl Dock {
             }
         }
         hits.push((art, Do::Player));
-        let (tx, most) = (x + 108.0 * s, 212.0 * s);
+        let (tx, most) = (x + 108.0 * s, (212.0 - beside) * s);
         self.say(c, &p.title, tx, y + 18.0 * s, 14.0, 600, t.text, most, Side::Left);
-        self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, t.muted, most, Side::Left);
+        self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, t.muted, 212.0 * s, Side::Left);
         for (k, what) in [Do::Previous, Do::Toggle, Do::Next].into_iter().enumerate() {
             let b = Rect::new(x + (100.0 + k as f32 * 36.0) * s, y + 46.0 * s, 34.0 * s, 28.0 * s);
             self.control(c, b, k, p.playing, p.can[k], t);
@@ -1361,7 +1362,7 @@ impl Dock {
                 hits.push((b, what));
             }
         }
-        if p.playing && self.config.visualizer {
+        if p.playing && bars && self.config.visualizer {
             self.wave(c, Rect::new(x + 218.0 * s, y + 45.0 * s, 100.0 * s, 21.0 * s), t);
         }
         if p.length > 0.0 {
@@ -1775,7 +1776,7 @@ fn magnifier(c: &mut Canvas, r: Rect, ink: Colour) {
     c.line((r.x + 30.5 * k, r.y + 29.5 * k), (r.x + 40.0 * k, r.y + 39.0 * k), 5.0 * k, ink);
 }
 
-fn cross(c: &mut Canvas, r: Rect, half: f32, width: f32, ink: Colour) {
+pub(crate) fn cross(c: &mut Canvas, r: Rect, half: f32, width: f32, ink: Colour) {
     let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
     c.line((x - half, y - half), (x + half, y + half), width, ink);
     c.line((x - half, y + half), (x + half, y - half), width, ink);

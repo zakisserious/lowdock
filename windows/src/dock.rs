@@ -329,7 +329,7 @@ pub struct Dock {
     /// How long the docks on other screens took this time
     spent: Duration,
     /// Every screen, as of a moment ago
-    screens: Vec<(RECT, RECT, f32)>,
+    pub screens: Vec<(RECT, RECT, f32)>,
     /// Something fills a screen: a game, or a film
     pub filled: bool,
     /// That, and there is no dock to be seen
@@ -343,6 +343,7 @@ pub struct Dock {
     pub pet: pet::Pet,
     /// When it was last looked at what the dock uses and the processor time by then, and that in words
     pub usage: (Option<(Instant, u64)>, String),
+    pub float: crate::float::Float,
     /// The icon that was clicked last, and when
     pub sprung: Option<(String, Instant)>,
     pub scale: f32,
@@ -361,6 +362,7 @@ pub struct Dock {
     capture: Option<Sheet>,
     capture_status: Option<Sheet>,
     pub words: Words,
+    pub lyrics: lyrics::Lyrics,
     pub icons: HashMap<String, Option<Rc<Picture>>>,
     pub thumbs: HashMap<String, Option<Rc<Picture>>>,
     pub raw_theme: (bool, u32),
@@ -387,7 +389,6 @@ pub struct Dock {
     start_apps: bool,
 
     media: Media,
-    lyrics: lyrics::Lyrics,
     sounds: Sounds,
     pub views: crate::thumbs::Thumbs,
     taskbar: Taskbar,
@@ -563,7 +564,7 @@ impl Dock {
         if self.sideways() { self.size.1 } else { self.size.0 }
     }
 
-    fn depth(&self) -> f32 {
+    pub fn depth(&self) -> f32 {
         if self.sideways() { self.size.0 } else { self.size.1 }
     }
 
@@ -1360,7 +1361,7 @@ impl Dock {
 
     // ---- Showing and hiding ----
 
-    fn show(&mut self) {
+    pub fn show(&mut self) {
         self.away = None;
         if !self.open {
             self.open = true;
@@ -1690,6 +1691,7 @@ impl Dock {
         self.follow_to_mirror(p);
         self.follow_panel(p);
         self.follow_status(p);
+        self.follow_float_pointer(p);
         let was = self.pointer;
         self.pointer = ((p.x - self.at.x) as f32, (p.y - self.at.y) as f32);
         let (x, y) = self.laid(self.pointer);
@@ -1719,6 +1721,24 @@ impl Dock {
                     self.dirty = true;
                 }
             }
+        }
+        // The player on the drop is dragged away to be its own window
+        if let Some((px, py)) = self.told.press {
+            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0;
+            let far = (self.pointer.0 - px).hypot(self.pointer.1 - py) > 16.0 * self.scale;
+            if !down {
+                self.told.press = None;
+            } else if far && self.told.blob.kind == crate::live::Kind::Player && !self.float.pulling
+                && let Some(r) = self.told.rect
+            {
+                self.told.press = None;
+                let body_x = self.at.x as f32 + r.x;
+                let body_y = self.at.y as f32 + r.y;
+                self.pull_float(p, (p.x as f32 - body_x, p.y as f32 - body_y));
+            }
+        }
+        if self.float.pulling && self.float.from_dock {
+            self.drag_float_to(p);
         }
 
         self.reach_edge(p);
@@ -2001,6 +2021,7 @@ impl Dock {
         self.follow_live(step);
         let sky_part = self.follow_sky(self.last_frame);
         let part = [pet_part, sky_part].into_iter().flatten().reduce(crate::canvas::both);
+        self.follow_float(step);
         self.dirty |= self.squash_now();
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
@@ -2084,7 +2105,7 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some();
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving;
         // Nothing to follow closely while it only sits there
         let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
             self.effects.between()
@@ -3310,7 +3331,7 @@ impl Dock {
         self.click_on(what);
     }
 
-    fn click_on(&mut self, what: (Rect, Do)) {
+    pub(crate) fn click_on(&mut self, what: (Rect, Do)) {
         let x = self.pointer.0;
         match what.1 {
             Do::Row(i) => self.choose_row(i),
@@ -3717,7 +3738,13 @@ impl Dock {
     fn pressed(&mut self) {
         self.handled = false;
         self.shelf_press = None;
-        if self.told.over || self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) {
+        if self.told.over {
+            if self.told.blob.kind == crate::live::Kind::Player {
+                self.told.press = Some(self.pointer);
+            }
+            return;
+        }
+        if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) {
             if matches!(self.popup, Popup::Start(_)) {
                 self.start_pressed();
             } else if self.over_popup {
@@ -3758,10 +3785,13 @@ impl Dock {
             self.handled = false;
             return;
         }
+        self.told.press = None;
         if self.resize.take().is_some() {
             self.icons.clear();
             self.place(None);
             self.changed();
+        } else if self.float.pulling {
+            self.let_go_float();
         } else if let Some(path) = self.drag.take() {
             let onto = self.drag_onto.take();
             // Only passing by, so it takes that place
@@ -4101,6 +4131,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(|d| {
                 start::listen_for_key(false);
                 d.close_settings();
+                d.float_shutdown();
                 d.tray = None;
                 // First, as it notes where the icons are
                 d.taskbar.keep(false, false);
@@ -4239,6 +4270,7 @@ pub fn run() -> Result<()> {
         RegisterClassW(&class);
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_panel), lpszClassName: w!("lowdock-settings"), ..class });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_status), lpszClassName: w!("lowdock-status"), ..class });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(crate::float::on_message), lpszClassName: w!("lowdock-float"), ..class });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(crate::mirror::on_message), lpszClassName: w!("lowdock-mirror"), ..class });
         let corner = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let status = CreateWindowExW(corner, w!("lowdock-status"), w!("lowdock clock"), WS_POPUP, 0, 0, 10, 10, None, None, Some(instance.into()), None)?;
@@ -4309,6 +4341,7 @@ pub fn run() -> Result<()> {
             sung: Default::default(),
             pet: Default::default(),
             usage: (None, "\u{2026}".into()),
+            float: Default::default(),
             sprung: None,
             scale: 1.0,
             screen: RECT::default(),

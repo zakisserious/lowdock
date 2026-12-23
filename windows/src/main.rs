@@ -35,6 +35,8 @@ mod pictures;
 #[cfg(windows)]
 mod sound;
 #[cfg(windows)]
+mod float;
+#[cfg(windows)]
 mod status;
 #[cfg(windows)]
 mod taskbar;

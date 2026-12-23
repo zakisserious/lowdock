@@ -92,6 +92,13 @@ Click **Update to lowdock** there and it gets the new version, checks that it is
 place and starts again with your settings. It does so only when you click, and sends nothing but its own name.
 **Say when there is a newer version** in the settings (`updates` in `dock.json`) turns that off.
 
+### The floating player
+
+Drag the player that comes out of the dock, or its cover, away from the dock and it becomes a small window of its own,
+drawn with the same glass, that stays on top where you leave it. Drop it back on the dock or click its cross to put it
+away. Where it was is kept in `%APPDATA%\lowdock\dock.json` under `floater` (`open`, `x` and `y`), so it comes back there
+after a restart. With **Show lyrics** on, the line that is sung shows below the controls, lit word by word.
+
 ### Lyrics
 
 **Show lyrics** in the settings (`lyrics` in `dock.json`, off to begin with) puts the words of the song above the player

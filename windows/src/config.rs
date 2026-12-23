@@ -18,6 +18,15 @@ pub struct Group {
     pub apps: Vec<String>,
 }
 
+/// The player pulled off the dock, and where it was put
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub struct Floater {
+    pub open: bool,
+    pub x: f32,
+    pub y: f32,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
@@ -125,6 +134,8 @@ pub struct Config {
     pub weather_glass: bool,
     /// A shelf that files can be dropped on
     pub shelf: bool,
+    /// The player pulled off the dock: whether it is out, and where its body is
+    pub floater: Floater,
     /// From 0.1: "dodge", "always" or "hide"
     /// From colors.json, which other programs can write
     #[serde(skip)]
@@ -199,6 +210,7 @@ impl Default for Config {
             weather_fahrenheit: false,
             weather_glass: false,
             shelf: false,
+            floater: Floater { open: false, x: -1.0, y: -1.0 },
             found_colors: found_colors(&std::fs::read_to_string(desktop::config_dir().join(COLOURS)).unwrap_or_default()),
             stay: None,
         }
@@ -475,7 +487,18 @@ const ROUND: f32 = 0.89;
 
 #[cfg(test)]
 mod cover_tests {
-    use super::{Colour, Config, Cover, PRESETS, Theme, apart, beside, contrast, cover_shades, palette, preset, swatch, theme};
+    use super::{Colour, Config, Cover, Floater, PRESETS, Theme, apart, beside, contrast, cover_shades, palette, preset, swatch, theme};
+
+    #[test]
+    fn remembers_the_floating_player() {
+        let mut c = Config::default();
+        assert_eq!(c.floater, Floater { open: false, x: -1.0, y: -1.0 });
+        c.floater = Floater { open: true, x: 120.0, y: 80.0 };
+        let j = serde_json::to_value(&c).unwrap();
+        assert_eq!(j["floater"], serde_json::json!({ "open": true, "x": 120.0, "y": 80.0 }));
+        let back: Config = serde_json::from_value(j).unwrap();
+        assert_eq!(back.floater, c.floater);
+    }
 
     #[test]
     fn keeps_a_file_it_cannot_read() {

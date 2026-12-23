@@ -42,6 +42,8 @@ pub struct Told {
     shown_note: Option<Notice>,
     /// The picture of what is behind reaches as far up as the drop
     pub deep: bool,
+    /// Where the pointer went down on the player, before it is pulled off
+    pub press: Option<(f32, f32)>,
 }
 
 impl Told {
@@ -68,6 +70,7 @@ impl Told {
             shown_volume: (0.0, false),
             shown_note: None,
             deep: false,
+            press: None,
         }
     }
 
@@ -90,6 +93,12 @@ impl Told {
 
     pub fn has_player(&self) -> bool {
         self.shows(What::Player)
+    }
+
+    /// The player was taken off the drop, so a click on it no longer opens it
+    pub fn took_player(&mut self) {
+        self.live.open = false;
+        self.press = None;
     }
 
     /// What on it changes by itself, as in Dock::marks
@@ -206,7 +215,7 @@ impl Dock {
         if let Some((loud, muted)) = scrolled {
             self.tell(Notice::Volume(loud, muted), 1500);
         }
-        let free = self.open && !self.popup_open() && !self.keys && !self.files_over && self.drag.is_none() && self.resize.is_none() && self.panel.is_none();
+        let free = self.open && !self.popup_open() && !self.keys && !self.files_over && self.drag.is_none() && self.resize.is_none() && self.panel.is_none() && !self.float.pulling;
         if (self.told.live.open || self.told.live.notice == Some(Notice::Song)) && self.playing().is_none() {
             self.told.live.open = false;
             if self.told.live.notice == Some(Notice::Song) {
@@ -351,7 +360,7 @@ impl Dock {
             What::Words => self.draw_words(c, Rect::new(x + 22.0 * s, mid - h / 2.0 + 3.0 * s, w - 44.0 * s, h - 4.0 * s), true, false, k, t),
             // Its buttons have no way to be half there
             What::Player if k < 0.6 => {}
-            What::Player => self.draw_player(c, x + 4.0 * s, mid - h / 2.0 + 2.0 * s, t, &mut hits),
+            What::Player => self.draw_player(c, x + 4.0 * s, mid - h / 2.0 + 2.0 * s, t, &mut hits, 0.0, true),
         }
         self.told.hits = hits;
     }
