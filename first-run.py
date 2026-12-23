@@ -60,6 +60,7 @@ try:
             "terminal": terminal,
             "folders": [downloads],
             "trash": True,
+            "start": True,
             "autoHide": True,
             "showOnEmpty": True,
             "iconSize": 52,
@@ -68,7 +69,7 @@ try:
             "previews": True,
             "colors": {},
             "opacity": None,
-            "glass": False,
+            "glass": True,
         }, f, indent=4)
 except FileExistsError:
     pass

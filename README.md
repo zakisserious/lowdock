@@ -20,11 +20,11 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 - **Follows your theme.** Works with [Caelestia](https://github.com/caelestia-dots/shell), matugen, pywal or your
   own colours, and recolours as they change.
-- **Liquid glass.** An optional look that bends what's behind the dock like a lens, live, so video and scrolling
-  show through. Solid and see-through too.
+- **Liquid glass.** It bends what's behind the dock like a lens, live, so video and scrolling show through. Solid and
+  see-through looks too.
 - **Type to search.** Rest the pointer on the dock and type, click the magnifier, or press Super+Alt+D (Ctrl+Alt+D on Windows): the dock turns into the apps, open windows, files and sums you mean.
 - **A Start menu.** Pinned apps, what you use most, every app by letter or by kind, search, and the way out. Names that
-  are cut short show in full when you rest on them. On Linux, switch its button on in the settings or put `lowdock menu` on a key.
+  are cut short show in full when you rest on them. Click its button, or put `lowdock menu` on a key.
 - **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
   and `shut down` do that. The last two ask twice.
 - **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
@@ -48,6 +48,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
   or a divider for Task Manager, or the system monitors you have on Linux.
 - **Folders and Trash.** Click a folder to see its newest files. Drop files on a folder, the Trash or an app.
 - **Add anything.** Installed apps, websites with their own icon, folders, scripts or commands.
+- **Updates with a click.** Right click a divider: when there is a newer version, it is the first thing there. Nothing is
+  fetched or changed until you choose it.
 
 ![The Start menu on Hyprland, finding an app in it, then working out 10 km in miles by typing over the dock](assets/hyprland-start.gif)
 ![What's playing, and which app is making sound](assets/playing.png)
@@ -76,8 +78,8 @@ makepkg -si
 lowdock enable
 ```
 
-This installs 1.5.0. The Start menu, network and Bluetooth in the corner, system monitors in the menus and the menus of tray
-icons came after it, and for now need a clone, as under "Anywhere else" below.
+**Had it before 1.6.0?** Your settings stay as they were, so switch on Liquid Glass and the Start button in
+`lowdock settings` for the look in the pictures.
 
 [`PKGBUILD`](arch/PKGBUILD) is a short file you can read first. It installs what the dock needs along with it.
 The first line updates your system, as downloads fail when the package list is out of date.
@@ -109,9 +111,12 @@ backup; on KDE it adds an autostart entry and a shortcut. The first time, your d
 | `lowdock keys` | Open the dock to use from the keyboard |
 | `lowdock app 1` | Open or go to the first app in the dock, and so on |
 | `lowdock refresh` | Look at the wallpaper and colours again |
+| `lowdock update` | Get the newest version, if there is one |
 | `lowdock restart`, `start`, `stop` | Control the running dock |
 
-**To update**, run the `curl` and `makepkg` lines again, or `git pull` in the folder you cloned.
+**To update**, right click a divider and choose Update to lowdock, or run `lowdock update`. The package is built again and
+asks for your password in a terminal; a clone is pulled. From 1.5.0 or older, run the `curl` and `makepkg` lines again this
+once.
 
 **To remove it**, run `lowdock disable`, then `sudo pacman -R lowdock` or delete the folder you cloned. Your settings stay
 in `~/.config/lowdock`; delete that too if you don't want them.
@@ -195,7 +200,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
-| `start` | Show a button for the Start menu. Off to begin with |
+| `start` | Show a button for the Start menu |
 | `startPinned` | Apps on the Start menu's first page. Those on the dock if there are none |
 | `search` | Show the search button |
 | `drives` | Show USB sticks and memory cards while they're in |
@@ -217,6 +222,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `colors` | Your own colours; see below |
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
 | `glass` | The liquid glass look |
+| `updates` | Ask GitHub once a day whether there is a newer version, and say so in the menu |
 
 ## Colours
 
@@ -261,8 +267,8 @@ under other running apps, and `line` the borders and dividers.
 ## Good to know
 
 - Tested on Hyprland 0.57 (Lua config), KWin 6.8 and Sway 1.12, with Quickshell 0.3.2. It has also been used on a
-  full Plasma desktop. Sway was run on its own without a screen. The Start menu, the network and Bluetooth in the corner and
-  the menus of tray icons are newer, and have only been run on Sway and KWin by themselves. Please report what's wrong.
+  full Plasma desktop. Sway was run on its own without a screen. The look and the updates of 1.6.0 were tested on Hyprland
+  and Plasma on GitHub's machines, not yet on a computer of someone's own. Please report what's wrong.
 - On KDE a small helper, `lowdock-kwin`, lists and pictures windows. KWin only answers programs with a desktop file
   that asks for it, so it needs the package rather than a clone.
 - With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer

@@ -20,6 +20,7 @@ ShellRoot {
     property bool open: false
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
+    readonly property string version: "1.6.0"
     property bool settingsOpen: false
     property bool startOpen: false
     readonly property bool panelOpen: settingsOpen || startOpen
@@ -801,8 +802,10 @@ ShellRoot {
 
     // Signs for menu rows that are always the same. The icon theme may not have the first
     function signsOf(text: string): var {
-        const t = (text ?? "").replace("\u2026", "");
-        return ({
+        const t = (text ?? "").replace("\u2026", "").replace(/^Update to lowdock .*/, "Update");
+        // Breeze has other names for these, and fills in a coloured icon for the usual ones, which is a plain square in one colour
+        const breeze = desk.name === "plasma" && { "Colors": ["color-management-symbolic"] }[t] || [];
+        return [...breeze, ...(({
                 "Open": ["document-open-symbolic"],
                 "New Window": ["window-new-symbolic", "list-add-symbolic"],
                 "Add an App": ["list-add-symbolic"],
@@ -818,6 +821,7 @@ ShellRoot {
                 "Colors": ["preferences-color-symbolic", "color-select-symbolic", "applications-graphics-symbolic"],
                 "Dock Settings": ["preferences-system-symbolic", "configure-symbolic"],
                 "Eject": ["media-eject-symbolic"],
+                "Update": ["system-software-update-symbolic", "update-none-symbolic", "folder-download-symbolic"],
                 "Empty Trash": ["user-trash-full-symbolic", "edit-delete-symbolic"],
                 "Show in Folder": ["folder-open-symbolic", "folder-symbolic"],
                 "Copy Path": ["edit-copy-symbolic"],
@@ -827,7 +831,7 @@ ShellRoot {
                 "Pause": ["media-playback-pause-symbolic"],
                 "Next": ["media-skip-forward-symbolic"],
                 "Previous": ["media-skip-backward-symbolic"]
-            })[t] ?? (/^Quit \(\d+ windows\)$/.test(t) ? ["window-close-symbolic", "application-exit-symbolic"] : []);
+            })[t] ?? (/^Quit \(\d+ windows\)$/.test(t) ? ["window-close-symbolic", "application-exit-symbolic"] : []))];
     }
 
     // Menu rows: { text, run, checked?, swatch? }, or {} for a divider. `run` returns true to keep the menu
@@ -840,7 +844,7 @@ ShellRoot {
         const place = e => known.includes(e.id) ? known.indexOf(e.id) : known.length;
         return all.sort((a, b) => place(a) - place(b)).slice(0, 3).map(e => ({
                     text: e.name,
-                    signs: ["utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-statistics-symbolic"],
+                    signs: [...(desk.name === "plasma" ? ["view-statistics-symbolic"] : []), "utilities-system-monitor-symbolic", "org.gnome.SystemMonitor-symbolic", "view-statistics-symbolic"],
                     run: () => {
                         launch(e.id);
                         hide();
@@ -852,6 +856,7 @@ ShellRoot {
         const add = { text: "Add an App\u2026", run: () => addApp() };
         if (!id || isDivider(id))
             return [
+                ...updates.rows,
                 add,
                 ...monitors(),
                 {},
@@ -890,6 +895,7 @@ ShellRoot {
             return [
                 { text: startOpen ? "Close" : "Open", run: () => toggleStart() },
                 ...monitors(),
+                ...updates.rows.slice(0, 1),
                 { text: "Dock Settings\u2026", run: () => openSettings() },
                 { text: "Remove from Dock", run: () => set("start", false) }
             ];
@@ -1065,6 +1071,60 @@ ShellRoot {
         }
 
         target: "dock"
+    }
+
+    // Whether there is a newer version. `lowdock newest` asks GitHub at most once a day, and nothing is fetched
+    // or changed until someone chooses it in the menu
+    QtObject {
+        id: updates
+
+        property string newest: ""
+        property bool working: false
+        readonly property bool newer: {
+            const a = newest.split(".").map(Number), b = root.version.split(".").map(Number);
+            const i = a.findIndex((n, i) => n !== b[i]);
+            return config.updates && /^\d+\.\d+\.\d+$/.test(newest) && i >= 0 && a[i] > b[i];
+        }
+        readonly property var rows: !newer ? [] : [working ? { text: "Updating lowdock\u2026", run: () => {} } : { text: `Update to lowdock ${newest}`, run: () => go() }, {}]
+
+        // The package asks for the password, so that happens in a terminal. A clone needs neither
+        function go(): void {
+            working = true;
+            workingTimer.restart();
+            Quickshell.execDetached(["sh", "-c", `c=$1/lowdock; [ -x "$c" ] || c=lowdock
+if [ -e "$1/.git" ]; then said=$("$c" update 2>&1) || notify-send -a lowdock -- "lowdock couldn't be updated" "$said"
+else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; read -r _' sh "$c"; fi`, "sh", Quickshell.shellDir, config.terminal]);
+            hide();
+        }
+    }
+
+    Timer {
+        id: workingTimer
+
+        interval: 60000
+        onTriggered: updates.working = false
+    }
+
+    Timer {
+        property bool first: true
+
+        interval: first ? 20000 : 6 * 3600 * 1000
+        repeat: true
+        running: config.updates
+        onTriggered: {
+            first = false;
+            asking.running = true;
+        }
+    }
+
+    Process {
+        id: asking
+
+        command: ["sh", "-c", 'c=$1/lowdock; [ -x "$c" ] || c=lowdock; exec "$c" newest', "sh", Quickshell.shellDir]
+
+        stdout: StdioCollector {
+            onStreamFinished: updates.newest = text.trim()
+        }
     }
 
     Timer {
@@ -1430,6 +1490,7 @@ ShellRoot {
             property bool typeOver: true // typing with the pointer on the dock starts a search
             property bool clock: false // the time and the system tray, for a desktop without a bar
             property bool attention: true // come up when an app wants to be looked at
+            property bool updates: true // say in the menu when there is a newer version
             property bool autoHide: true
             property bool makeRoom: false // with hiding off, keep windows off the dock instead of floating over them
             property string position: "bottom" // or "left" or "right"
@@ -3008,16 +3069,60 @@ ShellRoot {
 
                                     // As many as fit, shrinking to make room; the menu lists the rest
                                     readonly property var windows: (root.windowsByApp[modelData] ?? []).slice(0, Math.floor(win.previewRoom / 176))
-                                    readonly property real cardWidth: Math.min(340, win.previewRoom / Math.max(1, windows.length) - 16)
+                                    readonly property real cardWidth: Math.min(340, win.previewRoom / Math.max(1, windows.length) - 20)
                                     readonly property bool current: win.previewId === modelData
                                     readonly property var player: root.playerOf(modelData)
+
+                                    // A browser has no player for some seconds between two songs. What it played
+                                    // keeps its place, or the preview would shrink away from under the pointer.
+                                    property var song: ({})
+                                    readonly property bool plays: !!player || between.running
+
+                                    function hear(): void {
+                                        if (player?.trackTitle)
+                                            song = { title: player.trackTitle, artist: player.trackArtist ?? "", art: player.trackArtUrl ?? "" };
+                                    }
+
+                                    onPlayerChanged: {
+                                        hear();
+                                        if (player)
+                                            between.stop();
+                                        else if (song.title)
+                                            between.restart();
+                                    }
+
+                                    Connections {
+                                        target: group.player
+
+                                        function onPostTrackChanged(): void {
+                                            group.hear();
+                                        }
+
+                                        function onTrackTitleChanged(): void {
+                                            group.hear();
+                                        }
+
+                                        function onTrackArtUrlChanged(): void {
+                                            group.hear();
+                                        }
+                                    }
+
+                                    Timer {
+                                        id: between
+
+                                        interval: 5000
+                                        onTriggered: group.song = {}
+                                    }
 
                                     function claim(): void {
                                         if (current)
                                             win.previewGroup = this;
                                     }
 
-                                    Component.onCompleted: claim()
+                                    Component.onCompleted: {
+                                        claim();
+                                        hear();
+                                    }
                                     onCurrentChanged: claim()
 
                                     anchors.horizontalCenter: parent.horizontalCenter
@@ -3029,6 +3134,8 @@ ShellRoot {
 
                                     Row {
                                         id: cards
+
+                                        anchors.horizontalCenter: parent.horizontalCenter
 
                                         Repeater {
                                             model: ScriptModel {
@@ -3044,31 +3151,97 @@ ShellRoot {
                                         }
                                     }
 
-                                    // Its controls, if it plays something. The bars keep their place when it is
-                                    // paused, so that the same button starts it again.
-                                    Row {
-                                        visible: !!group.player
+                                    // What it plays, and the buttons for it. They are at the right, where they
+                                    // stay when it is paused, so that the same place starts it again.
+                                    Item {
+                                        id: playing
+
+                                        readonly property real from: art.visible ? 54 : 8
+
+                                        visible: group.plays
                                         enabled: group.current
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        height: 36
-                                        spacing: 10
+                                        width: Math.max(300, cards.width)
+                                        height: 52
+
+                                        Rectangle {
+                                            x: 8
+                                            width: parent.width - 16
+                                            height: 1
+                                            color: Qt.alpha(theme.text, 0.08)
+                                        }
+
+                                        ClippingRectangle {
+                                            id: art
+
+                                            visible: cover.status === Image.Ready
+                                            x: 8
+                                            y: 9
+                                            width: 36
+                                            height: 36
+                                            radius: 6
+                                            color: "transparent"
+
+                                            Image {
+                                                id: cover
+
+                                                anchors.fill: parent
+                                                asynchronous: true
+                                                fillMode: Image.PreserveAspectCrop
+                                                sourceSize: Qt.size(72, 72)
+                                                source: group.song.art ?? ""
+                                            }
+                                        }
+
+                                        Column {
+                                            anchors.verticalCenter: art.verticalCenter
+                                            x: playing.from
+                                            width: (wave.visible ? wave.x : groupButtons.x) - x - 8
+                                            spacing: 1
+
+                                            Text {
+                                                width: parent.width
+                                                text: group.song.title ?? ""
+                                                textFormat: Text.PlainText
+                                                elide: Text.ElideRight
+                                                color: theme.text
+                                                font.family: "Rubik"
+                                                font.pixelSize: 13
+                                                font.weight: Font.DemiBold
+                                            }
+
+                                            Text {
+                                                visible: text !== ""
+                                                width: parent.width
+                                                text: group.song.artist ?? ""
+                                                textFormat: Text.PlainText
+                                                elide: Text.ElideRight
+                                                color: theme.muted
+                                                font.family: "Rubik"
+                                                font.pixelSize: 12
+                                            }
+                                        }
 
                                         Bars {
-                                            visible: config.visualizer
-                                            y: 1
-                                            width: Math.min(130, cards.width - groupButtons.width - 30)
-                                            height: 21
-                                            active: visible && group.current && (group.player?.isPlaying ?? false)
+                                            id: wave
+
+                                            visible: config.visualizer && active
+                                            anchors.verticalCenter: art.verticalCenter
+                                            x: groupButtons.x - width - 8
+                                            width: 52
+                                            height: 20
+                                            active: group.current && config.visualizer && (group.player?.isPlaying ?? false)
                                             node: sounds.byApp[group.modelData]?.[0] ?? null
-                                            ink: active ? theme.accent : theme.muted
+                                            ink: theme.accent
                                         }
 
                                         MediaButtons {
                                             id: groupButtons
 
+                                            anchors.verticalCenter: art.verticalCenter
+                                            x: parent.width - width - 4
                                             player: group.player
                                             theme: theme
-                                            all: false
+                                            all: !group.player
                                         }
                                     }
                                 }
@@ -3218,16 +3391,16 @@ ShellRoot {
         property string app
         property bool live
         property real maxWidth
-        readonly property real maxHeight: maxWidth * 0.6
+        readonly property real maxHeight: Math.round(maxWidth * 0.5625)
 
         // Fitted to the window's shape
-        readonly property real ratio: capture.ratio || 1.7
+        readonly property real ratio: capture.ratio || 16 / 9
         readonly property real thumbWidth: Math.min(maxWidth, maxHeight * ratio)
 
-        width: Math.max(150, thumbWidth) + 16
+        width: Math.max(150, thumbWidth) + 20
         height: maxHeight + 44
-        radius: 10
-        color: Qt.alpha(theme.text, cardHover.hovered ? 0.12 : 0)
+        radius: 11
+        color: Qt.alpha(theme.text, cardHover.hovered ? 0.1 : 0)
 
         HoverHandler {
             id: cardHover
@@ -3243,14 +3416,11 @@ ShellRoot {
             id: thumb
 
             x: (parent.width - width) / 2
-            y: 8 + (card.maxHeight - height) / 2
+            y: 34 + (card.maxHeight - height) / 2
             width: card.thumbWidth
             height: width / card.ratio
             radius: 8
             color: theme.surface
-            border.width: 1
-            border.color: theme.line
-            contentUnderBorder: true
 
             Picture {
                 id: capture
@@ -3292,29 +3462,40 @@ ShellRoot {
             source: visible && card.app ? root.iconOf(card.app) : ""
         }
 
+        // Its name above, with the button that closes it
+        Image {
+            id: sign
+
+            visible: status === Image.Ready
+            x: 11
+            y: 8
+            width: 18
+            height: 18
+            sourceSize: Qt.size(36, 36)
+            source: card.app ? root.iconOf(card.app) : ""
+        }
+
         Text {
-            x: 10
-            y: card.maxHeight + 17
-            width: parent.width - 20
-            horizontalAlignment: Text.AlignHCenter
+            x: sign.visible ? 36 : 11
+            y: 17 - height / 2
+            width: parent.width - x - (cardHover.hovered ? 36 : 12)
             text: card.modelData?.title || root.nameOf(card.app)
             textFormat: Text.PlainText
             elide: Text.ElideRight
             color: theme.text
             font.family: "Rubik"
             font.pixelSize: 13
+            font.weight: Font.Medium
         }
 
         Rectangle {
             visible: cardHover.hovered
-            x: thumb.x + thumb.width - width - 6
-            y: thumb.y + 6
-            width: 22
+            x: parent.width - 32
+            y: 6
+            width: 24
             height: 22
-            radius: 11
-            color: closeMouse.containsMouse ? theme.badge : theme.raised
-            border.width: 1
-            border.color: theme.line
+            radius: 7
+            color: closeMouse.containsMouse ? theme.badge : "transparent"
 
             Text {
                 anchors.centerIn: parent

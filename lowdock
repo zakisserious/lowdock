@@ -8,6 +8,7 @@ hypr_files=("$config"/caelestia/hypr-user.lua "$config"/hypr/hyprland.lua
     "$config"/caelestia/hypr-user.conf "$config"/hypr/hyprland.conf)
 at_login='qs -c lowdock -d -n && qs -c lowdock ipc call dock login'
 use_keys='qs -c lowdock ipc call dock keys'
+pkgbuild=https://raw.githubusercontent.com/zakisserious/lowdock/main/arch/PKGBUILD
 
 start() {
     qs -c lowdock -d -n >/dev/null
@@ -152,8 +153,71 @@ app() {
     qs -c lowdock ipc call dock app "$1" >/dev/null
 }
 
+# The newest version, from the package's own file, which is also what updating installs. At most once a day
+newest() {
+    local file=${XDG_CACHE_HOME:-$HOME/.cache}/lowdock/newest found
+    if [[ ${1:-} == now || -z $(find "$file" -mtime -1 2>/dev/null) ]]; then
+        found=$(curl -sfL --proto '=https' --max-time 15 --max-filesize 100K "$pkgbuild" | sed -n 's/^pkgver=\([0-9]\+\.[0-9]\+\.[0-9]\+\)$/\1/p') || return 1
+        [[ -n $found ]] || return 1
+        mkdir -p "${file%/*}"
+        echo "$found" >"$file"
+    fi
+    cat "$file"
+}
+
+update() {
+    local here was new dir
+    here=$(dirname "$(readlink -f "$0")")
+    if [[ -e $here/.git && -e $here/shell.qml ]]; then # a clone
+        was=$(git -C "$here" rev-parse HEAD)
+        if ! git -C "$here" pull --ff-only; then
+            echo "Git couldn't update $here. If you changed files there, put them aside with 'git stash' first." >&2
+            return 1
+        fi
+        if [[ $was == "$(git -C "$here" rev-parse HEAD)" ]]; then
+            echo "This is the newest version."
+            return
+        fi
+        if [[ $kde == *KDE* ]] && ! git -C "$here" diff --quiet "$was" HEAD -- kwin; then
+            echo "The helper for KDE has changed too. Build it again in $here/kwin, or install the package."
+        fi
+    elif was=$(pacman -Q lowdock 2>/dev/null); then
+        was=${was#* }
+        new=$(newest now) || { echo "GitHub couldn't be reached. Try again later." >&2; return 1; }
+        if (($(vercmp "$new" "${was%-*}") <= 0)); then
+            echo "$was is the newest version."
+            return
+        fi
+        if ! command -v makepkg >/dev/null || ! command -v gcc >/dev/null; then
+            echo "Building it needs base-devel:  sudo pacman -Syu --needed base-devel" >&2
+            return 1
+        fi
+        echo "Updating lowdock from $was to $new. pacman asks for your password to install it."
+        dir=$(mktemp -d)
+        if ! (cd "$dir" && curl -fLO --proto '=https' "$pkgbuild" && makepkg -si); then
+            rm -rf "$dir"
+            echo "It wasn't updated. If a download failed, update your system first:  sudo pacman -Syu" >&2
+            return 1
+        fi
+        rm -rf "$dir"
+    else
+        echo "This copy is neither a clone nor the Arch package, so update it the way you installed it." >&2
+        return 1
+    fi
+    if qs -c lowdock ipc show >/dev/null 2>&1; then # it is running
+        stop
+        start
+    fi
+    echo "Updated."
+}
+
 case ${1:-help} in
     app) app "${2:-}" ;;
+    newest) newest ;;
+    update)
+        update
+        exit # as this file may have just been replaced
+        ;;
     enable | disable | start | stop | settings | keys | menu | refresh) "$1" ;;
     restart)
         stop
@@ -170,6 +234,7 @@ Usage: lowdock <command>
   menu       Open the Start menu, or close it
   refresh    Look at the wallpaper again, after a script has changed it
   app N      Open or go to the Nth app in the dock, to put on a shortcut
+  update     Get the newest version, if there is one
   start, stop, restart
 HELP
         [[ ${1:-help} == @(help|-h|--help) ]] || exit 1

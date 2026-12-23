@@ -237,6 +237,12 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Say when there is a newer version"
+                    on: panel.config.updates
+                    onToggled: panel.shell.set("updates", !on)
+                }
+
+                Toggle {
                     label: "Show the Trash"
                     on: panel.config.trash
                     onToggled: panel.shell.set("trash", !on)

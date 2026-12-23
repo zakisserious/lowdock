@@ -28,9 +28,9 @@ jobs:
           path: before
       - name: Install
         run: >
-          pacman -Syu --noconfirm --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel jq python
+          pacman -Syu --noconfirm --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel git jq python
           python-gobject shellcheck xdg-user-dirs xdg-utils libnotify breeze-icons ttf-dejavu ttf-rubik-vf || pacman -S --noconfirm
-          --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel jq python python-gobject shellcheck
+          --needed quickshell qt6-declarative qt6-svg qt6-wayland mesa dbus foot fuzzel git jq python python-gobject shellcheck
           xdg-user-dirs xdg-utils libnotify breeze-icons ttf-dejavu
       - name: Scripts
         run: shellcheck -S warning lowdock check.sh && python -m py_compile add-app.py first-run.py
