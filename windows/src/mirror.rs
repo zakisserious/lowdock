@@ -140,7 +140,10 @@ impl Dock {
         if self.effects.light {
             self.dance.amount = 0.0;
         }
+        // What there is to tell is told once, where the dock itself is
+        let told = std::mem::replace(&mut self.told, crate::dock::told::Told::new());
         f(self);
+        self.told = told;
         self.dance.amount = dances;
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new) = was;
         (self.drag, self.press, self.launching) = (drag, press, launching);

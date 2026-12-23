@@ -39,6 +39,8 @@ pub struct Sounds {
     pub master: Arc<Mutex<(f32, bool)>>,
     /// The program that was last made louder or softer by itself, how loud it is now, and when that was
     pub turned: Arc<Mutex<Option<(String, f32, Instant)>>>,
+    /// How loud what was scrolled on has become, and whether it is muted, until that has been told
+    pub scrolled: Arc<Mutex<Option<(f32, bool)>>>,
     ask: Sender<Ask>,
 }
 
@@ -87,7 +89,8 @@ impl Sounds {
         let (ask, asked) = channel();
         let master = Arc::new(Mutex::new((1.0, false)));
         let turned = Arc::new(Mutex::new(None));
-        let (out, on, all_of_it, last) = (now.clone(), active.clone(), master.clone(), turned.clone());
+        let scrolled = Arc::new(Mutex::new(None));
+        let (out, on, all_of_it, last, new_to) = (now.clone(), active.clone(), master.clone(), turned.clone(), scrolled.clone());
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             let devices: Result<IMMDeviceEnumerator> = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) };
@@ -132,6 +135,9 @@ impl Sounds {
                             }
                             _ => {}
                         }
+                        if matches!(asked, Some(Ask::Master(_) | Ask::MuteAll)) {
+                            *new_to.lock().unwrap() = Some(new);
+                        }
                         *all_of_it.lock().unwrap() = new;
                     }
                 }
@@ -143,8 +149,9 @@ impl Sounds {
                                 let _ = s.volume.SetMute(*yes, std::ptr::null());
                             }
                             Some(Ask::Louder(p, by)) if s.program.rsplit('\\').next().is_some_and(|n| n.contains(p.as_str())) => {
-                                let v = s.volume.GetMasterVolume().unwrap_or(1.0);
-                                let _ = s.volume.SetMasterVolume((v + by).clamp(0.0, 1.0), std::ptr::null());
+                                let v = louder(s.volume.GetMasterVolume().unwrap_or(1.0), *by);
+                                let _ = s.volume.SetMasterVolume(v, std::ptr::null());
+                                *new_to.lock().unwrap() = Some((v, s.volume.GetMute().is_ok_and(|m| m.as_bool())));
                             }
                             Some(Ask::App(p, by)) if *p == s.program => {
                                 let v = louder(s.volume.GetMasterVolume().unwrap_or(1.0), *by);
@@ -170,7 +177,7 @@ impl Sounds {
                 *out.lock().unwrap() = new;
             }
         });
-        Self { now, active, master, turned, ask }
+        Self { now, active, master, turned, scrolled, ask }
     }
 
     /// Whether anything of this is shown

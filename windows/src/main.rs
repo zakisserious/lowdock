@@ -6,6 +6,8 @@
 mod apps;
 #[cfg(windows)]
 mod aside;
+#[cfg(windows)]
+mod calls;
 mod canvas;
 mod dance;
 #[cfg(windows)]
@@ -20,6 +22,7 @@ mod effects;
 #[cfg(windows)]
 mod icons;
 mod links;
+mod live;
 mod lyrics;
 #[cfg(windows)]
 mod media;

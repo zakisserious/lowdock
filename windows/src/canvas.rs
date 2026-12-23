@@ -1,6 +1,9 @@
 //! Drawing into a picture with premultiplied blue, green, red, alpha pixels, which is what a layered
 //! window takes, and the glass itself.
 
+#[path = "pour.rs"]
+pub mod pour;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -278,6 +281,15 @@ pub struct Wave<'a> {
     pub scale: f32,
 }
 
+impl Wave<'_> {
+    /// How much light there is so far outside the edge, which faces away from the screen's by `out` and is raised by `up`
+    fn shine(&self, d: f32, out: f32, up: f32) -> f32 {
+        let s = self.scale;
+        let near = if d < 0.0 { 0.42 * (d / (7.0 * s)).exp() + 0.5 * (d / (1.3 * s)).exp() } else { 0.42 * (-d / (3.0 * s)).exp() * smooth(9.0, 4.0, d / s) };
+        self.glow.3 * out * near * (0.35 + 0.65 * (up / self.most.max(1.0) * 1.6).clamp(0.0, 1.0))
+    }
+}
+
 pub const UNUSED: [usize; 4] = [usize::MAX, usize::MAX, 0, 0];
 
 /// What holds both
@@ -452,10 +464,15 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn paste(&mut self, (x, y, p): &(usize, usize, Picture)) {
+        self.put(p, *x, *y);
+    }
+
+    /// In place of what is there
+    pub fn put(&mut self, p: &Picture, x: usize, y: usize) {
         if p.w == 0 || p.h == 0 || x + p.w > self.w || y + p.h > self.h {
             return;
         }
-        self.used = both(self.used, [*x, *y, x + p.w, y + p.h]);
+        self.used = both(self.used, [x, y, x + p.w, y + p.h]);
         for j in 0..p.h {
             self.px[(y + j) * self.w + x..(y + j) * self.w + x + p.w].copy_from_slice(&p.px[j * p.w..(j + 1) * p.w]);
         }
