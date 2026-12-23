@@ -9,10 +9,12 @@ Item {
     required property var theme
     property bool on: false // in sight, so the words are worth looking for
     property bool more: false // with the next line below
+    property bool next: false // only the next line
+    property bool fit: false // a long line gets smaller letters
     property int size: 14
 
     readonly property int rows: now.lineCount
-    readonly property string line: lyrics?.line || "\u266a"
+    readonly property string line: next ? lyrics?.ahead ?? "" : lyrics?.line || "\u266a"
     readonly property string ahead: more ? lyrics?.ahead ?? "" : ""
     readonly property int at: lyrics?.index ?? -1 // a line can come twice
     // As wide as both, so that it seldom changes
@@ -46,7 +48,7 @@ Item {
     function lit(text: string, word: int): string {
         const safe = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").split(" ");
         const paint = (words, colour) => words.length ? `<font color="${colour}">${words.join(" ")}</font>` : "";
-        const dim = Qt.tint(theme.surface, Qt.alpha(theme.text, 0.5));
+        const dim = Qt.alpha(theme.text, 0.55);
         return [paint(safe.slice(0, Math.max(0, word - 1)), theme.text), paint(safe.slice(Math.max(0, word - 1), word), Qt.tint(theme.text, Qt.alpha(theme.accent, 0.75))), paint(safe.slice(word), dim)].filter(p => p).join(" ");
     }
 
@@ -63,38 +65,42 @@ Item {
     }
 
     component Line: Text {
+        property bool small: false
+
         width: view.width
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        maximumLineCount: 2
+        maximumLineCount: small ? 3 : 2
         elide: Text.ElideRight
         color: view.theme.text
         font.family: "Rubik"
-        font.pixelSize: view.size
+        font.pixelSize: small ? 12 : view.size
         font.weight: Font.Medium
     }
 
     Line {
         id: before
 
+        small: view.fit && text.length > 58
         visible: view.turn < 1
         height: view.height - view.below
         y: -16 * view.turn
-        opacity: Math.max(0, 1 - view.turn * 2)
+        opacity: Math.max(0, 1 - view.turn * 2) * (view.next ? 0.5 : 1)
     }
 
     Line {
         id: now
 
-        readonly property real small: view.more ? 0.8 + 0.2 * view.turn : 1
+        readonly property real grown: view.more ? 0.8 + 0.2 * view.turn : 1
 
         height: view.height - view.below
         y: (view.more ? height / 2 + 8 : 14) * (1 - view.turn)
-        scale: small
-        opacity: view.more ? 0.5 + 0.5 * view.turn : Math.max(0, view.turn * 1.5 - 0.5)
-        textFormat: view.shown === "\u266a" || view.lyrics?.plain ? Text.PlainText : Text.StyledText
+        scale: grown
+        small: view.fit && view.shown.length > 58
+        opacity: view.more ? 0.5 + 0.5 * view.turn : Math.max(0, view.turn * 1.5 - 0.5) * (view.next ? 0.5 : 1)
+        textFormat: view.next || view.shown === "\u266a" || view.lyrics?.plain ? Text.PlainText : Text.StyledText
         text: textFormat === Text.PlainText ? view.shown : view.lit(view.shown, view.lyrics?.word ?? 0)
     }
 

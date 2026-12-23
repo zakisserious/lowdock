@@ -57,7 +57,10 @@ PanelWindow {
 
     // The current one is told by show()
     onOutChanged: if (out && !current) arrive()
-    Component.onCompleted: rests = restWanted
+    Component.onCompleted: {
+        rests = restWanted;
+        sung = winged;
+    }
 
     Timer {
         interval: 300 // not for a workspace that is only passed through
@@ -577,7 +580,7 @@ PanelWindow {
         else if (k === Qt.Key_End)
             select(nextSlot(-1, -1));
         else if (enter && hot >= 0 && !(k === Qt.Key_Space && finder.query)) {
-            feel.click(win.slots[hot], (geometry.centres[hot] + pad) / pill.width);
+            feel.click(win.slots[hot], (geometry.centres[hot] + pad + wing) / pill.width);
             root.activate(win.slots[hot], shift);
         } else if ((k === away || k === Qt.Key_Menu || k === Qt.Key_F10 && shift) && hot >= 0)
             openMenu(geometry.left + (geometry.centres[hot] ?? 0));
@@ -742,6 +745,27 @@ PanelWindow {
         return { centres, scales, width: Math.max(x, rowWidth), left: rowLeft + cursor - anchor };
     }
 
+    // While a song is sung the dock is longer at both ends: on the left the line of now, on the right the next one.
+    // They stay as long as each other and for the whole song, so that no icon ever moves for it. Without enough
+    // room there, or on a side of the screen, the words are on the drop instead.
+    readonly property real wingRoom: sideways ? 0 : Math.min(290, (length - rowWidth) / 2 - pad - 16 - (config.clock ? 236 : 0))
+    readonly property bool winged: root.live.singing && wingRoom >= 150
+    property bool sung: false // a moment longer, so that it doesn't close between two songs
+    property real wing: sung && out ? wingRoom : 0
+
+    onWingedChanged: {
+        if (winged)
+            sung = true;
+    }
+
+    Timer {
+        interval: 2500
+        running: win.sung && !win.winged
+        onTriggered: win.sung = false
+    }
+
+    Behavior on wing { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+
     // With the music, its upper edge moves and the icons ride on that. They are found by where they
     // are along the dock, so they are as easy to hit. A smooth wave over 16 places; edge.frag and glass.frag draw the same.
     property real dancing: root.beat.active && win.out ? 1 : 0
@@ -842,7 +866,7 @@ PanelWindow {
 
     mask: Region {
         readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad, win.depth - tall, win.rowWidth + win.pad * 2, tall))
+        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad - win.wing, win.depth - tall, win.rowWidth + win.pad * 2 + win.wing * 2, tall))
 
         x: area.x
         y: area.y
@@ -1023,7 +1047,7 @@ PanelWindow {
                 } else if (mouse.button === Qt.RightButton) {
                     win.openMenu(mouse.x);
                 } else if (win.hot >= 0) {
-                    feel.click(win.slots[win.hot], (win.geometry.centres[win.hot] + win.pad) / pill.width);
+                    feel.click(win.slots[win.hot], (win.geometry.centres[win.hot] + win.pad + win.wing) / pill.width);
                     root.activate(win.slots[win.hot], mouse.button === Qt.MiddleButton);
                 }
             }
@@ -1040,9 +1064,9 @@ PanelWindow {
             Rectangle {
                 id: pill
 
-                x: win.geometry.left - win.pad
+                x: win.geometry.left - win.pad - win.wing
                 y: parent.height - win.margin - height
-                width: win.geometry.width + win.pad * 2
+                width: win.geometry.width + win.pad * 2 + win.wing * 2
                 height: win.pillHeight
                 readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.9 : theme.alpha)
                 readonly property color line: Qt.alpha(theme.text, 0.13)
@@ -1504,12 +1528,57 @@ PanelWindow {
                 }
             }
 
+            // The words of the song, at both ends
+            Repeater {
+                model: win.wing > 0 ? 2 : 0
+
+                Item {
+                    id: end
+
+                    required property int index
+                    readonly property bool later: index === 1
+
+                    x: later ? pill.x + pill.width - win.wing : pill.x
+                    y: pill.y
+                    width: win.wing
+                    height: pill.height
+                    clip: true
+
+                    LyricLine {
+                        x: end.later ? 14 : end.width - width - 14
+                        width: win.wingRoom - 32
+                        height: parent.height
+                        size: 15
+                        next: end.later
+                        fit: true
+                        lyrics: root.lyrics
+                        theme: win.theme
+                        on: win.sung && win.out
+                        opacity: Math.max(0, win.wing / Math.max(1, win.wingRoom) * 2 - 1)
+                    }
+
+                    Rectangle {
+                        x: end.later ? 0 : end.width - 1
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: parent.height * 0.42
+                        color: Qt.alpha(theme.text, 0.16)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: drop.open = true
+                    }
+                }
+            }
+
             // What the dock tells about, on a drop that comes out of it
             Item {
                 id: drop
 
                 property bool open: false // to the whole player
-                readonly property string kind: open ? "player" : root.live.kind
+                readonly property string kind: open ? "player" : root.live.kind === "lyrics" && win.wingRoom >= 150 ? "" : root.live.kind
                 readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting && !root.floater.pulling
                 property real rise: shown ? 1 : 0
                 property real across: face.wanted.width
