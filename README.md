@@ -267,8 +267,8 @@ under other running apps, and `line` the borders and dividers.
 ## Good to know
 
 - Tested on Hyprland 0.57 (Lua config), KWin 6.8 and Sway 1.12, with Quickshell 0.3.2. It has also been used on a
-  full Plasma desktop. Sway was run on its own without a screen. The Start menu, the network and Bluetooth in the corner and
-  the menus of tray icons are newer, and have only been run on Sway and KWin by themselves. Please report what's wrong.
+  full Plasma desktop. Sway was run on its own without a screen. The look and the updates of 1.6.0 were tested on Hyprland
+  and Plasma on GitHub's machines, not yet on a computer of someone's own. Please report what's wrong.
 - On KDE a small helper, `lowdock-kwin`, lists and pictures windows. KWin only answers programs with a desktop file
   that asks for it, so it needs the package rather than a clone.
 - With an older `hyprland.conf` setup, `lowdock enable` adds autostart but not background blur, because the layer

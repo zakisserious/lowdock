@@ -3071,12 +3071,56 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                                     readonly property bool current: win.previewId === modelData
                                     readonly property var player: root.playerOf(modelData)
 
+                                    // A browser has no player for some seconds between two songs. What it played
+                                    // keeps its place, or the preview would shrink away from under the pointer.
+                                    property var song: ({})
+                                    readonly property bool plays: !!player || between.running
+
+                                    function hear(): void {
+                                        if (player?.trackTitle)
+                                            song = { title: player.trackTitle, artist: player.trackArtist ?? "", art: player.trackArtUrl ?? "" };
+                                    }
+
+                                    onPlayerChanged: {
+                                        hear();
+                                        if (player)
+                                            between.stop();
+                                        else if (song.title)
+                                            between.restart();
+                                    }
+
+                                    Connections {
+                                        target: group.player
+
+                                        function onPostTrackChanged(): void {
+                                            group.hear();
+                                        }
+
+                                        function onTrackTitleChanged(): void {
+                                            group.hear();
+                                        }
+
+                                        function onTrackArtUrlChanged(): void {
+                                            group.hear();
+                                        }
+                                    }
+
+                                    Timer {
+                                        id: between
+
+                                        interval: 5000
+                                        onTriggered: group.song = {}
+                                    }
+
                                     function claim(): void {
                                         if (current)
                                             win.previewGroup = this;
                                     }
 
-                                    Component.onCompleted: claim()
+                                    Component.onCompleted: {
+                                        claim();
+                                        hear();
+                                    }
                                     onCurrentChanged: claim()
 
                                     anchors.horizontalCenter: parent.horizontalCenter
@@ -3112,7 +3156,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
                                         readonly property real from: art.visible ? 54 : 8
 
-                                        visible: !!group.player
+                                        visible: group.plays
                                         enabled: group.current
                                         width: Math.max(300, cards.width)
                                         height: 52
@@ -3142,7 +3186,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                                                 asynchronous: true
                                                 fillMode: Image.PreserveAspectCrop
                                                 sourceSize: Qt.size(72, 72)
-                                                source: group.player?.trackArtUrl ?? ""
+                                                source: group.song.art ?? ""
                                             }
                                         }
 
@@ -3154,7 +3198,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
                                             Text {
                                                 width: parent.width
-                                                text: group.player?.trackTitle ?? ""
+                                                text: group.song.title ?? ""
                                                 textFormat: Text.PlainText
                                                 elide: Text.ElideRight
                                                 color: theme.text
@@ -3166,7 +3210,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                                             Text {
                                                 visible: text !== ""
                                                 width: parent.width
-                                                text: group.player?.trackArtist ?? ""
+                                                text: group.song.artist ?? ""
                                                 textFormat: Text.PlainText
                                                 elide: Text.ElideRight
                                                 color: theme.muted
@@ -3195,7 +3239,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                                             x: parent.width - width - 4
                                             player: group.player
                                             theme: theme
-                                            all: false
+                                            all: !group.player
                                         }
                                     }
                                 }

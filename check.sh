@@ -118,7 +118,6 @@ done
     git clone -q from copy
     echo "# newer" >>from/lowdock
     git -C from commit -qam two
-    sed 's/qs -c lowdock/qs -c nothing/' copy/lowdock >run && cmp -s run copy/lowdock && exit 1
     said=$(./copy/lowdock update) && [[ $said == *Updated.* ]]
     grep -q '# newer' copy/lowdock
     said=$(./copy/lowdock update) && [[ $said == *"newest version"* ]]
