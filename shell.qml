@@ -204,7 +204,7 @@ ShellRoot {
             return drives.busy[id] ? `Ejecting ${drives.all[id]?.name}\u2026` : drives.all[id]?.name ?? "";
         if (id === "@trash")
             return "Trash";
-        return isPlace(id) ? id.split("/").pop() || "/" : entryFor(id)?.name ?? id;
+        return isPlace(id) ? id.split("/").pop() || "/" : entryFor(id)?.name ?? (id.startsWith("steam_app_") && windowsByApp[id]?.[0]?.title || id);
     }
 
     function isPicture(name: string): bool {
@@ -244,7 +244,63 @@ ShellRoot {
             return Qt.resolvedUrl(trashFiles.count ? "trash-full.svg" : "trash.svg").toString();
         if (isPlace(id))
             return Quickshell.iconPath(/download/i.test(nameOf(id)) ? "folder-download" : "folder", "folder");
+        if (isGame(id) && !entryFor(id))
+            return Quickshell.iconPath(id.replace("app", "icon"), true) || (gameIcons[id] ? fileUrl(gameIcons[id]) : Quickshell.iconPath("applications-games", "application-x-executable"));
         return Quickshell.iconPath(entryFor(id)?.icon ?? id, "application-x-executable");
+    }
+
+    // Windows games that run with Proton are only known by a number, or as "default" outside of Steam. Their
+    // icon is in the game itself; see game-icon.py.
+    property var gameIcons: ({}) // app id -> path, or "" if there is none
+    readonly property string games: Object.keys(windowsByApp).filter(id => isGame(id) && !entryFor(id)).join(" ")
+    onGamesChanged: {
+        // "default" may be another game next time
+        const open = games.split(" ");
+        const kept = {};
+        for (const id in gameIcons)
+            if (open.includes(id))
+                kept[id] = gameIcons[id];
+        gameIcons = kept;
+        findGames();
+    }
+
+    function isGame(id: string): bool {
+        return /^steam_app_\w+$/.test(id);
+    }
+
+    function findGames(): void {
+        const wanted = games.split(" ").filter(id => id && gameIcons[id] === undefined);
+        if (gameFinder.running || !wanted.length)
+            return;
+        gameFinder.command = ["python3", `${Quickshell.shellDir}/game-icon.py`, ...wanted];
+        gameFinder.running = true;
+    }
+
+    Process {
+        id: gameFinder
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const found = Object.assign({}, root.gameIcons);
+                for (const id of gameFinder.command.slice(2))
+                    found[id] = "";
+                for (const line of text.split("\n")) {
+                    const [id, path] = line.split("\t");
+                    if (path)
+                        found[id] = path;
+                }
+                root.gameIcons = found;
+                moreGames.restart();
+            }
+        }
+    }
+
+    // Another may have been opened meanwhile
+    Timer {
+        id: moreGames
+
+        interval: 100
+        onTriggered: root.findGames()
     }
 
     // Entries load asynchronously; touching `applications` makes callers update once they arrive
