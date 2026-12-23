@@ -542,6 +542,7 @@ PanelWindow {
 
                 Toggle {
                     label: "Dance to the music"
+                    cost: 2
                     note: "The dock's edge moves with the sound"
                     on: panel.config.dance
                     onToggled: panel.shell.set("dance", !on)
@@ -550,6 +551,7 @@ PanelWindow {
                 Toggle {
                     visible: panel.config.dance
                     label: "Icons too"
+                    cost: 1
                     on: panel.config.danceIcons
                     onToggled: panel.shell.set("danceIcons", !on)
                 }
@@ -729,6 +731,7 @@ PanelWindow {
 
                 Toggle {
                     label: "A little pet"
+                    cost: 1
                     note: "Walks, naps and dances on the dock's upper edge"
                     on: panel.config.pet
                     onToggled: panel.shell.set("pet", !on)
@@ -752,6 +755,7 @@ PanelWindow {
 
                 Toggle {
                     label: "Weather on the dock"
+                    cost: 1
                     note: "Rain, snow or sunlight, from the weather in Tools"
                     on: panel.config.weatherGlass
                     onToggled: panel.shell.set("weatherGlass", !on)
@@ -759,7 +763,63 @@ PanelWindow {
             }
 
             Card {
+                id: computer
+
                 title: "This computer"
+
+                // What the dock uses now. Only looked at while this can be seen.
+                Item {
+                    id: usage
+
+                    property real last: 0
+                    property real at: 0
+                    property string now: "\u2026"
+
+                    function look(): void {
+                        stat.reload();
+                        memory.reload();
+                        const s = stat.text(), t = Date.now();
+                        const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
+                        const spent = (Number(f[11]) + Number(f[12])) * 10; // ms, as Linux counts in hundredths of a second
+                        const mb = Math.round(Number(memory.text().match(/RssAnon:\s+(\d+)/)?.[1] ?? 0) / 1024);
+                        if (at > 0)
+                            now = `${((spent - last) / (t - at) * 100).toFixed(1)}% of one core, ${mb} MB`;
+                        last = spent;
+                        at = t;
+                    }
+
+                    width: parent.width
+                    height: 56
+
+                    Label { text: "The dock uses now" }
+
+                    Label {
+                        anchors.right: parent.right
+                        color: panel.theme.muted
+                        text: usage.now
+                    }
+
+                    Label {
+                        y: 22
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: panel.quiet
+                        font.pixelSize: 11
+                        text: "What is marked \u201cUses more\u201d keeps the processor busy while it moves. All the rest costs next to nothing."
+                    }
+
+                    FileView { id: stat; path: "/proc/self/stat"; blockLoading: true }
+                    FileView { id: memory; path: "/proc/self/status"; blockLoading: true }
+
+                    Timer {
+                        interval: 2000
+                        repeat: true
+                        running: computer.visible
+                        triggeredOnStart: true
+                        onTriggered: usage.look()
+                        onRunningChanged: usage.at = 0
+                    }
+                }
 
                 Choice {
                     label: "Effects"
@@ -988,11 +1048,32 @@ PanelWindow {
         }
     }
 
+    // Said in words too, as not everyone tells the colors apart
+    component Cost: Rectangle {
+        property int level
+
+        visible: level > 0
+        width: costText.implicitWidth + 12
+        height: 16
+        radius: 8
+        color: Qt.alpha(level > 1 ? "#ff8a4c" : "#f2c14e", 0.22)
+
+        Label {
+            id: costText
+
+            anchors.centerIn: parent
+            font.pixelSize: 10
+            font.weight: Font.Medium
+            text: parent.level > 1 ? "Uses more" : "Uses a bit more"
+        }
+    }
+
     component Toggle: Item {
         id: toggle
 
         property string label
         property string note
+        property int cost // what it uses while it moves: 1 a little more, 2 more
         property bool on
 
         signal toggled
@@ -1001,8 +1082,17 @@ PanelWindow {
         height: note ? 36 : 24
 
         Label {
+            id: named
+
             y: toggle.note ? 0 : 4
             text: toggle.label
+        }
+
+        Cost {
+            anchors.left: named.right
+            anchors.leftMargin: 8
+            anchors.verticalCenter: named.verticalCenter
+            level: toggle.cost
         }
 
         Label {
