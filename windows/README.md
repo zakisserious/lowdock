@@ -46,7 +46,8 @@ the settings or with `startIcon`: `dock`, `orb`, `dots`, `tiles`, `petals`, or t
 
 ### On the icons
 
-Hold Ctrl and scroll on an app that plays sound to change the volume of only that app.
+Hold Ctrl and scroll on an app that plays sound to change the volume of only that app. Right-click it or what's
+playing, or rest on its preview, for a slider for its volume; click the speaker to mute it.
 
 A dot stands for each window, up to three, and a longer mark for the app you are in. Clicking that app goes to its next
 window, or puts it away if it has only one. Unread counts and download progress show on the icons of apps that put them on the taskbar, and an app's own menu entries, such as a new private

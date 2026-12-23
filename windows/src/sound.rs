@@ -24,6 +24,8 @@ pub enum Ask {
     Louder(String, f32),
     /// Only this program
     App(String, f32),
+    /// Only this program, to this loudness
+    SetApp(String, f32),
     /// Everything
     Master(f32),
     MuteAll,
@@ -32,8 +34,8 @@ pub enum Ask {
 }
 
 pub struct Sounds {
-    /// Program, in lower case -> how loud, and whether it is muted
-    pub now: Arc<Mutex<HashMap<String, (f32, bool)>>>,
+    /// Program, in lower case -> its peak, its loudness, and whether it is muted
+    pub now: Arc<Mutex<HashMap<String, (f32, f32, bool)>>>,
     active: Arc<AtomicBool>,
     /// How loud everything is, and whether it is muted
     pub master: Arc<Mutex<(f32, bool)>>,
@@ -80,6 +82,10 @@ fn streams(devices: &IMMDeviceEnumerator) -> Result<Vec<Stream>> {
 /// In whole hundredths, so that as many steps back end where they began
 fn louder(from: f32, by: f32) -> f32 {
     (((from + by) * 100.0).round() / 100.0).clamp(0.0, 1.0)
+}
+
+fn set_to(to: f32) -> f32 {
+    to.clamp(0.0, 1.0)
 }
 
 impl Sounds {
@@ -161,17 +167,26 @@ impl Sounds {
                                 }
                                 set = Some(set.map_or(v, |m| m.max(v)));
                             }
+                            Some(Ask::SetApp(p, to)) if *p == s.program => {
+                                let v = set_to(*to);
+                                let _ = s.volume.SetMasterVolume(v, std::ptr::null());
+                                set = Some(set.map_or(v, |m| m.max(v)));
+                            }
                             _ => {}
                         }
                     }
                 }
-                if let (Some(Ask::App(p, _)), Some(v)) = (&asked, set) {
+                if let (Some(Ask::App(p, _) | Ask::SetApp(p, _)), Some(v)) = (&asked, set) {
                     *last.lock().unwrap() = Some((p.clone(), v, Instant::now()));
                 }
-                let mut new: HashMap<String, (f32, bool)> = HashMap::new();
+                let mut new: HashMap<String, (f32, f32, bool)> = HashMap::new();
                 for s in &all {
-                    let (peak, muted) = unsafe { (s.meter.GetPeakValue().unwrap_or(0.0), s.volume.GetMute().is_ok_and(|m| m.as_bool())) };
-                    new.entry(s.program.clone()).and_modify(|e| *e = (e.0.max(peak), e.1 && muted)).or_insert((peak, muted));
+                    let (peak, loud, muted) = unsafe {
+                        (s.meter.GetPeakValue().unwrap_or(0.0), s.volume.GetMasterVolume().unwrap_or(1.0), s.volume.GetMute().is_ok_and(|m| m.as_bool()))
+                    };
+                    new.entry(s.program.clone()).and_modify(|e| {
+                        *e = (e.0.max(peak), e.1.max(loud), e.2 && muted);
+                    }).or_insert((peak, loud, muted));
                 }
                 heard = new.values().any(|v| v.0 > 0.001);
                 *out.lock().unwrap() = new;
@@ -194,7 +209,14 @@ impl Sounds {
 
 #[cfg(test)]
 mod tests {
-    use super::louder;
+    use super::{louder, set_to};
+
+    #[test]
+    fn volume_slider_stays_between_nothing_and_full() {
+        assert_eq!(set_to(-0.2), 0.0);
+        assert_eq!(set_to(0.35), 0.35);
+        assert_eq!(set_to(1.4), 1.0);
+    }
 
     #[test]
     fn steps_end_where_they_began() {

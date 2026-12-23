@@ -125,6 +125,8 @@ pub struct Row {
     pub swatch: Option<Colour>,
     /// Over what follows, and not to be chosen
     pub heading: bool,
+    /// The program whose volume this row's slider is for
+    pub volume: Option<String>,
     act: Act,
 }
 
@@ -418,6 +420,8 @@ pub struct Dock {
     pub press: Option<(Option<usize>, f32, f32, Instant)>,
     /// A shelf file whose press may become an OLE drag out of the shelf
     shelf_press: Option<(usize, f32, f32)>,
+    /// An app's volume slider being dragged: which program, its track, and the last value sent
+    volume_drag: Option<(String, Rect, f32)>,
     handled: bool,
     pub drag: Option<String>,
     /// The app or folder that the dragged one would join
@@ -513,7 +517,7 @@ const MENU: f32 = 640.0;
 const TICK: usize = 1;
 
 fn row(text: impl Into<String>, act: Act) -> Row {
-    Row { text: text.into(), checked: false, swatch: None, heading: false, act }
+    Row { text: text.into(), checked: false, swatch: None, heading: false, volume: None, act }
 }
 
 fn gap() -> Row {
@@ -726,7 +730,23 @@ impl Dock {
         if !self.config.sounds || item.kind != Kind::App {
             return None;
         }
-        self.sounds.now.lock().unwrap().get(&item.app.program).map(|(p, m)| ((p.sqrt() * 1.2).min(1.0), *m))
+        self.sounds.now.lock().unwrap().get(&item.app.program).map(|(p, _, m)| ((p.sqrt() * 1.2).min(1.0), *m))
+    }
+
+    /// How loud an app is and whether it is muted, if it has a sound stream
+    pub fn app_volume(&self, program: &str) -> Option<(f32, bool)> {
+        self.sounds.now.lock().unwrap().get(program).map(|(_, v, m)| (*v, *m))
+    }
+
+    /// The program that plays what Windows says is playing
+    pub fn playing_program(&self) -> Option<String> {
+        let p = self.playing()?;
+        let id = p.app.to_lowercase();
+        let found = self.sounds.now.lock().unwrap().keys().find(|k| media::plays(&id, k)).cloned();
+        if found.is_some() {
+            return found;
+        }
+        self.windows.iter().find(|w| media::plays(&id, &w.program)).map(|w| w.program.clone())
     }
 
     /// Which icons have a sound mark, and how high its bars are, to the nearest pixel or so
@@ -743,6 +763,19 @@ impl Dock {
                 }
             }
             all.extend(self.media_of(key).map(|p| (usize::MAX, p.can.iter().fold(0, |n, c| n * 2 + *c as u8), p.playing)));
+            let program = if key.as_str() == "&media" { self.playing_program() } else { self.items.iter().find(|i| i.key() == key.as_str()).map(|i| i.app.program.clone()) };
+            if let Some(program) = program.filter(|p| self.config.sounds && self.app_volume(p).is_some()) {
+                let (v, m) = self.app_volume(&program).unwrap_or((0.0, false));
+                all.push((usize::MAX - 1, (v * 100.0).round() as u8, m));
+            }
+        }
+        if let Popup::Menu { rows, .. } = &self.popup {
+            for row in rows {
+                if let Some(program) = &row.volume {
+                    let (v, m) = self.app_volume(program).unwrap_or((0.0, false));
+                    all.push((usize::MAX - 2, (v * 100.0).round() as u8, m));
+                }
+            }
         }
         all.extend(self.items.iter().enumerate().filter_map(|(i, item)| Some((i, (self.turned(item)? * 100.0) as u8, true))));
         all.extend(self.told.marks(self.playing()));
@@ -1289,6 +1322,7 @@ impl Dock {
             self.popup = Popup::None;
             self.popup_rect = None;
             self.shelf_press = None;
+            self.volume_drag = None;
             self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
@@ -1491,7 +1525,7 @@ impl Dock {
         if self.open && !covered {
             self.stay_on_top();
         }
-        let using = self.hovering || self.told.over || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering;
+        let using = self.hovering || self.told.over || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering || self.volume_drag.is_some();
         // The dock opened this one, so the pointer needn't be near
         let using = using || !covered && self.asking_login();
         let peeking = self.peek.is_some_and(|p| p.elapsed() < Duration::from_millis(2600));
@@ -1605,6 +1639,16 @@ impl Dock {
             let (dx, dy) = (x - wx, y - wy);
             self.rising = dy < -1.0 && -dy > dx.abs() * 0.3;
         }
+        if moved
+            && let Some((program, track, was)) = self.volume_drag.clone()
+        {
+            let v = ((self.pointer.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+            if (v - was).abs() > 0.004 {
+                self.volume_drag = Some((program.clone(), track, v));
+                self.sounds.ask(sound::Ask::SetApp(program, v));
+                self.dirty = true;
+            }
+        }
         if let Some((i, px, py)) = self.shelf_press {
             if (self.pointer.0 - px).hypot(self.pointer.1 - py) > 10.0 * self.scale {
                 self.shelf_press = None;
@@ -1627,7 +1671,7 @@ impl Dock {
         area.h += self.margin(); // down to the edge
         let mine = self.hovering || self.at_edge.is_some() || self.files_over || unsafe { WindowFromPoint(p) } == self.hwnd;
         let over_popup = self.open && self.popup_rect.is_some_and(|r| r.grown(2.0).holds(self.pointer.0, self.pointer.1));
-        let holding = self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.shelf_press.is_some();
+        let holding = self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some();
         let over_drop = self.open && !over_popup && !holding && self.told.holds(self.pointer);
         if over_drop != self.told.over || over_drop && self.told.on(was) != self.told.on(self.pointer) {
             self.told.over = over_drop;
@@ -1796,7 +1840,7 @@ impl Dock {
     // ---- Previews ----
 
     fn follow_previews(&mut self) {
-        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || !self.open {
+        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.volume_drag.is_some() || !self.open {
             self.preview_since = None;
             if self.drag.is_some() || self.files_over {
                 self.close_popup();
@@ -1971,7 +2015,7 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some();
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some();
         // Nothing to follow closely while it only sits there
         let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
             self.effects.between()
@@ -2284,6 +2328,15 @@ impl Dock {
         if self.told.over {
             return self.sounds.ask(sound::Ask::Master(by as f32 * -0.04));
         }
+        if self.over_popup {
+            let (x, y) = self.pointer;
+            let hit = self.hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone());
+            if let Some(Do::Volume(program, _)) = hit {
+                self.sounds.ask(sound::Ask::App(program, by as f32 * -0.05));
+                self.dirty = true;
+                return;
+            }
+        }
         if let Popup::Tool { id, first, .. } = &mut self.popup {
             match id {
                 Tool::Weather => {
@@ -2510,14 +2563,19 @@ impl Dock {
             Kind::Search => vec![row("Search", Act::Search), row("Remove from Dock", Act::Flip(|c| &mut c.search))],
             Kind::Media => {
                 let playing = self.playing().is_some_and(|p| p.playing);
-                vec![
+                let mut m = vec![
                     row(if playing { "Pause" } else { "Play" }, Act::Media(1)),
                     row("Next", Act::Media(2)),
                     row("Previous", Act::Media(0)),
-                    gap(),
-                    row("Go to Player", Act::Player),
-                    row("Remove from Dock", Act::Flip(|c| &mut c.media)),
-                ]
+                ];
+                if self.config.sounds
+                    && let Some(program) = self.playing_program().filter(|p| self.app_volume(p).is_some())
+                {
+                    m.push(gap());
+                    m.push(Row { volume: Some(program), ..row("Volume", Act::Nothing) });
+                }
+                m.extend([gap(), row("Go to Player", Act::Player), row("Remove from Dock", Act::Flip(|c| &mut c.media))]);
+                m
             }
             Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
             Kind::Timer(_) | Kind::Do(_) | Kind::Setting(_) => vec![row(item.app.name.clone(), Act::Activate(i.unwrap_or(0)))],
@@ -2553,6 +2611,7 @@ impl Dock {
                 m.push(gap());
                 let recent = m.len();
                 if let Some((_, muted)) = self.loudness(item) {
+                    m.push(Row { volume: Some(item.app.program.clone()), ..row("Volume", Act::Nothing) });
                     m.push(Row { checked: muted, ..row("Mute", Act::Mute(item.app.program.clone())) });
                     m.push(gap());
                 }
@@ -2681,7 +2740,7 @@ impl Dock {
             }
             Act::New(item) => self.launch(&item.app.path),
             Act::Mute(p) => {
-                let muted = self.sounds.now.lock().unwrap().get(&p).is_some_and(|s| s.1);
+                let muted = self.sounds.now.lock().unwrap().get(&p).is_some_and(|s| s.2);
                 self.sounds.ask(sound::Ask::Mute(p, !muted));
             }
             Act::Pin(a) => {
@@ -3227,6 +3286,11 @@ impl Dock {
                 self.hide();
             }
             Do::Tool(a) => self.do_tool(a),
+            Do::VolumeMute(program) => {
+                let muted = self.sounds.now.lock().unwrap().get(&program).is_some_and(|s| s.2);
+                self.sounds.ask(sound::Ask::Mute(program, !muted));
+            }
+            Do::Volume(..) => {}
             _ => {}
         }
         self.dirty = true;
@@ -3510,6 +3574,20 @@ impl Dock {
                 return;
             }
             Popup::Menu { rows, chosen, .. } => {
+                if let Some(program) = chosen.and_then(|i| rows.get(i)).and_then(|r| r.volume.clone()) {
+                    match k {
+                        VK_LEFT | VK_RIGHT => {
+                            self.sounds.ask(sound::Ask::App(program, if k == VK_RIGHT { 0.05 } else { -0.05 }));
+                            return;
+                        }
+                        VK_RETURN => {
+                            let muted = self.sounds.now.lock().unwrap().get(&program).is_some_and(|s| s.2);
+                            self.sounds.ask(sound::Ask::Mute(program, !muted));
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 let n = rows.len() as isize;
                 let step = match k {
                     VK_UP => -1,
@@ -3569,10 +3647,17 @@ impl Dock {
         if self.told.over || self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) {
             if matches!(self.popup, Popup::Start(_)) {
                 self.start_pressed();
-            } else if self.over_popup && matches!(self.popup, Popup::Tool { id: Tool::Shelf, .. }) {
+            } else if self.over_popup {
                 let (x, y) = self.pointer;
                 let hit = self.hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone());
-                if let Some(Do::Tool(Action::ShelfFile(i))) = hit
+                if let Some(Do::Volume(program, track)) = hit {
+                    let v = ((self.pointer.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+                    self.sounds.ask(sound::Ask::SetApp(program.clone(), v));
+                    self.volume_drag = Some((program, track, v));
+                    self.handled = true;
+                    self.dirty = true;
+                } else if matches!(self.popup, Popup::Tool { id: Tool::Shelf, .. })
+                    && let Some(Do::Tool(Action::ShelfFile(i))) = hit
                     && self.tools.shelf.kind(i) != crate::shelf::Kind::Gone
                 {
                     self.shelf_press = Some((i, self.pointer.0, self.pointer.1));
@@ -3592,6 +3677,10 @@ impl Dock {
     fn released(&mut self) {
         let press = self.press.take();
         self.shelf_press = None;
+        if self.volume_drag.take().is_some() {
+            self.handled = false;
+            return;
+        }
         if self.resize.take().is_some() {
             self.icons.clear();
             self.place(None);
@@ -4209,6 +4298,7 @@ pub fn run() -> Result<()> {
             launching: None,
             press: None,
             shelf_press: None,
+            volume_drag: None,
             handled: false,
             drag: None,
             drag_onto: None,
