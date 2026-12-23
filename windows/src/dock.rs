@@ -406,6 +406,8 @@ pub struct Dock {
     pub drag: Option<String>,
     /// The app or folder that the dragged one would join
     pub drag_onto: Option<String>,
+    /// What the dragged icon is over, and since when. Held there for a moment it would go into a folder with it
+    drag_near: Option<(String, Instant)>,
     pub resize: Option<(f32, f32)>,
     pub wanting: Vec<isize>,
     pub wanted_at: Instant,
@@ -1680,10 +1682,17 @@ impl Dock {
             }
         }
         if let Some(onto) = join {
-            self.drag_onto = Some(onto);
+            if self.drag_near.as_ref().is_none_or(|n| n.0 != onto) {
+                self.drag_onto = None;
+                self.drag_near = Some((onto, Instant::now()));
+            } else if self.drag_near.as_ref().is_some_and(|n| n.1.elapsed() > Duration::from_millis(450)) {
+                self.drag_onto = Some(onto);
+            }
             return;
         }
         self.drag_onto = None;
+        self.drag_near = None;
+        // Before what it is on or after it, by the half it is over
         let to = if let Some(ti) = target {
             let kind = self.items[ti].kind.clone();
             let path_at = self.items[ti].app.path.clone();
@@ -1699,7 +1708,11 @@ impl Dock {
                     let centre = (0..ti).map(|n| self.slot(n)).sum::<f32>() + self.slot(ti) / 2.0;
                     if at < centre { first } else { last + 1 }
                 }
-                Kind::App if pinned => self.pins.iter().position(|a| a.path == path_at).unwrap_or(self.pins.len()),
+                Kind::App if path_at == path => return,
+                Kind::App if pinned => {
+                    let centre = (0..ti).map(|n| self.slot(n)).sum::<f32>() + self.slot(ti) / 2.0;
+                    self.pins.iter().position(|a| a.path == path_at).map_or(self.pins.len(), |n| n + (at >= centre) as usize)
+                }
                 _ => self.pins.len(),
             }
         } else {
@@ -1707,7 +1720,7 @@ impl Dock {
         };
         match from {
             Some(from) if !self.pins.is_empty() => {
-                let to = to.min(self.pins.len() - 1);
+                let to = (to - (to > from) as usize).min(self.pins.len() - 1);
                 if from != to {
                     let a = self.pins.remove(from);
                     self.pins.insert(to, a);
@@ -3139,6 +3152,13 @@ impl Dock {
             self.changed();
         } else if let Some(path) = self.drag.take() {
             let onto = self.drag_onto.take();
+            // Only passing by, so it takes that place
+            if let Some((near, _)) = self.drag_near.take().filter(|_| onto.is_none())
+                && let (Some(from), Some(to)) = (self.pins.iter().position(|a| a.path == path), self.pins.iter().position(|a| a.path == near))
+            {
+                let a = self.pins.remove(from);
+                self.pins.insert(to, a);
+            }
             if let Some(target) = onto {
                 self.join_group(&path, &target);
             } else if self.dragged_out() {
@@ -3713,6 +3733,7 @@ pub fn run() -> Result<()> {
             handled: false,
             drag: None,
             drag_onto: None,
+            drag_near: None,
             resize: None,
             wanting: Vec::new(),
             wanted_at: now - Duration::from_secs(5),
