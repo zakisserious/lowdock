@@ -47,6 +47,7 @@ mod search;
 mod settings;
 mod sites;
 mod stats;
+mod weather;
 mod thumbs;
 #[cfg(all(test, windows))]
 mod times;

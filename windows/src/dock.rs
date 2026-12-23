@@ -404,6 +404,8 @@ pub struct Dock {
 
     pub panel: Option<Panel>,
     pub panel_pointer: (f32, f32),
+    /// The weather town field in the settings has the keyboard
+    pub place_focus: bool,
     pub panel_hits: Hits,
     sliding: Option<Slide>,
     /// How far down the settings are scrolled
@@ -1219,6 +1221,7 @@ impl Dock {
             if let Some(c) = self.config.edited(settings, &mut self.file) {
                 self.pins = c.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
                 self.config = c;
+                self.tools.weather.forget();
                 self.close_popup();
                 self.icons.clear();
                 self.refresh_items();
@@ -1581,6 +1584,9 @@ impl Dock {
         self.follow_pointer();
         self.take_pictures();
         if self.open {
+            if self.tools.weather.poll() {
+                self.dirty = true;
+            }
             self.look_at_tools();
         }
         if PLUGGED.swap(false, Ordering::Relaxed) {
@@ -1975,6 +1981,10 @@ impl Dock {
     fn scroll(&mut self, by: isize) {
         if let Popup::Tool { id, first, .. } = &mut self.popup {
             match id {
+                Tool::Weather => {
+                    let last = self.tools.weather.ahead().len().saturating_sub(8);
+                    *first = (*first as isize + by).clamp(0, last as isize) as usize;
+                }
                 Tool::Stats => {}
                 Tool::Clipboard => {
                     let last = self.tools.clips.items.len().saturating_sub(10);
@@ -2106,6 +2116,12 @@ impl Dock {
             return m;
         };
         match &item.kind {
+            Kind::Tool(Tool::Weather) => vec![
+                row("Open", Act::Activate(i.unwrap_or(0))),
+                row("Choose the Place\u{2026}", Act::Tool(Action::OpenSettings)),
+                gap(),
+                row("Remove from Dock", Act::Flip(|c| &mut c.weather)),
+            ],
             Kind::Tool(Tool::Stats) => vec![
                 row("Open", Act::Activate(i.unwrap_or(0))),
                 row("Task Manager", Act::TaskManager),
@@ -2382,6 +2398,16 @@ impl Dock {
         if self.config.stats && self.tools.stats.look() {
             self.dirty = true;
         }
+        if self.config.weather {
+            if let Some(place) = self.config.weather_place.clone()
+                && self.tools.weather.due()
+                && !self.tools.weather.busy()
+            {
+                self.tools.weather.ask(&place);
+            }
+        } else {
+            self.tools.weather.forget();
+        }
     }
 
     fn open_tool(&mut self, tool: Tool, i: usize) {
@@ -2423,6 +2449,26 @@ impl Dock {
             Action::StatsTaskManager => {
                 self.hide();
                 desktop::open("taskmgr.exe");
+            }
+            Action::OpenSettings => {
+                self.close_popup();
+                self.open_settings();
+            }
+            Action::PlaceField => {
+                self.place_focus = true;
+                if let Some(p) = &self.panel {
+                    focus(p.hwnd);
+                }
+            }
+            Action::ChoosePlace(i) => {
+                if let Some(f) = self.tools.place.found.get(i).cloned() {
+                    self.config.weather_fahrenheit = f.country.eq_ignore_ascii_case("US");
+                    self.config.weather_place = Some(f.place);
+                    self.tools.weather.forget();
+                    self.tools.place.forget();
+                    self.place_focus = false;
+                    self.changed();
+                }
             }
         }
     }
@@ -2525,6 +2571,41 @@ impl Dock {
         }
     }
 
+    fn place_typed(&mut self, c: Option<char>) {
+        if !self.place_focus {
+            return;
+        }
+        let Some(c) = c else { return };
+        match c {
+            '\r' | '\n' => {
+                let text = self.tools.place.text.trim().to_string();
+                if text.chars().count() < 2 {
+                    self.tools.place.said = "Type at least two letters".into();
+                    self.tools.place.found.clear();
+                } else {
+                    self.tools.place.ask();
+                }
+            }
+            '\u{8}' => {
+                self.tools.place.text.pop();
+                self.tools.place.said.clear();
+                self.tools.place.found.clear();
+            }
+            '\u{7f}' => {
+                self.tools.place.text.clear();
+                self.tools.place.said.clear();
+                self.tools.place.found.clear();
+            }
+            c if !c.is_control() && self.tools.place.text.chars().count() < 80 => {
+                self.tools.place.text.push(c);
+                self.tools.place.said.clear();
+                self.tools.place.found.clear();
+            }
+            _ => {}
+        }
+        self.draw_panel();
+    }
+
     fn close_settings(&mut self) {
         if let Some(p) = self.panel.take() {
             unsafe {
@@ -2534,6 +2615,8 @@ impl Dock {
             self.stale = true; // it may have been behind the glass
         }
         self.sliding = None;
+        self.place_focus = false;
+        self.tools.place.forget();
     }
 
     fn draw_panel(&mut self) {
@@ -2560,6 +2643,9 @@ impl Dock {
     }
 
     fn follow_panel(&mut self, p: POINT) {
+        if self.tools.place.poll() {
+            self.dirty = true;
+        }
         let Some(panel) = &self.panel else { return };
         let new = ((p.x - panel.at.0) as f32, (p.y - panel.at.1) as f32);
         let moved = new != self.panel_pointer;
@@ -2610,6 +2696,9 @@ impl Dock {
     fn click_panel(&mut self) {
         let (x, y) = self.panel_pointer;
         let Some(what) = self.panel_hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone()) else { return };
+        if !matches!(what, Do::Tool(Action::PlaceField)) {
+            self.place_focus = false;
+        }
         match what {
             Do::Dismiss => return self.close_settings(),
             Do::Slide(k) => {
@@ -2844,6 +2933,16 @@ impl Dock {
         }
         if let Popup::Tool { id, chosen, first, .. } = &mut self.popup {
             match id {
+                Tool::Weather => {
+                    let last = self.tools.weather.ahead().len().saturating_sub(8);
+                    match k {
+                        VK_LEFT => *first = first.saturating_sub(1),
+                        VK_RIGHT => *first = (*first + 1).min(last),
+                        VK_ESCAPE => return self.close_popup(),
+                        _ => {}
+                    }
+                    return;
+                }
                 Tool::Stats => {
                     if k == VK_ESCAPE {
                         return self.close_popup();
@@ -3106,6 +3205,9 @@ unsafe extern "system" fn on_panel(hwnd: HWND, message: u32, w: WPARAM, l: LPARA
                 d.draw_panel();
             });
         }
+        WM_CHAR => {
+            with(|d| d.place_typed(char::from_u32(w.0 as u32)));
+        }
         WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => {
             with(Dock::close_settings);
         }
@@ -3333,6 +3435,16 @@ pub fn run() -> Result<()> {
                     lyrics::fetch(title, artist, length.parse().unwrap_or(0.0));
                 }
             }
+            "weather" => {
+                if args.get(2).zip(args.get(3)).is_none_or(|(lat, lon)| !crate::weather::fetch(lat, lon)) {
+                    std::process::exit(2);
+                }
+            }
+            "geocode" => {
+                if args.get(2).is_none_or(|name| !crate::weather::geocode(name)) {
+                    std::process::exit(2);
+                }
+            }
             "update" => {
                 // The dock that is open may be another copy
                 let mine = || {
@@ -3525,6 +3637,7 @@ pub fn run() -> Result<()> {
             wanted_at: now - Duration::from_secs(5),
             panel: None,
             panel_pointer: (-1.0, -1.0),
+            place_focus: false,
             panel_hits: Vec::new(),
             sliding: None,
             scrolled: 0.0,

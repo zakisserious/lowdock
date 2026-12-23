@@ -93,6 +93,15 @@ copied (up to 512 KB in all), in memory only, and forgets them when the dock sto
 as private (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or the Windows history flags set to
 zero). Images are left out. **Pause the clipboard** (`clipboardPaused`) keeps nothing for now.
 
+### Weather
+
+**Show the weather** in the settings (`weather` in `dock.json`, off to begin with) puts the weather for a town on the
+dock. Type a town in the settings and press Enter: only then is Open-Meteo sent the name you typed. Choose one of what
+it finds and `weatherPlace` holds its name and coordinates, which are what is sent, rounded to about a kilometre, every
+30 minutes at most while the dock is on screen. It is tried again after 5 minutes if it couldn't be reached. Like any
+website it sees your IP address. The dock never works out where you are. **In Fahrenheit** (`weatherFahrenheit`) is set
+when you choose a town in the United States.
+
 ### System stats
 
 **Show system stats** in the settings (`stats` in `dock.json`, off to begin with) puts the processor and memory on the

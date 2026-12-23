@@ -80,6 +80,10 @@ pub struct Config {
     pub clipboard_paused: bool,
     /// How busy the processor and memory are
     pub stats: bool,
+    /// The weather, from Open-Meteo, for the place below
+    pub weather: bool,
+    pub weather_place: Option<crate::weather::Place>,
+    pub weather_fahrenheit: bool,
     /// From 0.1: "dodge", "always" or "hide"
     /// From colors.json, which other programs can write
     #[serde(skip)]
@@ -133,6 +137,9 @@ impl Default for Config {
             clipboard: false,
             clipboard_paused: false,
             stats: false,
+            weather: false,
+            weather_place: None,
+            weather_fahrenheit: false,
             found_colors: found_colors(&std::fs::read_to_string(desktop::config_dir().join(COLOURS)).unwrap_or_default()),
             stay: None,
         }

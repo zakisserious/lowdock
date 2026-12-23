@@ -221,6 +221,9 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `clipboard` | What you copied, to copy it again. Off to begin with. Kept in memory only, until the dock stops |
 | `clipboardPaused` | Keep nothing of what is copied for now |
 | `stats` | How busy the processor and memory are. Off to begin with. On Windows it reads them only while the dock is on screen |
+| `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
+| `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
+| `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |
