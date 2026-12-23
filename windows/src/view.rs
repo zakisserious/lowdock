@@ -3,6 +3,7 @@
 use crate::{
     canvas::{Canvas, Colour, Picture, Rect, Wave, both, pour::Pour},
     config::{self, PRESETS, Theme},
+    stats::Stats,
     desktop::Window,
     dock::{Dock, Item, Kind, Popup, present},
     search, tray,
@@ -62,6 +63,7 @@ pub enum Do {
     DockMode(u8),
     /// An app kept in a folder
     GroupApp(String),
+    Tool(crate::tools::Action),
     Dismiss,
 }
 
@@ -471,6 +473,7 @@ impl Dock {
                 let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
                 c.ink(&ink, at.x + (size - ink.w as f32) / 2.0, at.y + (size - ink.h as f32) / 2.0, on);
             }
+            Kind::Tool(tool) => self.tool_icon(c, at, *tool, &t),
             Kind::Media => {
                 let r = at.grown(-size * 0.06);
                 match playing.as_ref().and_then(|p| p.art.clone()) {
@@ -564,6 +567,105 @@ impl Dock {
                     c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
                 }
                 along += wide + 3.0 * s;
+            }
+        }
+    }
+
+    fn tool_icon(&self, c: &mut Canvas, r: Rect, tool: crate::tools::Tool, t: &Theme) {
+        let s = self.scale;
+        let tile = r.grown(-3.0 * s);
+        let tile_alpha = if tool == crate::tools::Tool::Shelf && self.files_over { 0.32 } else { 0.16 };
+        c.round(tile, r.w * 0.24, t.accent.alpha(tile_alpha));
+        match tool {
+            crate::tools::Tool::Shelf => {
+                let full = !self.tools.shelf.files.is_empty();
+                let ink = t.accent;
+                for row in 0..2 {
+                    let y = r.y + r.h * (0.46 + row as f32 * 0.26);
+                    c.round(Rect::new(r.x + r.w * 0.22, y, r.w * 0.56, 2.2 * s), 1.1 * s, ink);
+                    let n = if full && row == 0 { 3 } else { 2 };
+                    for k in 0..n {
+                        let w = r.w * 0.10;
+                        let x = r.x + r.w * 0.27 + k as f32 * r.w * 0.16;
+                        let tall = r.h * if k == 1 { 0.20 } else { 0.16 };
+                        c.round(Rect::new(x, y - tall, w, tall), 1.0 * s, ink.alpha(0.75));
+                    }
+                }
+            }
+            crate::tools::Tool::Weather => {
+                let (code, day) = self.tools.weather.now.as_ref().map_or((2, true), |n| (n.code, n.day));
+                self.weather_icon(c, r.grown(-2.0 * s), code, day, t);
+            }
+            crate::tools::Tool::Stats => {
+                let base = r.y + r.h * 0.74;
+                for (i, h) in [0.24, 0.42, 0.32, 0.56].into_iter().enumerate() {
+                    let w = r.w * 0.11;
+                    let x = r.x + r.w * 0.26 + i as f32 * r.w * 0.135;
+                    let tall = r.h * h;
+                    c.round(Rect::new(x, base - tall, w, tall), w / 2.0, t.accent.alpha(0.9));
+                }
+            }
+            crate::tools::Tool::Clipboard => {
+                let board = Rect::new(r.x + r.w * 0.28, r.y + r.h * 0.26, r.w * 0.44, r.h * 0.54);
+                c.outline(board, board.w * 0.16, 2.4 * s, t.accent);
+                c.round(Rect::new(board.x + board.w * 0.28, board.y - r.h * 0.06, board.w * 0.44, r.h * 0.13), 1.8 * s, t.accent);
+                for i in 0..2 {
+                    let y = board.y + board.h * (0.38 + i as f32 * 0.28);
+                    c.round(Rect::new(board.x + board.w * 0.2, y, board.w * 0.6, 1.8 * s), 0.9 * s, t.accent.alpha(0.85));
+                }
+            }
+        }
+    }
+
+    fn weather_icon(&self, c: &mut Canvas, r: Rect, code: i32, day: bool, t: &Theme) {
+        use crate::weather::WeatherIcon;
+        let s = self.scale;
+        let ink = t.accent;
+        let cloud_ink = t.text.alpha(0.78);
+        match crate::weather::icon(code, day) {
+            WeatherIcon::Clear => sun(c, r, ink, s),
+            WeatherIcon::Night => {
+                let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+                let rad = r.w.min(r.h) * 0.28;
+                c.round(Rect::new(cx - rad, cy - rad, rad * 2.0, rad * 2.0), rad, ink);
+                for (dx, dy, k) in [(-0.34, -0.34, 0.10), (0.30, -0.20, 0.07), (0.22, 0.32, 0.06)] {
+                    let z = r.w * k;
+                    c.round(Rect::new(cx + r.w * dx, cy + r.h * dy, z, z), z / 2.0, ink.alpha(0.75));
+                }
+            }
+            WeatherIcon::Partly => {
+                sun(c, Rect::new(r.x + r.w * 0.30, r.y + r.h * 0.0, r.w * 0.66, r.h * 0.66), ink, s);
+                cloud(c, Rect::new(r.x + r.w * 0.04, r.y + r.h * 0.36, r.w * 0.74, r.h * 0.58), cloud_ink);
+            }
+            WeatherIcon::Cloud => cloud(c, Rect::new(r.x + r.w * 0.06, r.y + r.h * 0.15, r.w * 0.88, r.h * 0.66), cloud_ink),
+            WeatherIcon::Fog => {
+                cloud(c, Rect::new(r.x + r.w * 0.06, r.y + r.h * 0.08, r.w * 0.88, r.h * 0.58), cloud_ink);
+                for i in 0..2 {
+                    let y = r.y + r.h * (0.74 + i as f32 * 0.14);
+                    c.round(Rect::new(r.x + r.w * 0.16, y, r.w * 0.68, 2.0 * s), s, cloud_ink.alpha(0.7));
+                }
+            }
+            WeatherIcon::Rain => {
+                cloud(c, Rect::new(r.x + r.w * 0.06, r.y + r.h * 0.04, r.w * 0.88, r.h * 0.62), cloud_ink);
+                for i in 0..3 {
+                    let x = r.x + r.w * (0.28 + i as f32 * 0.20);
+                    c.line((x + r.w * 0.05, r.y + r.h * 0.72), (x - r.w * 0.03, r.y + r.h * 0.94), 2.0 * s, ink);
+                }
+            }
+            WeatherIcon::Snow => {
+                cloud(c, Rect::new(r.x + r.w * 0.06, r.y + r.h * 0.04, r.w * 0.88, r.h * 0.62), cloud_ink);
+                for i in 0..3 {
+                    let x = r.x + r.w * (0.28 + i as f32 * 0.20);
+                    let d = r.w * 0.08;
+                    c.round(Rect::new(x - d / 2.0, r.y + r.h * 0.80, d, d), d / 2.0, ink);
+                }
+            }
+            WeatherIcon::Storm => {
+                cloud(c, Rect::new(r.x + r.w * 0.06, r.y + r.h * 0.02, r.w * 0.88, r.h * 0.62), cloud_ink);
+                let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.62);
+                c.line((x + r.w * 0.04, y), (x - r.w * 0.08, y + r.h * 0.20), 2.4 * s, ink);
+                c.line((x - r.w * 0.08, y + r.h * 0.20), (x + r.w * 0.06, y + r.h * 0.20), 2.4 * s, ink);
+                c.line((x + r.w * 0.06, y + r.h * 0.20), (x - r.w * 0.04, y + r.h * 0.40), 2.4 * s, ink);
             }
         }
     }
@@ -732,6 +834,7 @@ impl Dock {
                 r
             }
             Popup::Start(m) => self.draw_start(c, m, foot, t, &mut hits),
+            Popup::Tool { id, along, chosen, first } => self.draw_tool(c, foot, t, &mut hits, *id, *along, *chosen, *first),
             Popup::Preview { key, along } if key.as_str() == "&media" => self.draw_media(c, foot, *along, t, &mut hits),
             Popup::Preview { key, along } => {
                 let key = key.as_str().to_string();
@@ -828,6 +931,265 @@ impl Dock {
         self.popup = popup;
         self.popup_rect = Some(r);
         self.hits = hits;
+    }
+
+    fn draw_tool(
+        &mut self,
+        c: &mut Canvas,
+        foot: f32,
+        t: &Theme,
+        hits: &mut Hits,
+        id: crate::tools::Tool,
+        along: f32,
+        chosen: usize,
+        first: usize,
+    ) -> Rect {
+        let s = self.scale;
+        match id {
+            crate::tools::Tool::Shelf => {
+                let total = self.tools.shelf.files.len();
+                let empty = total == 0;
+                let visible = total.saturating_sub(first).min(16);
+                let rows = visible.div_ceil(4);
+                let grid_h = rows as f32 * 104.0 * s;
+                let tall = if empty { 96.0 * s } else { grid_h + 38.0 * s };
+                let r = self.popup_at(400.0 * s, tall, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                if empty {
+                    self.say(c, "Nothing on the shelf", r.x + r.w / 2.0, r.y + 38.0 * s, 13.0, 400, t.text, r.w - 20.0 * s, Side::Middle);
+                    self.say(c, "Drop files on it to have them at hand. They stay where they are.", r.x + r.w / 2.0, r.y + 58.0 * s, 12.0, 400, t.muted, r.w - 20.0 * s, Side::Middle);
+                    return r;
+                }
+                let (x0, cell) = (r.x + 6.0 * s, (r.w - 12.0 * s) / 4.0);
+                let end = (first + visible).min(total);
+                let files: Vec<(usize, String, crate::shelf::Kind)> = (first..end)
+                    .map(|i| (i, self.tools.shelf.files[i].clone(), self.tools.shelf.kind(i)))
+                    .collect();
+                for (i, path, kind) in files {
+                    let n = i - first;
+                    let at = Rect::new(x0 + (n % 4) as f32 * cell, r.y + (n / 4) as f32 * 104.0 * s, cell, 104.0 * s);
+                    let over = self.over(&at);
+                    if over || i == chosen && self.keys {
+                        c.round(at, 10.0 * s, t.text.alpha(0.12));
+                    }
+                    let gone = kind == crate::shelf::Kind::Gone;
+                    let thumb = Rect::new(at.x + (cell - 56.0 * s) / 2.0, at.y + 8.0 * s, 56.0 * s, 56.0 * s);
+                    match self.thumb(&path) {
+                        Some(p) => c.picture(&p, thumb, if gone { 0.35 } else { 1.0 }),
+                        None => {
+                            c.round(thumb.grown(-8.0 * s), 10.0 * s, t.muted.alpha(if gone { 0.15 } else { 0.3 }));
+                        }
+                    }
+                    let name = crate::shelf::name_of(&path);
+                    let shown = if gone { format!("{name} is gone") } else { name };
+                    let room = cell - 12.0 * s;
+                    let (one, two) = self.two_lines(&shown, room);
+                    self.say(c, &one, at.x + cell / 2.0, at.y + 74.0 * s, 11.0, 400, if gone { t.muted } else { t.text }, room, Side::Middle);
+                    if !two.is_empty() {
+                        self.say(c, &two, at.x + cell / 2.0, at.y + 88.0 * s, 11.0, 400, if gone { t.muted } else { t.text }, room, Side::Middle);
+                    }
+                    hits.push((at, Do::Tool(crate::tools::Action::ShelfFile(i))));
+                    let b = Rect::new(at.x + cell - 28.0 * s, at.y + 4.0 * s, 22.0 * s, 22.0 * s);
+                    if over {
+                        let bon = self.over(&b);
+                        if bon {
+                            c.round(b, 7.0 * s, t.text.alpha(0.18));
+                        }
+                        cross(c, b, 4.0 * s, 1.5 * s, t.text);
+                    }
+                    hits.push((b, Do::Tool(crate::tools::Action::RemoveShelf(i))));
+                }
+                let foot = r.y + grid_h;
+                self.say(c, "They stay where they are", r.x + 10.0 * s, foot + 19.0 * s, 12.0, 400, t.muted, 220.0 * s, Side::Left);
+                let label = "Take All Off";
+                let ink = self.words.get(label, 12.0 * s, 400);
+                let bw = ink.w as f32 + 20.0 * s;
+                let at = Rect::new(r.x + r.w - bw - 6.0 * s, foot + 4.0 * s, bw, 28.0 * s);
+                let over = self.over(&at);
+                c.round(at, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                self.say(c, label, at.x + at.w / 2.0, at.y + at.h / 2.0, 12.0, 400, t.text, at.w - 8.0 * s, Side::Middle);
+                hits.push((at, Do::Tool(crate::tools::Action::ClearShelf)));
+                r
+            }
+            crate::tools::Tool::Weather => {
+                let now = self.tools.weather.now.clone();
+                let place = self.config.weather_place.clone();
+                let short = place.as_ref().map_or(String::new(), |p| p.name.split(',').next().unwrap_or(&p.name).trim().to_string());
+                let fahrenheit = self.config.weather_fahrenheit;
+                let days = if now.is_some() { self.tools.weather.days_ahead() } else { Vec::new() };
+                let hours = if now.is_some() { self.tools.weather.ahead() } else { Vec::new() };
+                let tall = if now.is_some() { (178.0 + days.len() as f32 * 28.0 + 12.0) * s } else { 104.0 * s };
+                let r = self.popup_at(360.0 * s, tall, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                let Some(now) = now else {
+                    let message = if place.is_none() {
+                        "Which town should this be about?"
+                    } else if self.tools.weather.failed {
+                        "The weather couldn't be fetched"
+                    } else {
+                        "Asking for the weather\u{2026}"
+                    };
+                    self.say(c, message, r.x + r.w / 2.0, r.y + 36.0 * s, 13.0, 400, t.text, r.w - 20.0 * s, Side::Middle);
+                    if place.is_none() {
+                        let label = "Choose It in the Settings";
+                        let ink = self.words.get(label, 12.5 * s, 400);
+                        let bw = ink.w as f32 + 28.0 * s;
+                        let at = Rect::new(r.x + (r.w - bw) / 2.0, r.y + 58.0 * s, bw, 28.0 * s);
+                        let over = self.over(&at);
+                        c.round(at, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                        self.say(c, label, at.x + at.w / 2.0, at.y + at.h / 2.0, 12.5, 400, t.text, at.w - 8.0 * s, Side::Middle);
+                        hits.push((at, Do::Tool(crate::tools::Action::OpenSettings)));
+                    }
+                    return r;
+                };
+                self.weather_icon(c, Rect::new(r.x + 10.0 * s, r.y + 6.0 * s, 60.0 * s, 60.0 * s), now.code, now.day, t);
+                self.say(c, &crate::weather::degrees(now.warmth, fahrenheit), r.x + 82.0 * s, r.y + 26.0 * s, 34.0, 500, t.text, 160.0 * s, Side::Left);
+                self.say(c, crate::weather::say(now.code), r.x + 84.0 * s, r.y + 56.0 * s, 12.5, 400, t.text, r.w - 94.0 * s, Side::Left);
+                {
+                    let ink = self.words.within(&short, 13.0 * s, 600, r.w - 190.0 * s);
+                    c.ink(&ink, r.x + r.w - 10.0 * s - ink.w as f32, r.y + 16.0 * s - ink.h as f32 / 2.0, t.text);
+                }
+                if let Some(day) = days.first() {
+                    let said = format!("{} to {}", crate::weather::degrees(day.low, fahrenheit), crate::weather::degrees(day.high, fahrenheit));
+                    let ink = self.words.within(&said, 12.0 * s, 400, 160.0 * s);
+                    c.ink(&ink, r.x + r.w - 10.0 * s - ink.w as f32, r.y + 36.0 * s - ink.h as f32 / 2.0, t.muted);
+                }
+                c.round(Rect::new(r.x + 8.0 * s, r.y + 76.0 * s, r.w - 16.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.1));
+                let max = hours.len().saturating_sub(8);
+                let start = first.min(max);
+                let cell = (r.w - 8.0 * s) / 8.0;
+                for (k, hour) in hours.iter().skip(start).take(8).enumerate() {
+                    let index = start + k;
+                    let cx = r.x + 4.0 * s + (k as f32 + 0.5) * cell;
+                    let label = if index == 0 {
+                        "Now".to_string()
+                    } else {
+                        hour.at.get(11..13).and_then(|h| h.parse::<u32>().ok()).map_or(String::new(), |h| format!("{h}:00"))
+                    };
+                    self.say(c, &label, cx, r.y + 90.0 * s, 11.0, 400, t.muted, cell, Side::Middle);
+                    self.weather_icon(c, Rect::new(cx - 13.0 * s, r.y + 102.0 * s, 26.0 * s, 26.0 * s), hour.code, hour.day, t);
+                    self.say(c, &crate::weather::degrees(hour.warmth, fahrenheit), cx, r.y + 142.0 * s, 13.0, 400, t.text, cell, Side::Middle);
+                }
+                let mut y = r.y + 178.0 * s;
+                for (i, day) in days.iter().enumerate() {
+                    let name = if i == 0 { "Today".to_string() } else { crate::weather::weekday_name(&day.date).to_string() };
+                    self.say(c, &name, r.x + 12.0 * s, y + 14.0 * s, 12.5, 400, t.text, 100.0 * s, Side::Left);
+                    self.weather_icon(c, Rect::new(r.x + 132.0 * s, y + 4.0 * s, 18.0 * s, 18.0 * s), day.code, true, t);
+                    let said = format!("{} to {}", crate::weather::degrees(day.low, fahrenheit), crate::weather::degrees(day.high, fahrenheit));
+                    let ink = self.words.within(&said, 12.5 * s, 500, 160.0 * s);
+                    c.ink(&ink, r.x + r.w - 12.0 * s - ink.w as f32, y + 14.0 * s - ink.h as f32 / 2.0, t.text);
+                    y += 28.0 * s;
+                }
+                r
+            }
+            crate::tools::Tool::Stats => {
+                let stats = &self.tools.stats;
+                let past = stats.past.clone();
+                let (processor, memory, memory_all, part) = (stats.processor, stats.memory, stats.memory_all, stats.memory_part());
+                let r = self.popup_at(300.0 * s, 142.0 * s, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                let (x, w) = (r.x + 10.0 * s, r.w - 20.0 * s);
+                let mut y = r.y + 8.0 * s;
+                self.say(c, "Processor", x, y + 12.0 * s, 13.0, 400, t.text, w - 90.0 * s, Side::Left);
+                let said = if processor < 0 { "\u{2026}".into() } else { format!("{processor}%") };
+                let ink = self.words.get(&said, 13.0 * s, 600);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.text);
+                y += 24.0 * s;
+                let chart = Rect::new(x, y, w, 34.0 * s);
+                let cell = (chart.w + 2.0 * s) / 40.0;
+                let bar = (cell - 2.0 * s).max(1.0);
+                for i in 0..40 {
+                    let at = i as isize - 40 + past.len() as isize;
+                    let v = if at >= 0 { past.get(at as usize).copied() } else { None };
+                    let tall = v.map_or(2.0 * s, |p| (chart.h * (p as f32 / 100.0).clamp(0.0, 1.0)).max(2.0 * s));
+                    let colour = if v.is_some() { t.accent } else { t.text.alpha(0.12) };
+                    c.round(Rect::new(chart.x + i as f32 * cell, chart.y + chart.h - tall, bar, tall), (bar / 2.0).min(1.5 * s), colour);
+                }
+                y += 34.0 * s + 4.0 * s;
+                self.say(c, "Memory", x, y + 12.0 * s, 13.0, 400, t.text, w - 160.0 * s, Side::Left);
+                let said = format!("{} of {}", Stats::size(memory), Stats::size(memory_all));
+                let ink = self.words.get(&said, 13.0 * s, 600);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.text);
+                y += 24.0 * s;
+                c.round(Rect::new(x, y, w, 6.0 * s), 3.0 * s, t.text.alpha(0.12));
+                c.round(Rect::new(x, y, w * part.clamp(0.0, 1.0), 6.0 * s), 3.0 * s, t.accent);
+                y += 6.0 * s + 10.0 * s;
+                let button = Rect::new(x, y, w, 28.0 * s);
+                let over = self.over(&button);
+                c.round(button, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                self.say(c, "Open Task Manager", button.x + button.w / 2.0, button.y + button.h / 2.0, 13.0, 400, t.text, button.w - 8.0 * s, Side::Middle);
+                hits.push((button, Do::Tool(crate::tools::Action::StatsTaskManager)));
+                r
+            }
+            crate::tools::Tool::Clipboard => {
+                let paused = self.config.clipboard_paused;
+                let total = self.tools.clips.items.len();
+                let hint = if paused { Some("Paused. Nothing is kept") } else if total == 0 { Some("What you copy will be here") } else { None };
+                let visible = total.saturating_sub(first).min(10);
+                let list_h = if hint.is_some() { 0.0 } else { visible as f32 * 44.0 * s };
+                let tall = 38.0 * s + if hint.is_some() { 44.0 * s } else { 0.0 } + list_h;
+                let r = self.popup_at(340.0 * s, tall, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                self.say(c, "Clipboard", r.x + 10.0 * s, r.y + 19.0 * s, 13.0, 600, t.text, 160.0 * s, Side::Left);
+                let mut to = r.x + r.w - 6.0 * s;
+                // Clear first, then Pause, both at the right of the title
+                if total > 0 {
+                    let ink = self.words.get("Clear", 12.0 * s, 400);
+                    let bw = ink.w as f32 + 20.0 * s;
+                    let at = Rect::new(to - bw, r.y + 7.0 * s, bw, 24.0 * s);
+                    let over = self.over(&at);
+                    c.round(at, 12.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                    self.say(c, "Clear", at.x + at.w / 2.0, at.y + at.h / 2.0, 12.0, 400, t.text, at.w - 8.0 * s, Side::Middle);
+                    hits.push((at, Do::Tool(crate::tools::Action::ClearClips)));
+                    to = at.x - 6.0 * s;
+                }
+                {
+                    let label = if paused { "Paused" } else { "Pause" };
+                    let ink = self.words.get(label, 12.0 * s, 400);
+                    let bw = ink.w as f32 + 20.0 * s;
+                    let at = Rect::new(to - bw, r.y + 7.0 * s, bw, 24.0 * s);
+                    let over = self.over(&at);
+                    c.round(at, 12.0 * s, if paused { t.accent.alpha(0.85) } else if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                    self.say(c, label, at.x + at.w / 2.0, at.y + at.h / 2.0, 12.0, 400, if paused { t.surface } else { t.text }, at.w - 8.0 * s, Side::Middle);
+                    hits.push((at, Do::Tool(crate::tools::Action::PauseClips)));
+                }
+                if let Some(hint) = hint {
+                    self.say(c, hint, r.x + r.w / 2.0, r.y + 60.0 * s, 12.0, 400, t.muted, r.w - 20.0 * s, Side::Middle);
+                } else {
+                    let mut y = r.y + 38.0 * s;
+                    let end = (first + visible).min(total);
+                    let items: Vec<(usize, String)> = (first..end)
+                        .map(|i| (i, self.tools.clips.items[i].chars().take(400).collect()))
+                        .collect();
+                    for (i, text) in items {
+                        let at = Rect::new(r.x + 4.0 * s, y, r.w - 8.0 * s, 44.0 * s);
+                        let over = self.over(&at);
+                        if over || i == chosen && self.keys {
+                            c.round(at, 8.0 * s, t.text.alpha(0.11));
+                        }
+                        let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let shown: String = flat.chars().take(200).collect();
+                        let (one, two) = self.two_lines(&shown, at.w - 44.0 * s);
+                        self.say(c, &one, at.x + 10.0 * s, y + 15.0 * s, 12.5, 400, t.text, at.w - 44.0 * s, Side::Left);
+                        if !two.is_empty() {
+                            self.say(c, &two, at.x + 10.0 * s, y + 30.0 * s, 11.0, 400, t.muted, at.w - 44.0 * s, Side::Left);
+                        }
+                        hits.push((at, Do::Tool(crate::tools::Action::Clip(i))));
+                        let b = Rect::new(at.x + at.w - 30.0 * s, y + 11.0 * s, 22.0 * s, 22.0 * s);
+                        if over {
+                            let bon = self.over(&b);
+                            if bon {
+                                c.round(b, 7.0 * s, t.text.alpha(0.18));
+                            }
+                            cross(c, b, 4.0 * s, 1.5 * s, t.text);
+                        }
+                        hits.push((b, Do::Tool(crate::tools::Action::RemoveClip(i))));
+                        y += 44.0 * s;
+                    }
+                }
+                r
+            }
+        }
     }
 
     fn draw_media(&mut self, c: &mut Canvas, foot: f32, along: f32, t: &Theme, hits: &mut Hits) -> Rect {
@@ -1105,6 +1467,56 @@ impl Dock {
                 toggle!("Trash", cf.trash, true, Do::Flip(|c| &mut c.trash));
                 toggle!("USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
                 toggle!("Clock and system tray", cf.clock, cf.replace_taskbar, Do::Flip(|c| &mut c.clock));
+                heading!("Tools");
+                toggle!("File shelf (drop files on it)", cf.shelf, true, Do::Flip(|c| &mut c.shelf));
+                toggle!("Weather (asks open-meteo.com for the town)", cf.weather, true, Do::Flip(|c| &mut c.weather));
+                if cf.weather {
+                    self.say(c, "Weather town", x, y + 10.0 * s, 12.0, 400, t.muted, w, Side::Left);
+                    y += 20.0 * s;
+                    let field = Rect::new(x, y, w, 30.0 * s);
+                    c.round(field, 9.0 * s, t.text.alpha(0.09));
+                    if self.place_focus {
+                        c.outline(field, 9.0 * s, 1.0 * s, t.accent);
+                    }
+                    let hint = self.tools.place.text.is_empty();
+                    let words = if hint {
+                        match &cf.weather_place {
+                            Some(p) => format!("{}. Type another to change it", p.name),
+                            None => "Type a town and press Enter".into(),
+                        }
+                    } else {
+                        self.tools.place.text.clone()
+                    };
+                    self.say(c, &words, field.x + 12.0 * s, field.y + field.h / 2.0, 13.0, 400, if hint { t.muted } else { t.text }, field.w - 24.0 * s, Side::Left);
+                    if !hint {
+                        let ink = self.words.within(&self.tools.place.text, 13.0 * s, 400, field.w - 24.0 * s);
+                        let caret = (field.x + 12.0 * s + ink.w as f32 + 2.0 * s).min(field.x + field.w - 8.0 * s);
+                        c.round(Rect::new(caret, field.y + 8.0 * s, 1.5 * s, field.h - 16.0 * s), 0.0, t.accent);
+                    }
+                    hits.push((field, Do::Tool(crate::tools::Action::PlaceField)));
+                    y += 30.0 * s + 6.0 * s;
+                    let said = self.tools.place.said.clone();
+                    if !said.is_empty() {
+                        self.say(c, &said, x, y + 8.0 * s, 12.0, 400, t.muted, w, Side::Left);
+                        y += 20.0 * s;
+                    }
+                    let found = self.tools.place.found.clone();
+                    for (i, f) in found.iter().enumerate() {
+                        let at = Rect::new(x, y, w, 30.0 * s);
+                        let over = self.over(&at);
+                        c.round(at, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                        self.say(c, &f.place.name, at.x + 12.0 * s, at.y + 15.0 * s, 12.5, 400, t.text, at.w - 24.0 * s, Side::Left);
+                        hits.push((at, Do::Tool(crate::tools::Action::ChoosePlace(i))));
+                        y += 34.0 * s;
+                    }
+                    if !found.is_empty() {
+                        y += 4.0 * s;
+                    }
+                    toggle!("In Fahrenheit", cf.weather_fahrenheit, true, Do::Flip(|c| &mut c.weather_fahrenheit));
+                }
+                toggle!("Processor and memory", cf.stats, true, Do::Flip(|c| &mut c.stats));
+                toggle!("Clipboard history (never saved)", cf.clipboard, true, Do::Flip(|c| &mut c.clipboard));
+                toggle!("Pause the clipboard", cf.clipboard_paused, cf.clipboard, Do::Flip(|c| &mut c.clipboard_paused));
                 if !cf.ignored.is_empty() {
                     heading!("Kept off the dock");
                     let mut at = x;
@@ -1149,6 +1561,24 @@ impl Dock {
         self.pointer = pointer;
         y + 16.0 * s + self.scrolled
     }
+}
+
+fn sun(c: &mut Canvas, r: Rect, ink: Colour, s: f32) {
+    let (cx, cy) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+    let rad = r.w.min(r.h) * 0.22;
+    c.round(Rect::new(cx - rad, cy - rad, rad * 2.0, rad * 2.0), rad, ink);
+    for i in 0..8 {
+        let a = i as f32 / 8.0 * std::f32::consts::TAU;
+        let (dx, dy) = (a.cos(), a.sin());
+        c.line((cx + dx * rad * 1.45, cy + dy * rad * 1.45), (cx + dx * rad * 1.9, cy + dy * rad * 1.9), (rad * 0.28).max(1.2 * s), ink);
+    }
+}
+
+fn cloud(c: &mut Canvas, r: Rect, ink: Colour) {
+    let (w, h) = (r.w, r.h);
+    c.round(Rect::new(r.x + w * 0.10, r.y + h * 0.46, w * 0.80, h * 0.28), h * 0.14, ink);
+    c.round(Rect::new(r.x + w * 0.22, r.y + h * 0.28, w * 0.32, h * 0.34), w * 0.16, ink);
+    c.round(Rect::new(r.x + w * 0.42, r.y + h * 0.16, w * 0.36, h * 0.42), w * 0.18, ink);
 }
 
 /// A ring with this much of it left

@@ -10,6 +10,7 @@ pub mod told;
 
 use crate::{
     aside,
+    tools::{Action, Tool},
     canvas::{Canvas, Colour, Picture, Rect, UNUSED},
     config::{self, Config, PRESETS, Pin},
     desktop::{self, App, File, Sheet, Window, Words},
@@ -72,6 +73,8 @@ pub enum Kind {
     Setting(usize),
     /// A folder of pinned apps, by name
     Group(String),
+    /// One of the everyday tools
+    Tool(Tool),
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +107,7 @@ impl Item {
         match &self.kind {
             Kind::Media => "&media".into(),
             Kind::Group(name) => format!("/{name}"),
+            Kind::Tool(t) => t.key().into(),
             _ => self.app.program.clone(),
         }
     }
@@ -181,6 +185,7 @@ pub enum Popup {
     Preview { key: String, along: f32 },
     Start(Box<start::StartMenu>),
     Group { name: String, along: f32, chosen: Option<usize>, first: usize },
+    Tool { id: Tool, along: f32, chosen: usize, first: usize },
 }
 
 #[derive(Clone)]
@@ -235,6 +240,7 @@ enum Act {
     Eject(String),
     Minute,
     Update,
+    Tool(Action),
 }
 
 /// Room on a screen that windows are kept off: how much, on which edge and of which screen
@@ -417,6 +423,8 @@ pub struct Dock {
 
     pub panel: Option<Panel>,
     pub panel_pointer: (f32, f32),
+    /// The weather town field in the settings has the keyboard
+    pub place_focus: bool,
     pub panel_hits: Hits,
     sliding: Option<Slide>,
     /// Which page of the settings is open, one of view::SETTINGS_PAGES
@@ -459,6 +467,9 @@ pub struct Dock {
     /// What the pointer rests on in a popup, whose name is cut short: that, since when, and whether it was shown
     pub resting_on: Option<(String, Instant, bool)>,
     pub updates: Updates,
+    pub tools: crate::tools::Tools,
+    /// When the stats and weather were last looked at
+    tool_looked: Instant,
     /// Escape comes here
     escape: bool,
     /// What was beside the glass when it was last looked at, and how many times in a row that had changed
@@ -756,6 +767,7 @@ impl Dock {
     pub fn name_of(&self, i: usize) -> String {
         match &self.items[i].kind {
             Kind::Media => self.playing().map(|p| p.title).unwrap_or_default(),
+            Kind::Tool(t) => self.tools.name_of(*t, &self.config),
             Kind::Countdown => self.countdown.map_or(String::new(), |c| if c.left() > 0.0 { format!("{} left", search::clock(c.left().ceil() as u32)) } else { "Time's up".into() }),
             Kind::Do(n) if self.sure == Some(*n) => format!("Press Enter again to {}", search::ACTIONS[*n].0.to_lowercase()),
             _ => match self.turned(&self.items[i]) {
@@ -981,6 +993,10 @@ impl Dock {
         if self.config.media && self.playing().is_some() {
             places.push(Item::plain(Kind::Media, ""));
         }
+        for tool in crate::tools::Tools::ids(&self.config) {
+            let name = self.tools.name_of(tool, &self.config);
+            places.push(Item::plain(Kind::Tool(tool), &name));
+        }
         for f in &self.config.folders {
             let name = f.trim_end_matches('\\').rsplit('\\').next().unwrap_or(f);
             let mut i = Item::plain(Kind::Folder, name);
@@ -1200,7 +1216,10 @@ impl Dock {
                 crate::sites::ask(&address);
             }
             if let Some(path) = f.key.strip_prefix("|file") {
-                if matches!(self.popup, Popup::Stack { .. } | Popup::Start(_)) {
+                if matches!(self.popup, Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }) {
+                    if self.thumbs.len() >= 32 && !matches!(self.popup, Popup::Start(_)) {
+                        self.thumbs.clear();
+                    }
                     self.thumbs.insert(path.into(), f.picture);
                 }
                 continue;
@@ -1265,6 +1284,7 @@ impl Dock {
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
             self.views.clear();
+            self.thumbs.clear();
             self.dirty = true;
         }
     }
@@ -1311,6 +1331,9 @@ impl Dock {
     /// What has changed on the desktop, a few times a second
     fn look(&mut self) {
         self.looked = Instant::now();
+        if !self.open {
+            self.tools.stats.forget();
+        }
         if self.effects.look(&self.config.effects, self.looked, crate::effects::Computer::now) {
             self.effects_changed();
         }
@@ -1362,6 +1385,7 @@ impl Dock {
             if let Some(c) = self.config.edited(settings, &mut self.file) {
                 self.pins = c.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
                 self.config = c;
+                self.tools.weather.forget();
                 self.close_popup();
                 self.icons.clear();
                 self.refresh_items();
@@ -1608,7 +1632,7 @@ impl Dock {
                 *chosen = Some(i);
             }
         }
-        let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }); // while choosing from a menu
+        let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }); // while choosing from a menu
         if over && !still && (moved || !self.keys) {
             let cursor = x - self.row_left();
             if (cursor - self.cursor).abs() > 0.4 {
@@ -1792,6 +1816,12 @@ impl Dock {
         self.files_over &= crate::drop::OVER.load(Ordering::Relaxed);
         self.follow_pointer();
         self.take_pictures();
+        if self.open {
+            if self.tools.weather.poll() {
+                self.dirty = true;
+            }
+            self.look_at_tools();
+        }
         if PLUGGED.swap(false, Ordering::Relaxed) {
             self.refresh_items();
             self.dirty = true;
@@ -1825,7 +1855,7 @@ impl Dock {
             }
         }
         // A menu doesn't take the keyboard, so without this Escape would go to the app behind it
-        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Group { .. });
+        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Group { .. } | Popup::Tool { .. });
         if menu != self.escape {
             self.escape = menu;
             unsafe {
@@ -2104,6 +2134,7 @@ impl Dock {
                 desktop::power(*n);
             }
             Kind::Setting(n) => desktop::open(&crate::settings::path(*n)),
+            Kind::Tool(t) => self.open_tool(*t, i),
             Kind::Drive => desktop::open(&item.app.path),
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
@@ -2173,12 +2204,24 @@ impl Dock {
 
     pub fn dropped(&mut self, files: Vec<String>) {
         let item = self.hot_for_files().and_then(|i| self.items.get(i)).cloned();
-        if let Some(item) = item.filter(|_| !files.is_empty()) {
-            match item.kind {
-                Kind::App => desktop::open_with(&item.app.path, &files),
-                Kind::Folder => desktop::move_files(&files, &item.app.path),
-                Kind::Bin => desktop::bin_files(&files),
-                _ => {}
+        if !files.is_empty() {
+            let takes_nothing = item.as_ref().is_none_or(|i| {
+                matches!(
+                    i.kind,
+                    Kind::Tool(_) | Kind::Search | Kind::Media | Kind::Start | Kind::Divider | Kind::Timer(_) | Kind::Countdown | Kind::Do(_) | Kind::Setting(_) | Kind::Web(_) | Kind::Answer(_)
+                )
+            });
+            if self.config.shelf && (takes_nothing || item.as_ref().is_some_and(|i| i.kind == Kind::Tool(Tool::Shelf))) {
+                if self.tools.shelf.add(&files) {
+                    self.shelf_changed();
+                }
+            } else if let Some(item) = item {
+                match item.kind {
+                    Kind::App => desktop::open_with(&item.app.path, &files),
+                    Kind::Folder => desktop::move_files(&files, &item.app.path),
+                    Kind::Bin => desktop::bin_files(&files),
+                    _ => {}
+                }
             }
         }
         self.hide();
@@ -2191,6 +2234,25 @@ impl Dock {
     fn scroll(&mut self, by: isize) {
         if self.told.over {
             return self.sounds.ask(sound::Ask::Master(by as f32 * -0.04));
+        }
+        if let Popup::Tool { id, first, .. } = &mut self.popup {
+            match id {
+                Tool::Weather => {
+                    let last = self.tools.weather.ahead().len().saturating_sub(8);
+                    *first = (*first as isize + by).clamp(0, last as isize) as usize;
+                }
+                Tool::Shelf => {
+                    let last = self.tools.shelf.files.len().saturating_sub(16);
+                    *first = (*first as isize + by * 4).clamp(0, last as isize) as usize;
+                }
+                Tool::Stats => {}
+                Tool::Clipboard => {
+                    let last = self.tools.clips.items.len().saturating_sub(10);
+                    *first = (*first as isize + by * 3).clamp(0, last as isize) as usize;
+                }
+            }
+            self.dirty = true;
+            return;
         }
         if matches!(self.popup, Popup::Start(_)) {
             return self.start_scrolled(by);
@@ -2347,6 +2409,34 @@ impl Dock {
             return m;
         };
         match &item.kind {
+            Kind::Tool(Tool::Shelf) => {
+                let mut m = vec![row("Open", Act::Activate(i.unwrap_or(0)))];
+                if !self.tools.shelf.files.is_empty() {
+                    m.push(row("Take Everything Off", Act::Tool(Action::ClearShelf)));
+                }
+                m.extend([gap(), row("Remove from Dock", Act::Flip(|c| &mut c.shelf))]);
+                m
+            }
+            Kind::Tool(Tool::Weather) => vec![
+                row("Open", Act::Activate(i.unwrap_or(0))),
+                row("Choose the Place\u{2026}", Act::Tool(Action::OpenSettings)),
+                gap(),
+                row("Remove from Dock", Act::Flip(|c| &mut c.weather)),
+            ],
+            Kind::Tool(Tool::Stats) => vec![
+                row("Open", Act::Activate(i.unwrap_or(0))),
+                row("Task Manager", Act::TaskManager),
+                gap(),
+                row("Remove from Dock", Act::Flip(|c| &mut c.stats)),
+            ],
+            Kind::Tool(Tool::Clipboard) => {
+                let mut m = vec![row("Open", Act::Activate(i.unwrap_or(0))), Row { checked: c.clipboard_paused, ..row("Pause", Act::Flip(|c| &mut c.clipboard_paused)) }];
+                if !self.tools.clips.items.is_empty() {
+                    m.push(row("Clear", Act::Tool(Action::ClearClips)));
+                }
+                m.extend([gap(), row("Remove from Dock", Act::Flip(|c| &mut c.clipboard))]);
+                m
+            }
             Kind::Bin => {
                 let mut m = vec![row("Open", Act::OpenBin)];
                 if self.bin_full {
@@ -2522,6 +2612,7 @@ impl Dock {
             Act::Notifications => taskbar::windows_key(Some(VK_N)),
             Act::OpenBin => desktop::open("shell:RecycleBinFolder"),
             Act::Update => self.updates.go(),
+            Act::Tool(a) => self.do_tool(a),
             Act::Empty => aside::empty_bin(),
             Act::OpenFolder(p) => desktop::open(&p),
             // Can take a while, and says it itself if it can't
@@ -2614,6 +2705,144 @@ impl Dock {
         }
     }
 
+    /// Stats and the weather are only read while the dock is on screen
+    fn look_at_tools(&mut self) {
+        if self.tool_looked.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.tool_looked = Instant::now();
+        if self.config.stats && self.tools.stats.look() {
+            self.dirty = true;
+        }
+        if self.config.weather {
+            if let Some(place) = self.config.weather_place.clone()
+                && self.tools.weather.due()
+                && !self.tools.weather.busy()
+            {
+                self.tools.weather.ask(&place);
+            }
+        } else {
+            self.tools.weather.forget();
+        }
+    }
+
+    /// Stores the shelf's list, and says how many are on it
+    fn shelf_changed(&mut self) {
+        self.tools.shelf.look();
+        self.tools.shelf.save(&desktop::config_dir().join("shelf.json"));
+        self.refresh_items();
+        self.dirty = true;
+    }
+
+    fn open_tool(&mut self, tool: Tool, i: usize) {
+        self.close_popup();
+        if tool == Tool::Shelf {
+            self.tools.shelf.look();
+        }
+        let along = self.middle(i);
+        self.popup = Popup::Tool { id: tool, along, chosen: 0, first: 0 };
+        self.dirty = true;
+    }
+
+    fn do_tool(&mut self, action: Action) {
+        match action {
+            Action::Clip(i) => {
+                if let Some(text) = self.tools.clips.items.get(i).cloned() {
+                    desktop::copy(self.hwnd, &text);
+                    self.tools.clips.seen = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+                    self.hide();
+                }
+            }
+            Action::RemoveClip(i) => {
+                self.tools.clips.remove(i);
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    *chosen = (*chosen).min(self.tools.clips.items.len().saturating_sub(1));
+                    *first = (*first).min(self.tools.clips.items.len().saturating_sub(10));
+                }
+                self.dirty = true;
+            }
+            Action::ClearClips => {
+                self.tools.clips.clear();
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    *chosen = 0;
+                    *first = 0;
+                }
+                self.dirty = true;
+            }
+            Action::PauseClips => {
+                self.config.clipboard_paused = !self.config.clipboard_paused;
+                self.changed();
+            }
+            Action::StatsTaskManager => {
+                self.hide();
+                desktop::open("taskmgr.exe");
+            }
+            Action::OpenSettings => {
+                self.close_popup();
+                self.open_settings();
+            }
+            Action::PlaceField => {
+                self.place_focus = true;
+                if let Some(p) = &self.panel {
+                    focus(p.hwnd);
+                }
+            }
+            Action::ChoosePlace(i) => {
+                if let Some(f) = self.tools.place.found.get(i).cloned() {
+                    self.config.weather_fahrenheit = f.country.eq_ignore_ascii_case("US");
+                    self.config.weather_place = Some(f.place);
+                    self.tools.weather.forget();
+                    self.tools.place.forget();
+                    self.place_focus = false;
+                    self.changed();
+                }
+            }
+            Action::ShelfFile(i) => {
+                if self.tools.shelf.kind(i) != crate::shelf::Kind::Gone
+                    && let Some(path) = self.tools.shelf.files.get(i).cloned()
+                {
+                    desktop::open(&path);
+                    self.hide();
+                }
+            }
+            Action::RemoveShelf(i) => {
+                self.tools.shelf.remove(i);
+                self.shelf_changed();
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    let n = self.tools.shelf.files.len();
+                    *chosen = (*chosen).min(n.saturating_sub(1));
+                    *first = (*first).min(n.saturating_sub(16));
+                }
+            }
+            Action::ClearShelf => {
+                self.tools.shelf.clear();
+                self.shelf_changed();
+                if let Popup::Tool { chosen, first, .. } = &mut self.popup {
+                    *chosen = 0;
+                    *first = 0;
+                }
+            }
+        }
+    }
+
+    /// Windows says when the clipboard changes
+    pub fn clipboard_changed(&mut self) {
+        let seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+        if seq == self.tools.clips.seen {
+            return;
+        }
+        self.tools.clips.seen = seq;
+        if !self.config.clipboard || self.config.clipboard_paused {
+            return;
+        }
+        if let Some(text) = crate::clips::capture(self.hwnd) {
+            self.tools.clips.add(text);
+            if matches!(self.popup, Popup::Tool { id: Tool::Clipboard, .. }) {
+                self.dirty = true;
+            }
+        }
+    }
+
     /// Starts and stops listening, and moves the bars. The rest of the dock is left as it is for that.
     fn follow_wave(&mut self) {
         let key = match &self.popup {
@@ -2697,6 +2926,38 @@ impl Dock {
         }
     }
 
+    fn place_typed(&mut self, c: Option<char>) {
+        if !self.place_focus {
+            return;
+        }
+        let Some(c) = c else { return };
+        match c {
+            '\r' | '\n' => {
+                let text = self.tools.place.text.trim().to_string();
+                if text.chars().count() < 2 {
+                    self.tools.place.said = "Type at least two letters".into();
+                    self.tools.place.found.clear();
+                } else {
+                    self.tools.place.ask();
+                }
+            }
+            '\u{8}' => {
+                self.tools.place.text.pop();
+                self.tools.place.cancel();
+            }
+            '\u{7f}' => {
+                self.tools.place.text.clear();
+                self.tools.place.cancel();
+            }
+            c if !c.is_control() && self.tools.place.text.chars().count() < 80 => {
+                self.tools.place.text.push(c);
+                self.tools.place.cancel();
+            }
+            _ => {}
+        }
+        self.draw_panel();
+    }
+
     fn close_settings(&mut self) {
         if let Some(p) = self.panel.take() {
             unsafe {
@@ -2706,6 +2967,8 @@ impl Dock {
             self.stale = true; // it may have been behind the glass
         }
         self.sliding = None;
+        self.place_focus = false;
+        self.tools.place.forget();
     }
 
     fn draw_panel(&mut self) {
@@ -2732,6 +2995,9 @@ impl Dock {
     }
 
     fn follow_panel(&mut self, p: POINT) {
+        if self.tools.place.poll() {
+            self.dirty = true;
+        }
         let Some(panel) = &self.panel else { return };
         let new = ((p.x - panel.at.0) as f32, (p.y - panel.at.1) as f32);
         let moved = new != self.panel_pointer;
@@ -2782,6 +3048,9 @@ impl Dock {
     fn click_panel(&mut self) {
         let (x, y) = self.panel_pointer;
         let Some(what) = self.panel_hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone()) else { return };
+        if !matches!(what, Do::Tool(Action::PlaceField)) {
+            self.place_focus = false;
+        }
         match what {
             Do::Dismiss => return self.close_settings(),
             Do::Tab(i) => {
@@ -2833,6 +3102,7 @@ impl Dock {
                 self.config.start_icon = shape.into();
                 self.changed();
             }
+            Do::Tool(a) => self.do_tool(a),
             _ => {}
         }
         self.draw_panel();
@@ -2894,6 +3164,7 @@ impl Dock {
                 }
                 self.hide();
             }
+            Do::Tool(a) => self.do_tool(a),
             _ => {}
         }
         self.dirty = true;
@@ -2916,7 +3187,7 @@ impl Dock {
         if !self.hovering {
             self.hovered = Instant::now();
         }
-        let resting = self.hovering && self.hovered.elapsed() > Duration::from_millis(150) && !matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. });
+        let resting = self.hovering && self.hovered.elapsed() > Duration::from_millis(150) && !matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. });
         let want = self.config.type_over && (resting && !self.keys || self.keys && !self.focused);
         unsafe {
             if want && self.hook.is_none() {
@@ -3077,6 +3348,83 @@ impl Dock {
             }
             return;
         }
+        if let Popup::Tool { id, chosen, first, .. } = &mut self.popup {
+            match id {
+                Tool::Shelf => {
+                    let n = self.tools.shelf.files.len();
+                    let to = match k {
+                        VK_LEFT => chosen.checked_sub(1),
+                        VK_RIGHT => Some((*chosen + 1).min(n.saturating_sub(1))),
+                        VK_UP => Some(chosen.saturating_sub(4)),
+                        VK_DOWN => Some((*chosen + 4).min(n.saturating_sub(1))),
+                        VK_RETURN => {
+                            let i = *chosen;
+                            if i < n {
+                                return self.do_tool(Action::ShelfFile(i));
+                            }
+                            return;
+                        }
+                        VK_DELETE if *chosen < n => {
+                            let i = *chosen;
+                            return self.do_tool(Action::RemoveShelf(i));
+                        }
+                        VK_ESCAPE => return self.close_popup(),
+                        _ => return,
+                    };
+                    if let Some(to) = to {
+                        *chosen = to;
+                        let line = to / 4 * 4;
+                        *first = (*first).clamp(line.saturating_sub(12), line);
+                    }
+                    return;
+                }
+                Tool::Weather => {
+                    let last = self.tools.weather.ahead().len().saturating_sub(8);
+                    match k {
+                        VK_LEFT => *first = first.saturating_sub(1),
+                        VK_RIGHT => *first = (*first + 1).min(last),
+                        VK_ESCAPE => return self.close_popup(),
+                        _ => {}
+                    }
+                    return;
+                }
+                Tool::Stats => {
+                    if k == VK_ESCAPE {
+                        return self.close_popup();
+                    }
+                    return;
+                }
+                Tool::Clipboard => {
+                    let n = self.tools.clips.items.len();
+                    let to = match k {
+                        VK_UP => chosen.checked_sub(1),
+                        VK_DOWN => Some((*chosen + 1).min(n.saturating_sub(1))),
+                        VK_RETURN => {
+                            let i = *chosen;
+                            if i < n {
+                                return self.do_tool(Action::Clip(i));
+                            }
+                            return;
+                        }
+                        VK_DELETE if *chosen < n => {
+                            let i = *chosen;
+                            return self.do_tool(Action::RemoveClip(i));
+                        }
+                        VK_ESCAPE => return self.close_popup(),
+                        _ => return,
+                    };
+                    if let Some(to) = to {
+                        *chosen = to;
+                        if to < *first {
+                            *first = to;
+                        } else if to >= *first + 10 {
+                            *first = to - 9;
+                        }
+                    }
+                    return;
+                }
+            }
+        }
         match &mut self.popup {
             Popup::Stack { files, chosen, first, .. } => {
                 let n = files.len();
@@ -3155,7 +3503,7 @@ impl Dock {
 
     fn pressed(&mut self) {
         self.handled = false;
-        if self.told.over || self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
+        if self.told.over || self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) {
             if matches!(self.popup, Popup::Start(_)) {
                 self.start_pressed();
             }
@@ -3206,7 +3554,7 @@ impl Dock {
             }
         } else if self.over_popup {
             self.click_popup();
-        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Group { .. }) {
+        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Group { .. } | Popup::Tool { .. }) {
             self.close_popup();
         } else if let Some(i) = press.and_then(|p| p.0).filter(|i| self.hot() == Some(*i)) {
             self.activate(i, false);
@@ -3326,6 +3674,9 @@ unsafe extern "system" fn on_panel(hwnd: HWND, message: u32, w: WPARAM, l: LPARA
                 d.draw_panel();
             });
         }
+        WM_CHAR => {
+            with(|d| d.place_typed(char::from_u32(w.0 as u32)));
+        }
         WM_KEYDOWN if w.0 == VK_ESCAPE.0 as usize => {
             with(Dock::close_settings);
         }
@@ -3362,6 +3713,9 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
     match message {
         WM_TIMER => {
             with(Dock::tick);
+        }
+        WM_CLIPBOARDUPDATE => {
+            with(Dock::clipboard_changed);
         }
         WM_LBUTTONDOWN => {
             let _ = unsafe { SetCapture(hwnd) };
@@ -3415,6 +3769,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                 } else if d.told.over {
                     d.wipe_drop();
                 } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
+                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }) {
                     d.close_popup();
                 } else {
                     d.open_menu(d.slot_at(d.laid(d.pointer).0 - d.row_left()));
@@ -3516,6 +3871,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                 crate::icons::wait_held(Duration::from_secs(3));
             });
             unsafe {
+                let _ = windows::Win32::System::DataExchange::RemoveClipboardFormatListener(hwnd);
                 let _ = RevokeDragDrop(hwnd);
                 PostQuitMessage(0);
             }
@@ -3574,6 +3930,16 @@ pub fn run() -> Result<()> {
             "lyrics" => {
                 if let [_, _, title, artist, length] = &args[..] {
                     lyrics::fetch(title, artist, length.parse().unwrap_or(0.0));
+                }
+            }
+            "weather" => {
+                if args.get(2).zip(args.get(3)).is_none_or(|(lat, lon)| !crate::weather::fetch(lat, lon)) {
+                    std::process::exit(2);
+                }
+            }
+            "geocode" => {
+                if args.get(2).is_none_or(|name| !crate::weather::geocode(name)) {
+                    std::process::exit(2);
                 }
             }
             "update" => {
@@ -3645,6 +4011,7 @@ pub fn run() -> Result<()> {
         let _ = RegisterShellHookWindow(hwnd);
         let target: IDropTarget = crate::drop::Target.into();
         let _ = RegisterDragDrop(hwnd, &target);
+        let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
 
         // The Start menu can take seconds to read
         let (send, finding) = channel();
@@ -3773,6 +4140,7 @@ pub fn run() -> Result<()> {
             wanted_at: now - Duration::from_secs(5),
             panel: None,
             panel_pointer: (-1.0, -1.0),
+            place_focus: false,
             panel_hits: Vec::new(),
             sliding: None,
             page: 0,
@@ -3800,6 +4168,8 @@ pub fn run() -> Result<()> {
             start_face: None,
             resting_on: None,
             updates: Updates::default(),
+            tools: Default::default(),
+            tool_looked: now - Duration::from_secs(3),
             escape: false,
             seen: (Default::default(), Instant::now()),
             restless: 0,
@@ -3813,6 +4183,7 @@ pub fn run() -> Result<()> {
             badges_seen: 0,
             one_screen: true,
         };
+        dock.tools.shelf = crate::shelf::Shelf::load(&desktop::config_dir().join("shelf.json"));
         dock.taskbar.keep(dock.config.replace_taskbar, dock.wants_room());
         dock.place(None);
         dock.refresh_items();

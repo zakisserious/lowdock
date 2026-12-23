@@ -9,6 +9,7 @@ mod aside;
 #[cfg(windows)]
 mod calls;
 mod canvas;
+mod clips;
 mod dance;
 #[cfg(windows)]
 mod config;
@@ -39,6 +40,8 @@ mod status;
 mod taskbar;
 mod tasks;
 #[cfg(windows)]
+mod tools;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod updates;
@@ -47,7 +50,10 @@ mod view;
 mod wave;
 mod search;
 mod settings;
+mod shelf;
 mod sites;
+mod stats;
+mod weather;
 mod thumbs;
 #[cfg(all(test, windows))]
 mod times;

@@ -99,6 +99,34 @@ that opens on what's playing, line by line as they are sung. When you open that 
 title, an artist and a length of 30 seconds to 20 minutes it doesn't ask. The words of the last twelve songs are kept in memory
 and never written to the disk.
 
+### File shelf
+
+**Show the file shelf** in the settings (`shelf` in `dock.json`, off to begin with) puts a shelf on the dock. Drop files on
+its icon to keep them at hand: only where they are is kept, up to 100, and the oldest makes room for a new one. Nothing
+moves or deletes them. Click one to open it, or the small cross to take it off. The list is in
+`%APPDATA%\lowdock\shelf.json`. Dragging files out of the shelf to other apps is not there yet.
+
+### Clipboard
+
+**Keep a clipboard history** in the settings (`clipboard` in `dock.json`, off to begin with) keeps the last 50 texts you
+copied (up to 512 KB in all), in memory only, and forgets them when the dock stops or you sign out. It leaves out what password managers mark
+as private (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or the Windows history flags set to
+zero). Images are left out. **Pause the clipboard** (`clipboardPaused`) keeps nothing for now.
+
+### Weather
+
+**Show the weather** in the settings (`weather` in `dock.json`, off to begin with) puts the weather for a town on the
+dock. Type a town in the settings and press Enter: only then is Open-Meteo sent the name you typed. Choose one of what
+it finds and `weatherPlace` holds its name and coordinates, which are what is sent, rounded to about a kilometre, every
+30 minutes at most while the dock is on screen. It is tried again after 5 minutes if it couldn't be reached. Like any
+website it sees your IP address. The dock never works out where you are. **In Fahrenheit** (`weatherFahrenheit`) is set
+when you choose a town in the United States.
+
+### System stats
+
+**Show system stats** in the settings (`stats` in `dock.json`, off to begin with) puts the processor and memory on the
+dock. Click it for a minute of the processor and how much memory is in use. Nothing is read while the dock is hidden.
+
 ### Colours
 
 Every set of colours has a second accent (`accent2` in `colors` and `colors.json`), for the light at both ends of the dock's
