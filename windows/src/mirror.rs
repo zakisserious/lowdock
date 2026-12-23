@@ -95,6 +95,15 @@ impl Dock {
         }
     }
 
+    /// After sleep or a change of screens: draw every mirror anew at once
+    pub fn reset_mirrors(&mut self) {
+        for m in &mut self.mirrors {
+            m.icons.clear();
+            (m.behind, m.status.behind, m.key) = (None, None, 0);
+            m.looked = Instant::now() - Duration::from_secs(5);
+        }
+    }
+
     pub fn share_with_mirrors(&mut self, name: &str, p: &Option<Rc<Picture>>) {
         self.mirrors.iter_mut().filter(|m| m.scale != self.scale).for_each(|m| {
             m.icons.insert(name.into(), p.clone());

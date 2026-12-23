@@ -60,7 +60,7 @@ folders are in `groups`, as `{"name": "Games", "apps": ["C:\\..."]}`, beside the
 Every screen has the dock and the clock, with the apps you keep in the dock and those with a window on that screen. Only
 the one by the pointer is live; the others are still pictures of it, so more screens cost next to nothing. **Show it on
 every screen** and **Only show apps on the screen they are on** in the settings turn this off (`everyScreen` and
-`ownWindows` in `dock.json`).
+`ownWindows` in `dock.json`). After sleep, or when you plug in, unplug or rescale a screen, it comes back at once.
 
 Your desktop icons stay where they are. For that, Windows' **Auto arrange icons** and **Align icons to grid** are off while
 lowdock replaces the taskbar, and go back to how you had them when it closes.

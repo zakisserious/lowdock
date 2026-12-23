@@ -790,6 +790,26 @@ impl Dock {
         }
     }
 
+    /// Windows slept, or the screens changed: forget old pictures, find screens and taskbar again, and draw at once
+    fn came_back(&mut self) {
+        self.last_frame = Instant::now();
+        (self.behind, self.status.behind, self.capture, self.capture_status) = (None, None, None, None);
+        self.kept.take();
+        self.status.beside = (f32::NAN, 0.0, 0.0);
+        self.place(None);
+        self.reset_mirrors();
+        self.wake();
+        self.look();
+        self.refresh_items();
+        self.media.ask(media::Ask::Wake);
+        self.sounds.ask(sound::Ask::Wake);
+        self.stale = true;
+        self.dirty = true;
+        unsafe {
+            SetTimer(Some(self.hwnd), TICK, 15, None);
+        }
+    }
+
     fn hide_from_pictures(&self, yes: bool) {
         unsafe {
             for h in self.all.iter().copied().chain(self.views.windows()) {
@@ -3373,7 +3393,16 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             with(|d| d.keys.then(|| d.key(VIRTUAL_KEY(w.0 as u16))));
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+        WM_POWERBROADCAST => {
+            if matches!(w.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL) {
+                with(Dock::came_back);
+            }
+            return LRESULT(1);
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            with(Dock::came_back);
+        }
+        WM_SETTINGCHANGE => {
             with(|d| d.place(None));
         }
         // Signing out. Windows remembers the taskbar and the icons, so they are given back first.
