@@ -136,8 +136,8 @@ void main()
 
     // Light from the upper left, and its reflection on the far side
     float facing = dot(n, normalize(vec2(-0.45, -0.9)));
-    float rim = smoothstep(-2.2, -0.9, d);
-    colour += rim * (0.10 + 0.55 * pow(max(facing, 0.0), 1.5) + 0.28 * pow(max(-facing, 0.0), 2.0));
+    float lip = smoothstep(-2.2, -0.9, d);
+    colour += lip * (0.10 + 0.55 * pow(max(facing, 0.0), 1.5) + 0.28 * pow(max(-facing, 0.0), 2.0));
     colour += t * t * t * 0.07;
     colour += 0.05 * smoothstep(0.1, -1.0, p.y / halfSize.y);
 
