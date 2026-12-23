@@ -206,6 +206,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | Key | Meaning |
 |---|---|
 | `pinned` | Apps in order, by desktop file name without `.desktop` |
+| `groups` | App folders on the dock: `name` and the `apps` in each. `pinned` still lists every app |
 | `openAtLogin` | Apps to start at login |
 | `ignored` | Window classes to leave out |
 | `terminal` | Terminal for command-line apps, run as `<terminal> -e <command>` |

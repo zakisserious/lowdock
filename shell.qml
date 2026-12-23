@@ -35,6 +35,7 @@ ShellRoot {
     property bool keys: false // being used from the keyboard, after `lowdock keys`
     property string launching: ""
     property var dragOrder: null // pinned apps as they'd be if the dragged icon were dropped now
+    property string dragOnto: "" // app or folder it would go into a folder with
     property var badges: ({}) // app id -> unread count
     // The dock takes focus only for the keyboard or its settings. Some desktops then call no window
     // active, so keep to the last one meanwhile.
@@ -153,16 +154,113 @@ ShellRoot {
         return win.windowsByApp[id] ?? windowsByApp[id] ?? [];
     }
 
+    // ---- Folders of pinned apps ----
+    // "groups" names each folder and lists its apps; "pinned" stays the flat list of every app
+    function arrayOf(value: var): var {
+        return Array.isArray(value) ? value : value && typeof value.length === "number" ? Array.from(value) : [];
+    }
+
+    function groupsList(): var {
+        return arrayOf(config.groups).filter(g => g && typeof g.name === "string" && g.name && g.apps !== undefined).map(g => ({ name: g.name, apps: arrayOf(g.apps) }));
+    }
+
+    function isGroup(id: string): bool {
+        return id[0] === "/" && groupsList().some(g => "/" + g.name === id);
+    }
+
+    function groupFor(id: string): var {
+        return groupsList().find(g => "/" + g.name === id) ?? null;
+    }
+
+    function groupApps(id: string): var {
+        return groupFor(id)?.apps ?? [];
+    }
+
+    function groupOf(app: string): var {
+        return groupsList().find(g => g.apps.includes(app)) ?? null;
+    }
+
+    function freeGroupName(name: string, except: string): string {
+        let free = name;
+        for (let i = 2; groupsList().some(g => g.name === free && "/" + g.name !== except); i++)
+            free = `${name} ${i}`;
+        return free;
+    }
+
+    // Where the pinned apps go, each group in the place of its first app
+    function pinnedSlots(base: var): var {
+        const out = [];
+        for (const id of base) {
+            const g = groupOf(id);
+            if (g) {
+                const gid = "/" + g.name;
+                if (!out.includes(gid))
+                    out.push(gid);
+            } else {
+                out.push(id);
+            }
+        }
+        return out;
+    }
+
+    function joinGroup(id: string, onto: string): void {
+        if (!config.pinned.includes(id) || id === onto)
+            return;
+        const groups = groupsList().map(g => ({ name: g.name, apps: [...g.apps] }));
+        const target = groups.find(g => "/" + g.name === onto);
+        if (target) {
+            if (!target.apps.includes(id))
+                target.apps.push(id);
+        } else if (config.pinned.includes(onto)) {
+            const at = groups.find(g => g.apps.includes(onto));
+            if (at && !at.apps.includes(id))
+                at.apps.push(id);
+            else if (!at)
+                groups.push({ name: freeGroupName("Folder", ""), apps: [onto, id] });
+        } else {
+            return;
+        }
+        set("groups", groups);
+    }
+
+    // Out of its folder. One app left alone comes out too; pinned keeps it
+    function takeOutOfGroup(app: string, id: string): void {
+        const g = groupFor(id);
+        if (!g || !g.apps.includes(app))
+            return;
+        const left = g.apps.filter(a => a !== app);
+        const groups = groupsList().filter(x => x.name !== g.name).map(x => ({ name: x.name, apps: [...x.apps] }));
+        if (left.length > 1)
+            groups.push({ name: g.name, apps: left });
+        set("groups", groups);
+    }
+
+    function takeAllOutOfGroup(id: string): void {
+        const g = groupFor(id);
+        if (g)
+            set("groups", groupsList().filter(x => x.name !== g.name));
+    }
+
+    function renameGroup(id: string, to: string): string {
+        const g = groupFor(id), name = to.trim();
+        if (!g || !name || "/" + name === id)
+            return id;
+        const free = freeGroupName(name, id);
+        set("groups", groupsList().map(x => x.name === g.name ? { name: free, apps: [...x.apps] } : x));
+        return "/" + free;
+    }
+
     // What the dock shows, left to right: pinned apps, other running apps, then folders ("@/path")
     // and the Trash ("@trash"). Ids starting with "|" are dividers, "&media" is what's playing, "&search" opens search, and
-    // while searching there are answers ("=42") and web searches ("?words").
+    // while searching there are answers ("=42") and web searches ("?words"). App folders on the dock are "/Name".
     readonly property list<string> slots: {
         return finder.query ? finder.results : slotsFor(win.windowsByApp);
     }
 
     function slotsFor(windows: var): var {
-        const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windows[id]);
-        const running = Object.keys(windows).filter(id => !pinned.includes(id));
+        const flat = config.pinned.filter(id => entryFor(id) || windows[id]);
+        const pinned = dragOrder ?? pinnedSlots(flat);
+        const running = Object.keys(windows).filter(id => !pinned.some(p => p === id || isGroup(p) && groupApps(p).includes(id)));
         const places = [...tools.ids, ...config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home))];
         places.push(...drives.ids);
         if (config.trash)
@@ -186,6 +284,8 @@ ShellRoot {
     }
 
     function nameOf(id: string): string {
+        if (isGroup(id))
+            return groupFor(id)?.name ?? id.slice(1);
         if (tools.has(id))
             return tools.nameOf(id);
         if (id === "&search")
@@ -699,6 +799,10 @@ ShellRoot {
     // ---- Actions ----
 
     function activate(id: string, newWindow: bool): void {
+        if (isGroup(id)) {
+            win.openGroup(id);
+            return;
+        }
         if (id === "&search") {
             toggleKeys();
             return;
@@ -1103,6 +1207,18 @@ ShellRoot {
                 { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
+        if (isGroup(id))
+            return [
+                { text: "Open", run: () => {
+                    win.openGroup(id);
+                    return true;
+                } },
+                { text: "Rename", run: () => {
+                    win.openGroup(id, true);
+                    return true;
+                } },
+                { text: "Take all out", run: () => takeAllOutOfGroup(id) }
+            ];
         if (tools.has(id))
             return tools.menuFor(id);
         if (id === "&timer")
@@ -1209,6 +1325,7 @@ ShellRoot {
             rows.push({
                 text: "Never Show in Dock",
                 run: () => {
+                    removeFromGroup(id);
                     set("pinned", config.pinned.filter(p => p !== id));
                     set("ignored", [...config.ignored, ...new Set(windows.map(w => w.appId))]);
                 }
@@ -1401,31 +1518,81 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     }
 
     // Move the dragged app to the slot under `cursor`. A running app dragged in among the pinned
-    // ones becomes pinned, unless it is dragged back out before being dropped.
+    // ones becomes pinned, unless it is dragged back out before being dropped. Held over the middle
+    // of another pinned app or folder, letting go puts it in a folder with it.
     // Dragged up and away (`out`), it leaves the dock.
     function dragTo(id: string, cursor: real, out: bool): void {
-        const order = dragOrder ?? slots.filter(p => config.pinned.includes(p));
+        const order = dragOrder ?? slots.filter(p => config.pinned.includes(p) || isGroup(p));
         const others = order.filter(p => p !== id);
-        const index = Math.floor(cursor / win.cell) - (config.start ? 1 : 0);
-        if (!out && (config.pinned.includes(id) || index < order.length))
-            others.splice(Math.max(0, index), 0, id);
+        dragOnto = "";
+        if (out) {
+            if (others.join() !== order.join() || !dragOrder)
+                dragOrder = others;
+            return;
+        }
+        const index = Math.max(0, Math.min(order.length, Math.floor(cursor / win.cell) - (config.start ? 1 : 0)));
+        const over = order[index] ?? "";
+        const beside = cursor - (index + (config.start ? 1 : 0) + 0.5) * win.cell;
+        if (over && over !== id && Math.abs(beside) < win.cell * 0.27 && config.pinned.includes(id) && (config.pinned.includes(over) || isGroup(over))) {
+            dragOnto = over;
+            if (!dragOrder)
+                dragOrder = order;
+            return;
+        }
+        if (over === id) {
+            if (!dragOrder)
+                dragOrder = order;
+            return;
+        }
+        let at = over ? others.indexOf(over) + (beside > 0 ? 1 : 0) : others.length;
+        if (at < 0)
+            at = others.length;
+        if (config.pinned.includes(id) || index < order.length)
+            others.splice(Math.max(0, Math.min(others.length, at)), 0, id);
         if (others.join() !== order.join() || !dragOrder)
             dragOrder = others;
     }
 
     function endDrag(save: bool): void {
-        if (save && dragOrder) {
+        const id = win.dragId;
+        if (save && dragOnto && id)
+            joinGroup(id, dragOnto);
+        else if (save && dragOrder) {
+            const flat = [];
+            for (const p of dragOrder) {
+                if (isGroup(p))
+                    flat.push(...groupApps(p));
+                else
+                    flat.push(p);
+            }
             // Pins for apps that aren't installed right now aren't shown; keep them at the end
-            const unseen = config.pinned.filter(p => !dragOrder.includes(p) && p !== win.dragId);
-            set("pinned", [...dragOrder, ...unseen]);
+            const unseen = config.pinned.filter(p => !flat.includes(p) && p !== id);
+            set("pinned", [...flat, ...unseen]);
         }
         dragOrder = null;
+        dragOnto = "";
         win.dragId = "";
         win.dragOut = false;
     }
 
+    function removeFromGroup(id: string): void {
+        const g = groupOf(id);
+        if (!g)
+            return;
+        const left = g.apps.filter(a => a !== id);
+        const groups = groupsList().filter(x => x.name !== g.name).map(x => ({ name: x.name, apps: [...x.apps] }));
+        if (left.length > 1)
+            groups.push({ name: g.name, apps: left });
+        set("groups", groups);
+    }
+
     function togglePin(id: string): void {
-        set("pinned", config.pinned.includes(id) ? config.pinned.filter(p => p !== id) : [...config.pinned, id]);
+        if (config.pinned.includes(id)) {
+            removeFromGroup(id);
+            set("pinned", config.pinned.filter(p => p !== id));
+        } else {
+            set("pinned", [...config.pinned, id]);
+        }
     }
 
     // Focus the chosen window once the dock is gone, so the window under the pointer can't steal it
@@ -1648,6 +1815,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             id: config
 
             property list<string> pinned: []
+            property var groups: [] // app folders: [{ name, apps }], beside the flat pinned list
             property list<string> ignored: ["org.quickshell"]
             property list<string> openAtLogin: []
             property string terminal: "foot" // for apps that run in a terminal
