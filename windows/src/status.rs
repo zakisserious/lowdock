@@ -44,7 +44,8 @@ pub struct Status {
     net: Option<INetworkListManager>,
     online: bool,
     links: Links,
-    battery: Option<(u8, bool)>,
+    /// How full it is, and whether it is plugged in
+    pub battery: Option<(u8, bool)>,
     time: String,
     date: String,
     /// With the year, for when the pointer is on it
@@ -489,7 +490,7 @@ fn bluetooth(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour) {
     p.windows(2).for_each(|l| c.line(l[0], l[1], 1.6 * s, ink));
 }
 
-fn speaker(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, loud: f32) {
+pub fn speaker(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, loud: f32) {
     c.round(Rect::new(x - 8.0 * s, y - 2.5 * s, 4.0 * s, 5.0 * s), s, ink);
     c.arrow(x, y - 6.0 * s, -8.0 * s, 12.0 * s, ink);
     if loud <= 0.0 {
@@ -511,7 +512,7 @@ fn speaker(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, loud: f32) {
     }
 }
 
-fn battery(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, percent: u8, charging: bool) {
+pub fn battery(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Colour, percent: u8, charging: bool) {
     let r = Rect::new(x - 10.0 * s, y - 5.5 * s, 18.0 * s, 11.0 * s);
     c.outline(r, 3.0 * s, 1.5 * s, ink);
     c.round(Rect::new(r.x + r.w + s, y - 2.0 * s, 2.0 * s, 4.0 * s), s, ink);

@@ -49,6 +49,11 @@ pub fn now() -> Links {
     NOW.lock().unwrap().clone().unwrap_or(Links { by: By::Cable, ..Default::default() })
 }
 
+/// The same, or none until it is known
+pub fn known() -> Option<Links> {
+    NOW.lock().unwrap().clone()
+}
+
 fn kind(row: &MIB_IF_ROW2) -> By {
     // Bluetooth has a network too, which is a cable by its type
     if row.PhysicalMediumType == NdisPhysicalMediumBluetooth {

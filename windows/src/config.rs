@@ -55,6 +55,10 @@ pub struct Config {
     /// The dock's edge moves with the music, and the icons with it
     pub dance: bool,
     pub dance_icons: bool,
+    /// Tells about songs, calls, downloads and the like on a drop that comes out of the dock
+    pub live: bool,
+    /// Also about the volume when something else changes it
+    pub live_volume: bool,
     /// Takes the colours of what's playing from its cover
     pub music_colors: bool,
     /// USB sticks and the like, while they are in
@@ -124,6 +128,8 @@ impl Default for Config {
             lyrics: false,
             dance: false,
             dance_icons: true,
+            live: true,
+            live_volume: false,
             music_colors: false,
             drives: true,
             sounds: true,

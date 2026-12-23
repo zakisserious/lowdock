@@ -5,6 +5,8 @@
 
 #[path = "start.rs"]
 pub mod start;
+#[path = "told.rs"]
+pub mod told;
 
 use crate::{
     aside,
@@ -323,6 +325,7 @@ pub struct Dock {
     pictures: Pictures,
     /// All that plays, while it dances
     music: Option<crate::wave::Wave>,
+    pub told: told::Told,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -723,6 +726,7 @@ impl Dock {
             all.extend(self.media_of(key).map(|p| (usize::MAX, p.can.iter().fold(0, |n, c| n * 2 + *c as u8), p.playing)));
         }
         all.extend(self.items.iter().enumerate().filter_map(|(i, item)| Some((i, (self.turned(item)? * 100.0) as u8, true))));
+        all.extend(self.told.marks(self.playing()));
         // And how far what's playing is
         all.extend(self.playing().filter(|_| self.config.media).map(|p| (p.title.len(), (p.now() / p.length.max(1.0) * 40.0) as u8, p.playing)));
         all
@@ -1328,7 +1332,7 @@ impl Dock {
             self.place(None);
         }
         let near = self.open && (self.hovering || matches!(self.popup, Popup::Preview { .. }));
-        self.media.want(self.config.media || near && self.config.previews);
+        self.media.want(self.config.media || near && self.config.previews || self.config.live && self.open);
         self.media.look_closer(near && self.config.previews);
         let host = self.config.replace_taskbar;
         if host != self.tray.is_some() {
@@ -1379,6 +1383,8 @@ impl Dock {
                 self.peek = Some(Instant::now());
                 self.wanted_at = Instant::now();
                 desktop::chime();
+                self.show();
+                self.tell(crate::live::Notice::Note(crate::live::Sign::Timer, "Time's up".into(), format!("Your {} timer", search::clock(c.length))), 8000);
             }
         }
         if let Some(all) = self.finding.as_ref().and_then(|f| f.try_recv().ok()) {
@@ -1406,6 +1412,7 @@ impl Dock {
                 }
             }
         }
+        self.look_live();
         self.ask_login();
         let placed = desktop::placed(&self.windows);
         let screens = desktop::screens();
@@ -1451,7 +1458,7 @@ impl Dock {
         if self.open && !covered {
             self.stay_on_top();
         }
-        let using = self.hovering || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering;
+        let using = self.hovering || self.told.over || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering;
         // The dock opened this one, so the pointer needn't be near
         let using = using || !covered && self.asking_login();
         let peeking = self.peek.is_some_and(|p| p.elapsed() < Duration::from_millis(2600));
@@ -1491,7 +1498,7 @@ impl Dock {
                 }
             }
         }
-        self.sounds.listen((self.config.sounds || self.config.clock) && self.open);
+        self.sounds.listen((self.config.sounds || self.config.clock || self.config.live && self.config.live_volume) && self.open);
         let asleep = self.filled && !self.open && self.slide <= 0.0 && !self.mirrors.iter().any(|m| m.shown);
         if !asleep {
             self.wake();
@@ -1577,7 +1584,12 @@ impl Dock {
         let mine = self.hovering || self.at_edge.is_some() || self.files_over || unsafe { WindowFromPoint(p) } == self.hwnd;
         let over_popup = self.open && self.popup_rect.is_some_and(|r| r.grown(2.0).holds(self.pointer.0, self.pointer.1));
         let holding = self.press.is_some() || self.drag.is_some() || self.resize.is_some();
-        let over = self.open && !over_popup && (area.holds(x, y) && mine || holding);
+        let over_drop = self.open && !over_popup && !holding && self.told.holds(self.pointer);
+        if over_drop != self.told.over || over_drop && self.told.on(was) != self.told.on(self.pointer) {
+            self.told.over = over_drop;
+            self.dirty = true;
+        }
+        let over = self.open && !over_popup && !over_drop && (area.holds(x, y) && mine || holding);
         if over != self.hovering || over_popup != self.over_popup {
             (self.hovering, self.over_popup) = (over, over_popup);
             self.dirty = true;
@@ -1829,6 +1841,7 @@ impl Dock {
         }
 
         self.follow_music(step);
+        self.follow_live(step);
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
         let (mag, slide) = (toward(self.mag, on as u8 as f32, 18.0), toward(self.slide, self.open as u8 as f32, 14.0));
@@ -1856,7 +1869,7 @@ impl Dock {
                     self.dirty = true;
                 }
             }
-            let bigger = !self.behind_all && (self.popup_open() || self.keys);
+            let bigger = !self.behind_all && (self.popup_open() || self.keys || self.told.blob.out() && !self.told.deep);
             if self.settling.is_some_and(|t| t.elapsed() > Duration::from_millis(450)) {
                 // Windows are where they belong before they look it, as they get there bit by bit
                 self.settling = None;
@@ -1906,7 +1919,7 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open;
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open || self.told.moving || self.told.over;
         // Nothing to follow closely while it only sits there
         let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
             self.effects.between()
@@ -1930,7 +1943,7 @@ impl Dock {
     fn strip(&self) -> Rect {
         let r = self.resting();
         // Clear of where it dances, or it would see itself
-        let over = 26.0 * self.scale + if self.config.dance { self.leap() * crate::dance::MOST } else { 0.0 };
+        let over = 26.0 * self.scale + if self.config.dance { self.leap() * crate::dance::MOST } else { 0.0 } + if self.told.blob.out() { (if self.sideways() { 400.0 } else { 170.0 }) * self.scale } else { 0.0 };
         let r = self.to_window(Rect::new(r.x, r.y - over, r.w, 2.0));
         Rect::new((r.x + self.at.x as f32).floor(), (r.y + self.at.y as f32).floor(), r.w.max(2.0).floor(), r.h.max(2.0).floor())
     }
@@ -1974,10 +1987,12 @@ impl Dock {
         let (w, h) = self.size;
         let all = self.popup_open() || self.keys;
         // The strip the dock and names are in, or all of it for popups
+        // And as far as the drop comes out
+        let out = self.told.blob.out();
         let r = if all {
             Rect::new(0.0, 0.0, w, h)
         } else {
-            let deep = (self.pill_height() + self.margin() + self.icon() * (self.config.scale() - 1.0) + 60.0 * self.scale + if self.sideways() { 260.0 * self.scale } else { 0.0 }).min(self.depth());
+            let deep = (self.pill_height() + self.margin() + self.icon() * (self.config.scale() - 1.0) + 60.0 * self.scale + if self.sideways() { 260.0 * self.scale } else { 0.0 } + if out { 170.0 * self.scale } else { 0.0 }).min(self.depth());
             let r = self.to_window(Rect::new(0.0, self.depth() - deep, self.length(), deep));
             Rect::new(r.x.floor(), r.y.floor(), r.w.floor(), r.h.floor())
         };
@@ -2025,7 +2040,7 @@ impl Dock {
         }
         if let Some(p) = picture {
             let half = p.halved();
-            self.behind_all = all;
+            (self.behind_all, self.told.deep) = (all, all || out);
             // Nothing to draw again if nothing behind has changed
             if self.behind.as_ref().is_some_and(|b| b.0.px == half.px && b.2 == (r.x, r.y)) {
                 return;
@@ -2174,6 +2189,9 @@ impl Dock {
     }
 
     fn scroll(&mut self, by: isize) {
+        if self.told.over {
+            return self.sounds.ask(sound::Ask::Master(by as f32 * -0.04));
+        }
         if matches!(self.popup, Popup::Start(_)) {
             return self.start_scrolled(by);
         }
@@ -2600,6 +2618,8 @@ impl Dock {
     fn follow_wave(&mut self) {
         let key = match &self.popup {
             Popup::Preview { key, .. } if self.config.visualizer && self.bars_at.is_some() => key.clone(),
+            // Or the player on the drop
+            _ if self.config.visualizer && self.bars_at.is_some() && self.told.has_player() => "&media".into(),
             _ => {
                 self.wave = None;
                 self.bars = Default::default();
@@ -2823,6 +2843,11 @@ impl Dock {
     fn click_popup(&mut self) {
         let (x, y) = self.pointer;
         let Some(what) = self.hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| (h.0, h.1.clone())) else { return };
+        self.click_on(what);
+    }
+
+    fn click_on(&mut self, what: (Rect, Do)) {
+        let x = self.pointer.0;
         match what.1 {
             Do::Row(i) => self.choose_row(i),
             Do::Go(w) => {
@@ -2847,6 +2872,7 @@ impl Dock {
             }
             Do::Player => self.go_to_player(),
             Do::GroupApp(p) => self.open_group_app(&p, false),
+            Do::Microphone => self.mute_microphone(),
             Do::File(i) => self.open_file(i),
             Do::App(i) => self.run_from_start(i, false),
             Do::Start(i) => self.start_clicked(i),
@@ -3129,7 +3155,7 @@ impl Dock {
 
     fn pressed(&mut self) {
         self.handled = false;
-        if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
+        if self.told.over || self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
             if matches!(self.popup, Popup::Start(_)) {
                 self.start_pressed();
             }
@@ -3168,6 +3194,8 @@ impl Dock {
             }
             self.save_pins();
         } else if self.handled {
+        } else if self.told.over {
+            self.click_drop();
         } else if matches!(self.popup, Popup::Start(_)) {
             if !self.start_released() {
                 if self.over_popup {
@@ -3384,6 +3412,8 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                     } else {
                         d.close_popup();
                     }
+                } else if d.told.over {
+                    d.wipe_drop();
                 } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
                     d.close_popup();
                 } else {
@@ -3420,6 +3450,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(|d| match w.0 {
                 0 => d.open_settings(),
                 3 => d.toggle_start(true),
+                6 => d.pretend(l.0),
                 // An update has come to nothing. With one that works the dock is restarted.
                 5 => d.updates.state = crate::updates::State::Failed,
                 // A website's icon has come
@@ -3564,6 +3595,8 @@ pub fn run() -> Result<()> {
             "keys" => tell(TOLD, 1, 0),
             "menu" => tell(TOLD, 3, 0),
             "app" => tell(TOLD, 2, args.get(2).and_then(|n| n.parse().ok()).unwrap_or(1)),
+            // Something that didn't happen, for check.ps1
+            "pretend" => tell(TOLD, 6, args.get(2).and_then(|n| n.parse().ok()).unwrap_or(0)),
             "stop" | "restart" => tell(WM_CLOSE, 0, 0),
             _ => {}
         }
@@ -3663,6 +3696,7 @@ pub fn run() -> Result<()> {
             asleep: false,
             pictures: Default::default(),
             music: None,
+            told: told::Told::new(),
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),

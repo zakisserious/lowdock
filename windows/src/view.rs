@@ -1,7 +1,7 @@
 //! Drawing the dock, its popups and its settings, and noting what each spot does when clicked.
 
 use crate::{
-    canvas::{Canvas, Colour, Picture, Rect, Wave, both},
+    canvas::{Canvas, Colour, Picture, Rect, Wave, both, pour::Pour},
     config::{self, PRESETS, Theme},
     desktop::Window,
     dock::{Dock, Item, Kind, Popup, present},
@@ -29,6 +29,8 @@ pub enum Do {
     Play(String, usize),
     Seek,
     Player,
+    /// Mutes the microphone, or no longer
+    Microphone,
     File(usize),
     Folder,
     /// One of those in the Start menu
@@ -306,15 +308,21 @@ impl Dock {
         let r = self.to_window(pill);
         let along_center = if self.sideways() { r.y + r.h / 2.0 } else { r.x + r.w / 2.0 };
         let lamp = self.row_left() + self.cursor - along_center;
+        let drop = self.place_drop(&pill, &g);
         self.kept.get_mut().iter_mut().for_each(|k| k.used = false);
-        if self.dance.amount > 0.0 {
+        {
             let glow = t.glow.alpha(if self.effects.light { 0.0 } else { self.dance.amount * (0.3 + 0.7 * self.dance.glow) });
-            let wave = Wave { position: &self.config.position, high: &|part| self.dance.at(part) * self.leap(), most: self.leap() * crate::dance::MOST, glow, glow2: t.glow2, scale: s };
-            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, &self.config.position, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, &wave));
-        } else {
-            self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, &self.config.position, |look, (x, y)| c.lay(look, x, y));
+            let high = |part: f32| self.dance.at(part) * self.leap();
+            let wave = Wave { position: &self.config.position, high: &high, most: self.leap() * crate::dance::MOST, glow, glow2: t.glow2, scale: s };
+            let wave = (self.dance.amount > 0.0).then_some(&wave);
+            match wave {
+                Some(w) => self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, &self.config.position, |look, (x, y)| c.lay_wave(look, x, y, r, 22.0 * s, w)),
+                None => self.slab_as(r, 22.0, t.surface, self.config.alpha(), solid, &self.config.position, |look, (x, y)| c.lay(look, x, y)),
+            }
+            if let Some(d) = drop {
+                self.pour(c, r, d, &t, solid, wave);
+            }
         }
-
         if !self.effects.light {
             c.lamp(r, 22.0 * s, lamp, self.mag, t.accent, self.sideways(), s);
         }
@@ -323,6 +331,7 @@ impl Dock {
         for (i, item) in self.items.clone().iter().enumerate() {
             self.draw_item(c, i, item, &g, foot, hot, &t);
         }
+        self.draw_drop(c, &t);
 
         let popup = !matches!(self.popup, Popup::None);
         if !popup
@@ -344,6 +353,40 @@ impl Dock {
             self.draw_popup(c, foot, &t);
         }
         self.kept.get_mut().retain(|k| k.used);
+    }
+
+    /// The drop that comes out of the dock's glass. Once it rests it is kept too
+    fn pour(&self, c: &mut Canvas, slab: Rect, drop: Rect, t: &Theme, solid: f32, wave: Option<&Wave>) {
+        let s = self.scale;
+        let behind = self.behind.as_ref().filter(|_| self.glassy()).map(|b| (&b.0, &b.1, b.2));
+        let packed = [t.surface.0, t.surface.1, t.surface.2].iter().fold(0.0, |n, v| n * 256.0 + (v * 255.0).round());
+        let mut key = [0.0; 22];
+        key[..12].copy_from_slice(&[if behind.is_some() { -2.0 } else { -1.0 }, slab.x, slab.y, slab.w, slab.h, drop.x, drop.y, drop.w, drop.h, packed, self.config.alpha(), solid]);
+        let rests = wave.is_none() && !self.told.moving;
+        if rests && let Some(k) = self.kept.borrow_mut().iter_mut().find(|k| k.key == key) {
+            k.used = true;
+            c.put(&k.look, k.at.0 as usize, k.at.1 as usize);
+            return;
+        }
+        let p = Pour {
+            slab,
+            radius: 22.0 * s,
+            drop,
+            round: (24.0 * s).min(drop.w.min(drop.h) / 2.0),
+            goo: self.told.blob.goo() * s,
+            behind,
+            tint: t.surface,
+            amount: self.config.alpha(),
+            solid,
+            line: t.text.alpha(0.13),
+            wave,
+            scale: s,
+        };
+        c.pour(&p);
+        if rests {
+            let (x, y, look) = c.copy(&p.area());
+            self.kept.borrow_mut().push(Layer { key, used: true, at: (x as i32, y as i32), look });
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -795,7 +838,9 @@ impl Dock {
         let more = if words.is_some() { 82.0 * s } else { 0.0 };
         let r = self.popup_at(342.0 * s, 116.0 * s + more, foot, along);
         self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
-        let Some(p) = p else { return r };
+        if p.is_none() {
+            return r;
+        }
         if let Some((lines, now)) = words {
             let most = r.w - 28.0 * s;
             let line = |i: Option<usize>| i.and_then(|i| lines.get(i)).map_or("", |l| l.1.as_str());
@@ -808,7 +853,14 @@ impl Dock {
             self.say(c, line(Some(next)), r.x + 14.0 * s, r.y + 63.0 * s, 12.0, 400, t.muted, most, Side::Left);
             c.round(Rect::new(r.x + 14.0 * s, r.y + 82.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
         }
-        let (x, y) = (r.x + 6.0 * s, r.y + 6.0 * s + more);
+        self.draw_player(c, r.x + 6.0 * s, r.y + 6.0 * s + more, t, hits);
+        r
+    }
+
+    /// What plays, with all its buttons
+    pub fn draw_player(&mut self, c: &mut Canvas, x: f32, y: f32, t: &Theme, hits: &mut Hits) {
+        let s = self.scale;
+        let Some(p) = self.playing() else { return };
         let art = Rect::new(x + 8.0 * s, y + 8.0 * s, 88.0 * s, 88.0 * s);
         match &p.art {
             Some(a) => c.framed(a, art, 10.0 * s, 1.0),
@@ -844,7 +896,6 @@ impl Dock {
                 hits.push((bar.grown(8.0 * s), Do::Seek));
             }
         }
-        r
     }
 
     fn two_lines(&mut self, name: &str, most: f32) -> (String, String) {
@@ -1041,6 +1092,8 @@ impl Dock {
                 heading!("Dance");
                 toggle!("Dance to the music", cf.dance, true, Do::Flip(|c| &mut c.dance));
                 toggle!("Icons too", cf.dance_icons, cf.dance, Do::Flip(|c| &mut c.dance_icons));
+                toggle!("Tell about songs, calls and downloads", cf.live, true, Do::Flip(|c| &mut c.live));
+                toggle!("And about the volume", cf.live_volume, cf.live, Do::Flip(|c| &mut c.live_volume));
                 heading!("Player");
                 toggle!("Show what's playing", cf.media, true, Do::Flip(|c| &mut c.media));
                 toggle!("Lyrics (sends song names to lrclib.net)", cf.lyrics, cf.media, Do::Flip(|c| &mut c.lyrics));

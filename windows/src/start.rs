@@ -1779,7 +1779,6 @@ impl Dock {
         c: &mut Canvas,
         m: &mut StartMenu,
         item: &Item,
-        i: usize,
         at: Rect,
         on: bool,
         t: &Theme,
@@ -2305,7 +2304,7 @@ impl Dock {
                 let at = Rect::new(view.x, y, row_w, tall);
                 if let Some(item) = m.found.get(i).cloned() {
                     let on = m.chosen == i && m.foot_at < 0 && m.rows.is_none();
-                    self.draw_line(c, m, &item, i, at, on, t, until, waiting, tip);
+                    self.draw_line(c, m, &item, at, on, t, until, waiting, tip);
                     hits.push((at, Do::App(i)));
                 }
                 y += tall;
@@ -2418,7 +2417,7 @@ impl Dock {
                     let at = Rect::new(view.x, y, view.w, tall);
                     if let Some(item) = m.found.get(i).cloned() {
                         let on = m.chosen == i && m.foot_at < 0 && m.rows.is_none();
-                        self.draw_line(c, m, &item, i, at, on, t, until, waiting, tip);
+                        self.draw_line(c, m, &item, at, on, t, until, waiting, tip);
                         hits.push((at, Do::App(i)));
                     }
                     y += tall;
