@@ -195,7 +195,7 @@ Scope {
                     backdrop: backdrop
                     picture: behind
                     tint: floater.theme.raised
-                    tintAmount: 0.7
+                    tintAmount: 0.78
                     blur: 14
                 }
 
