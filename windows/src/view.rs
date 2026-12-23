@@ -69,6 +69,10 @@ pub enum Do {
     /// An app kept in a folder
     GroupApp(String),
     Tool(crate::tools::Action),
+    /// Dragging an app's volume slider: program and track
+    Volume(String, Rect),
+    /// Muting an app from its volume row
+    VolumeMute(String),
     Dismiss,
 }
 
@@ -736,6 +740,11 @@ impl Dock {
                         continue;
                     }
                     let at = Rect::new(r.x + 6.0 * s, y, r.w - 12.0 * s, 30.0 * s);
+                    if let Some(program) = row.volume.clone() {
+                        self.volume_row(c, at, &program, t, &mut hits);
+                        y += 30.0 * s;
+                        continue;
+                    }
                     let on = self.over(&at) || *chosen == Some(i);
                     if on {
                         c.round(at, 7.0 * s, t.text.alpha(0.11));
@@ -867,7 +876,10 @@ impl Dock {
                 let player = self.media_of(&key);
                 let cards_wide = cards.iter().map(|k| k.4).sum::<f32>();
                 let across = if player.is_some() { cards_wide.max(300.0 * s) } else { cards_wide } + 8.0 * s;
-                let r = self.popup_at(across, high + if player.is_some() { 104.0 } else { 52.0 } * s, foot, along);
+                let program = self.items.iter().find(|i| i.key() == key).map(|i| i.app.program.clone());
+                let volume = program.filter(|p| self.config.sounds && self.app_volume(p).is_some());
+                let tall = high + (if player.is_some() { 104.0 } else { 52.0 } + if volume.is_some() { 34.0 } else { 0.0 }) * s;
+                let r = self.popup_at(across, tall, foot, along);
                 self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
                 let icon = self.items.iter().find(|i| i.key() == key).cloned().and_then(|i| self.picture_of(&i));
                 let mut x = r.x + (r.w - cards_wide) / 2.0;
@@ -934,6 +946,10 @@ impl Dock {
                     if two {
                         self.say(c, &p.artist, from, middle + 9.0 * s, 11.5, 400, t.muted, most, Side::Left);
                     }
+                }
+                if let Some(program) = volume {
+                    let row = Rect::new(r.x + 8.0 * s, r.y + r.h - 36.0 * s, r.w - 16.0 * s, 28.0 * s);
+                    self.volume_row(c, row, &program, t, &mut hits);
                 }
                 r
             }
@@ -1236,9 +1252,11 @@ impl Dock {
         let s = self.scale;
         let p = self.playing();
         let words = p.as_ref().and_then(|p| self.words_now(p));
+        let program = p.as_ref().and_then(|_| self.playing_program()).filter(|p| self.config.sounds && self.app_volume(p).is_some());
         // The words go above, so that the buttons stay where they are when those come
         let more = if words.is_some() { 82.0 * s } else { 0.0 };
-        let r = self.popup_at(342.0 * s, 116.0 * s + more, foot, along);
+        let extra = if program.is_some() { 34.0 * s } else { 0.0 };
+        let r = self.popup_at(342.0 * s, 116.0 * s + more + extra, foot, along);
         self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
         if p.is_none() {
             return r;
@@ -1256,7 +1274,31 @@ impl Dock {
             c.round(Rect::new(r.x + 14.0 * s, r.y + 82.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
         }
         self.draw_player(c, r.x + 6.0 * s, r.y + 6.0 * s + more, t, hits);
+        if let Some(program) = program {
+            let row = Rect::new(r.x + 8.0 * s, r.y + r.h - 36.0 * s, r.w - 16.0 * s, 28.0 * s);
+            self.volume_row(c, row, &program, t, hits);
+        }
         r
+    }
+
+    /// How loud one app is: its speaker mutes it, its track sets it, the wheel changes it
+    fn volume_row(&mut self, c: &mut Canvas, at: Rect, program: &str, t: &Theme, hits: &mut Hits) {
+        let s = self.scale;
+        let (value, muted) = self.app_volume(program).unwrap_or((0.0, false));
+        let value = value.clamp(0.0, 1.0);
+        let mid = at.y + at.h / 2.0;
+        let sign = if muted || value <= 0.0 { '\u{e74f}' } else { '\u{e767}' };
+        self.glyph(c, sign, at.x + 16.0 * s, mid, 14.0, t.text.alpha(0.8));
+        let track = Rect::new(at.x + 32.0 * s, mid - 3.0 * s, (at.w - 76.0 * s).max(20.0 * s), 6.0 * s);
+        c.round(track, 3.0 * s, t.text.alpha(0.2));
+        c.round(Rect::new(track.x, track.y, (track.w * value).max(6.0 * s), track.h), 3.0 * s, t.accent.alpha(if muted { 0.4 } else { 1.0 }));
+        let knob = Rect::new(track.x + (track.w - 14.0 * s) * value, mid - 7.0 * s, 14.0 * s, 14.0 * s);
+        c.round(knob, 7.0 * s, t.text);
+        let said = format!("{}", (value * 100.0).round() as i32);
+        let ink = self.words.get(&said, 13.0 * s, 400);
+        c.ink(&ink, at.x + at.w - 10.0 * s - ink.w as f32, mid - ink.h as f32 / 2.0, t.text);
+        hits.push((at, Do::Volume(program.to_string(), track)));
+        hits.push((Rect::new(at.x + 2.0 * s, at.y, 32.0 * s, at.h), Do::VolumeMute(program.to_string())));
     }
 
     /// What plays, with all its buttons
