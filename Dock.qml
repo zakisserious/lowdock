@@ -981,7 +981,9 @@ PanelWindow {
                 readonly property vector4d drop_: Qt.vector4d(drop.x + drop.width / 2 - pill.x - pill.width / 2, drop.y + drop.height / 2 - pill.y - pill.height / 2, drop.width / 2, drop.height / 2)
                 readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2)) : 0
 
-                radius: 22
+                readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software
+
+                radius: Math.min(28, height * 0.38)
                 color: win.glass || ripple.visible ? "transparent" : fill
                 border.width: win.glass || ripple.visible ? 0 : 1
                 border.color: line
@@ -990,7 +992,7 @@ PanelWindow {
                     id: ripple
 
                     readonly property real radius: pill.radius
-                    readonly property real above: pill.above + 10
+                    readonly property real above: pill.above
                     readonly property real beside: pill.beside
                     readonly property vector4d drop: pill.drop_
                     readonly property real goo: pill.goo
@@ -1002,11 +1004,13 @@ PanelWindow {
                     readonly property matrix4x4 waves: pill.waves
                     readonly property color glow: pill.glow
 
-                    visible: !win.glass && (win.dancing > 0 || pill.goo > 0)
-                    x: -beside
-                    y: -above
-                    width: parent.width + beside * 2
-                    height: parent.height + above
+                    readonly property real margin: 16
+
+                    visible: !win.glass && pill.shaded
+                    x: -beside - margin
+                    y: -above - margin
+                    width: parent.width + beside * 2 + margin * 2
+                    height: parent.height + above + margin * 2
                     fragmentShader: Qt.resolvedUrl("edge.frag.qsb")
                 }
 
@@ -1041,6 +1045,7 @@ PanelWindow {
 
                     readonly property bool media: modelData === "&media"
                     readonly property bool timing: modelData === "&timer"
+                    readonly property bool marked: modelData === "&start" || modelData === "&search" // drawn here, in the theme's colours
                     readonly property bool working: timing ? true : media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
                     readonly property real progress: timing ? timers.left / timers.length : media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
                     readonly property bool wanted: root.wanting.includes(modelData)
@@ -1080,6 +1085,8 @@ PanelWindow {
 
                     // The app in use, and the icon under the pointer where nothing is magnified
                     Rectangle {
+                        id: tile
+
                         readonly property bool under: win.hot === slot.index && !config.magnify && !win.keys
                         readonly property bool inUse: slot.windows.includes(root.activeWindow) || slot.modelData === "&start" && win.startOpen
 
@@ -1089,9 +1096,12 @@ PanelWindow {
                         width: slot.size + 8
                         height: slot.size + 8
                         radius: 10 + slot.size * 0.06
-                        color: Qt.alpha(theme.text, under ? 0.14 : 0.08)
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.alpha(theme.accent, tile.under ? 0.26 : 0.2) }
+                            GradientStop { position: 1; color: Qt.alpha(theme.accent2, tile.under ? 0.16 : 0.08) }
+                        }
                         border.width: 1
-                        border.color: Qt.alpha(theme.text, 0.1)
+                        border.color: Qt.alpha(theme.accent, 0.22)
                     }
 
                     // The icon chosen from the keyboard, which may not be magnified
@@ -1110,16 +1120,22 @@ PanelWindow {
                     Rectangle {
                         visible: slot.separator
                         x: -0.5
-                        y: -height
-                        width: 1
-                        height: win.icon
-                        color: Qt.alpha(theme.text, 0.3) // the line colour vanishes against a see-through dock
+                        y: -win.icon / 2 - height / 2
+                        width: 1.5
+                        height: win.icon * 0.72
+                        radius: 1
+                        // The line colour vanishes against a see-through dock
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: Qt.alpha(theme.text, 0) }
+                            GradientStop { position: 0.5; color: Qt.alpha(theme.text, 0.34) }
+                            GradientStop { position: 1; color: Qt.alpha(theme.text, 0) }
+                        }
                     }
 
                     Image {
                         id: iconImage
 
-                        visible: !slot.separator && !(slot.media && root.player?.trackArtUrl)
+                        visible: !slot.separator && !slot.marked && !(slot.media && root.player?.trackArtUrl)
                         x: -width / 2
                         y: -height - slot.up
                         width: slot.size
@@ -1132,7 +1148,7 @@ PanelWindow {
                         opacity: slot.hiddenApp ? 0.65 : 1
                         // Rendered once at full size, so magnifying never re-rasterises
                         sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
-                        source: slot.separator ? "" : root.iconOf(slot.modelData)
+                        source: slot.separator || slot.marked ? "" : root.iconOf(slot.modelData)
                         fillMode: Image.PreserveAspectFit
                         mipmap: true
                         asynchronous: slot.modelData[0] === "%" // a photo takes a while
@@ -1153,10 +1169,17 @@ PanelWindow {
                                 // Windows after the third are counted with it
                                 readonly property int used: Math.min(2, slot.windows.indexOf(root.activeWindow))
 
-                                width: used === index ? 16 : 4
+                                readonly property color ink: slot.wanted ? theme.badge : used === index ? theme.accent : win.glass ? theme.text : theme.muted
+
+                                width: used === index ? 18 : 4
                                 height: 4
                                 radius: 2
-                                color: slot.wanted ? theme.badge : used === index ? theme.accent : win.glass ? theme.text : theme.muted
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+
+                                    GradientStop { position: 0; color: ink }
+                                    GradientStop { position: 1; color: used === index && !slot.wanted ? theme.accent2 : ink }
+                                }
 
                                 Behavior on width { NumberAnimation { duration: 120 } }
                             }
@@ -1176,6 +1199,20 @@ PanelWindow {
                             Scale { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; yScale: win.flipped ? -1 : 1 },
                             Rotation { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; angle: -win.turn }
                         ]
+
+                        Loader {
+                            anchors.fill: parent
+                            active: slot.marked
+
+                            sourceComponent: Mark {
+                                theme: win.theme
+                                search: slot.modelData === "&search"
+                                shape: config.startIcon
+                                home: root.home
+                                lit: win.hot === slot.index && win.engaged
+                                open: !search && win.startOpen
+                            }
+                        }
 
                         ClippingRectangle {
                             visible: slot.media && !!root.player?.trackArtUrl

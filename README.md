@@ -205,6 +205,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `folders` | Folders shown next to the Trash |
 | `trash` | Show the Trash |
 | `start` | Show a button for the Start menu |
+| `startIcon` | How that looks: `"dock"`, `"orb"`, `"dots"`, `"tiles"`, `"petals"`, or the path of a picture or GIF of your own |
 | `startPinned` | Apps on the Start menu's first page. Those on the dock if there are none |
 | `search` | Show the search button |
 | `drives` | Show USB sticks and memory cards while they're in |

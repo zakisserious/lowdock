@@ -1,6 +1,6 @@
 #version 440
 
-// The dock without glass while it dances: a rounded slab with a border, whose upper edge is a wave.
+// The dock without glass: a rounded slab, lit from above, with a shadow. While it dances its upper edge is a wave.
 // The wave is the same as in glass.frag, and as waveAt() in Dock.qml.
 // Rebuild edge.frag.qsb after editing:
 //   /usr/lib/qt6/bin/qsb --glsl "100 es,120,150,300 es" --hlsl 50 --msl 12 -o edge.frag.qsb edge.frag
@@ -23,6 +23,7 @@ layout(std140, binding = 0) uniform buf {
     float beside;     // more room at both ends, for a drop wider than the dock
     vec4 drop;        // a drop that comes out of the dock: its middle, from that of the dock, and half its size
     float goo;        // how much they pull at each other, or 0 without one
+    float margin;     // space around the slab, for its shadow
 };
 
 // How high the wave is and how steep, from four of its places. They are smoothed over, not passed through.
@@ -51,8 +52,8 @@ vec3 pour(float d, vec2 p, out vec2 n)
 
 void main()
 {
-    vec2 halfSize = vec2(size.x - beside * 2.0, size.y - above) * 0.5;
-    vec2 p = qt_TexCoord0 * size - vec2(halfSize.x + beside, halfSize.y + above);
+    vec2 halfSize = vec2(size.x - beside * 2.0, size.y - above) * 0.5 - margin;
+    vec2 p = qt_TexCoord0 * size - vec2(halfSize.x + beside + margin, halfSize.y + above + margin);
     vec2 flat_ = p;
 
     // The upper half is stretched to reach the wave
@@ -78,8 +79,16 @@ void main()
 
     float inside = smoothstep(0.5, -0.5, d);
     float border = inside * smoothstep(-1.5, -0.5, d);
-    vec4 colour = vec4(fill.rgb * fill.a, fill.a) * inside;
+    // Lighter towards the top, with a bright edge there: strong on a light dock, a hint on a dark one
+    float pale = dot(fill.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float level = clamp(p.y / halfSize.y, -1.0, 1.0);
+    vec3 body = clamp(fill.rgb + mix(vec3(0.045), vec3(-0.035), level * 0.5 + 0.5) * mix(1.0, 0.8, pale), 0.0, 1.0);
+    vec4 colour = vec4(body * fill.a, fill.a) * inside;
     colour = colour * (1.0 - line.a * border) + vec4(line.rgb * line.a, line.a) * border;
+    float shine = inside * smoothstep(-2.6, -1.6, d) * smoothstep(-0.6, -1.4, d) * mix(up * (1.0 - wet), 0.6, wet) * mix(0.14, 0.75, pale) * fill.a;
+    colour = colour * (1.0 - shine) + vec4(shine);
+    float far = clamp(1.0 - max(d, 0.0) / max(margin, 1.0), 0.0, 1.0);
+    colour.a += 0.26 * far * far * far * (1.0 - inside) * fill.a * (0.75 + 0.25 * level);
 
     // Light at the crest, fading into the dock and a little way out of it
     float crest = glow.a * up * (1.0 - wet) * (0.35 + 0.65 * clamp(high / max(peak, 1.0) * 1.6, 0.0, 1.0));

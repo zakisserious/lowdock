@@ -1568,6 +1568,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool musicColors: false // takes the colours of what's playing from its cover
             property bool search: true // a button for it, beside the folders
             property bool start: false // a button for the Start menu, before the apps
+            property string startIcon: "dock" // or one of the others in Mark.qml, or the path of a picture
             property list<string> startPinned: [] // on its first page; those on the dock if there are none
             property bool searchFiles: true // in Documents, Downloads and the like
             property bool media: true // what's playing, beside the folders

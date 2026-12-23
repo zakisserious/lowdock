@@ -201,6 +201,45 @@ PanelWindow {
                     onToggled: panel.shell.set("start", !on)
                 }
 
+                Row {
+                    visible: panel.config.start
+                    spacing: 8
+
+                    Repeater {
+                        model: ["dock", "orb", "dots", "tiles", "petals"]
+
+                        Rectangle {
+                            id: choice
+
+                            required property string modelData
+
+                            width: 44
+                            height: 44
+                            radius: 12
+                            color: Qt.alpha(panel.theme.text, choiceMouse.containsMouse ? 0.12 : 0.05)
+                            border.width: panel.config.startIcon === modelData ? 2 : 0
+                            border.color: panel.theme.accent
+
+                            Mark {
+                                anchors.centerIn: parent
+                                width: 32
+                                height: 32
+                                theme: panel.theme
+                                shape: choice.modelData
+                                lit: choiceMouse.containsMouse
+                            }
+
+                            MouseArea {
+                                id: choiceMouse
+
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: panel.shell.set("startIcon", choice.modelData)
+                            }
+                        }
+                    }
+                }
+
                 Toggle {
                     label: "Show the search button"
                     on: panel.config.search
