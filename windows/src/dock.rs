@@ -445,6 +445,8 @@ pub struct Dock {
     pub resting_on: Option<(String, Instant, bool)>,
     pub updates: Updates,
     pub tools: crate::tools::Tools,
+    /// When the stats and weather were last looked at
+    tool_looked: Instant,
     /// Escape comes here
     escape: bool,
     /// What was beside the glass when it was last looked at, and how many times in a row that had changed
@@ -1163,6 +1165,9 @@ impl Dock {
     /// What has changed on the desktop, a few times a second
     fn look(&mut self) {
         self.looked = Instant::now();
+        if !self.open {
+            self.tools.stats.forget();
+        }
         if self.effects.look(&self.config.effects, self.looked, crate::effects::Computer::now) {
             self.effects_changed();
         }
@@ -1575,6 +1580,9 @@ impl Dock {
         self.files_over &= crate::drop::OVER.load(Ordering::Relaxed);
         self.follow_pointer();
         self.take_pictures();
+        if self.open {
+            self.look_at_tools();
+        }
         if PLUGGED.swap(false, Ordering::Relaxed) {
             self.refresh_items();
             self.dirty = true;
@@ -1967,6 +1975,7 @@ impl Dock {
     fn scroll(&mut self, by: isize) {
         if let Popup::Tool { id, first, .. } = &mut self.popup {
             match id {
+                Tool::Stats => {}
                 Tool::Clipboard => {
                     let last = self.tools.clips.items.len().saturating_sub(10);
                     *first = (*first as isize + by * 3).clamp(0, last as isize) as usize;
@@ -2097,6 +2106,12 @@ impl Dock {
             return m;
         };
         match &item.kind {
+            Kind::Tool(Tool::Stats) => vec![
+                row("Open", Act::Activate(i.unwrap_or(0))),
+                row("Task Manager", Act::TaskManager),
+                gap(),
+                row("Remove from Dock", Act::Flip(|c| &mut c.stats)),
+            ],
             Kind::Tool(Tool::Clipboard) => {
                 let mut m = vec![row("Open", Act::Activate(i.unwrap_or(0))), Row { checked: c.clipboard_paused, ..row("Pause", Act::Flip(|c| &mut c.clipboard_paused)) }];
                 if !self.tools.clips.items.is_empty() {
@@ -2358,6 +2373,17 @@ impl Dock {
         }
     }
 
+    /// Stats and the weather are only read while the dock is on screen
+    fn look_at_tools(&mut self) {
+        if self.tool_looked.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.tool_looked = Instant::now();
+        if self.config.stats && self.tools.stats.look() {
+            self.dirty = true;
+        }
+    }
+
     fn open_tool(&mut self, tool: Tool, i: usize) {
         self.close_popup();
         let along = self.middle(i);
@@ -2393,6 +2419,10 @@ impl Dock {
             Action::PauseClips => {
                 self.config.clipboard_paused = !self.config.clipboard_paused;
                 self.changed();
+            }
+            Action::StatsTaskManager => {
+                self.hide();
+                desktop::open("taskmgr.exe");
             }
         }
     }
@@ -2814,6 +2844,12 @@ impl Dock {
         }
         if let Popup::Tool { id, chosen, first, .. } = &mut self.popup {
             match id {
+                Tool::Stats => {
+                    if k == VK_ESCAPE {
+                        return self.close_popup();
+                    }
+                    return;
+                }
                 Tool::Clipboard => {
                     let n = self.tools.clips.items.len();
                     let to = match k {
@@ -3516,6 +3552,7 @@ pub fn run() -> Result<()> {
             resting_on: None,
             updates: Updates::default(),
             tools: Default::default(),
+            tool_looked: now - Duration::from_secs(3),
             escape: false,
             seen: (Default::default(), Instant::now()),
             restless: 0,

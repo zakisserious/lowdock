@@ -46,6 +46,7 @@ mod wave;
 mod search;
 mod settings;
 mod sites;
+mod stats;
 mod thumbs;
 #[cfg(all(test, windows))]
 mod times;

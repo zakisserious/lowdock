@@ -220,6 +220,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `typeOver` | Typing with the pointer on the dock starts a search |
 | `clipboard` | What you copied, to copy it again. Off to begin with. Kept in memory only, until the dock stops |
 | `clipboardPaused` | Keep nothing of what is copied for now |
+| `stats` | How busy the processor and memory are. Off to begin with. On Windows it reads them only while the dock is on screen |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |

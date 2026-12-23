@@ -3,6 +3,7 @@
 use crate::{
     canvas::{Canvas, Colour, Picture, Rect, Wave, both},
     config::{self, PRESETS, Theme},
+    stats::Stats,
     desktop::Window,
     dock::{Dock, Item, Kind, Popup, present},
     search, tray,
@@ -439,6 +440,15 @@ impl Dock {
         let tile = r.grown(-3.0 * s);
         c.round(tile, r.w * 0.24, t.accent.alpha(0.16));
         match tool {
+            crate::tools::Tool::Stats => {
+                let base = r.y + r.h * 0.74;
+                for (i, h) in [0.24, 0.42, 0.32, 0.56].into_iter().enumerate() {
+                    let w = r.w * 0.11;
+                    let x = r.x + r.w * 0.26 + i as f32 * r.w * 0.135;
+                    let tall = r.h * h;
+                    c.round(Rect::new(x, base - tall, w, tall), w / 2.0, t.accent.alpha(0.9));
+                }
+            }
             crate::tools::Tool::Clipboard => {
                 let board = Rect::new(r.x + r.w * 0.28, r.y + r.h * 0.26, r.w * 0.44, r.h * 0.54);
                 c.outline(board, board.w * 0.16, 2.4 * s, t.accent);
@@ -684,6 +694,45 @@ impl Dock {
     ) -> Rect {
         let s = self.scale;
         match id {
+            crate::tools::Tool::Stats => {
+                let stats = &self.tools.stats;
+                let past = stats.past.clone();
+                let (processor, memory, memory_all, part) = (stats.processor, stats.memory, stats.memory_all, stats.memory_part());
+                let r = self.popup_at(300.0 * s, 142.0 * s, foot, along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                let (x, w) = (r.x + 10.0 * s, r.w - 20.0 * s);
+                let mut y = r.y + 8.0 * s;
+                self.say(c, "Processor", x, y + 12.0 * s, 13.0, 400, t.text, w - 90.0 * s, Side::Left);
+                let said = if processor < 0 { "\u{2026}".into() } else { format!("{processor}%") };
+                let ink = self.words.get(&said, 13.0 * s, 600);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.text);
+                y += 24.0 * s;
+                let chart = Rect::new(x, y, w, 34.0 * s);
+                let cell = (chart.w + 2.0 * s) / 40.0;
+                let bar = (cell - 2.0 * s).max(1.0);
+                for i in 0..40 {
+                    let at = i as isize - 40 + past.len() as isize;
+                    let v = if at >= 0 { past.get(at as usize).copied() } else { None };
+                    let tall = v.map_or(2.0 * s, |p| (chart.h * (p as f32 / 100.0).clamp(0.0, 1.0)).max(2.0 * s));
+                    let colour = if v.is_some() { t.accent } else { t.text.alpha(0.12) };
+                    c.round(Rect::new(chart.x + i as f32 * cell, chart.y + chart.h - tall, bar, tall), (bar / 2.0).min(1.5 * s), colour);
+                }
+                y += 34.0 * s + 4.0 * s;
+                self.say(c, "Memory", x, y + 12.0 * s, 13.0, 400, t.text, w - 160.0 * s, Side::Left);
+                let said = format!("{} of {}", Stats::size(memory), Stats::size(memory_all));
+                let ink = self.words.get(&said, 13.0 * s, 600);
+                c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.text);
+                y += 24.0 * s;
+                c.round(Rect::new(x, y, w, 6.0 * s), 3.0 * s, t.text.alpha(0.12));
+                c.round(Rect::new(x, y, w * part.clamp(0.0, 1.0), 6.0 * s), 3.0 * s, t.accent);
+                y += 6.0 * s + 10.0 * s;
+                let button = Rect::new(x, y, w, 28.0 * s);
+                let over = self.over(&button);
+                c.round(button, 8.0 * s, if over { t.text.alpha(0.16) } else { t.text.alpha(0.08) });
+                self.say(c, "Open Task Manager", button.x + button.w / 2.0, button.y + button.h / 2.0, 13.0, 400, t.text, button.w - 8.0 * s, Side::Middle);
+                hits.push((button, Do::Tool(crate::tools::Action::StatsTaskManager)));
+                r
+            }
             crate::tools::Tool::Clipboard => {
                 let paused = self.config.clipboard_paused;
                 let total = self.tools.clips.items.len();
@@ -932,6 +981,7 @@ impl Dock {
         toggle!("Show USB drives", cf.drives, true, Do::Flip(|c| &mut c.drives));
         toggle!("Mark apps that are playing sound", cf.sounds, true, Do::Flip(|c| &mut c.sounds));
         toggle!("Come up when an app wants attention", cf.attention, true, Do::Flip(|c| &mut c.attention));
+        toggle!("Show system stats (processor and memory)", cf.stats, true, Do::Flip(|c| &mut c.stats));
         toggle!("Keep a clipboard history (memory only)", cf.clipboard, true, Do::Flip(|c| &mut c.clipboard));
         toggle!("Pause the clipboard", cf.clipboard_paused, cf.clipboard, Do::Flip(|c| &mut c.clipboard_paused));
         toggle!("Show the Recycle Bin", cf.trash, true, Do::Flip(|c| &mut c.trash));

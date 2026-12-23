@@ -93,6 +93,11 @@ copied (up to 512 KB in all), in memory only, and forgets them when the dock sto
 as private (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or the Windows history flags set to
 zero). Images are left out. **Pause the clipboard** (`clipboardPaused`) keeps nothing for now.
 
+### System stats
+
+**Show system stats** in the settings (`stats` in `dock.json`, off to begin with) puts the processor and memory on the
+dock. Click it for a minute of the processor and how much memory is in use. Nothing is read while the dock is hidden.
+
 ### Colours
 
 Every set of colours has a second accent (`accent2` in `colors` and `colors.json`), for the light at both ends of the dock's
