@@ -674,6 +674,13 @@ PanelWindow {
                     on: panel.config.pet
                     onToggled: panel.shell.set("pet", !on)
                 }
+
+                Toggle {
+                    label: "Weather on the dock"
+                    note: "Rain, snow or sunlight, from the weather in Tools"
+                    on: panel.config.weatherGlass
+                    onToggled: panel.shell.set("weatherGlass", !on)
+                }
             }
 
             Card {

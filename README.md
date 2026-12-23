@@ -236,6 +236,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
 | `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
 | `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |
+| `weatherGlass` | Rain, snow or sunlight on the dock, from the weather that was already fetched. Off to begin with |
 | `stats` | How busy the processor, memory and network are, and how warm it is. Off to begin with |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |

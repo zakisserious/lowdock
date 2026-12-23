@@ -1094,6 +1094,19 @@ PanelWindow {
                     waves: pill.waves
                     glow: pill.glow
                 }
+
+                Loader {
+                    anchors.fill: parent
+                    active: config.weatherGlass && win.out && win.visible && (root.tools.weather?.now ? root.tools.weather.sky(root.tools.weather.now.code, root.tools.weather.now.day) !== "" : false)
+
+                    sourceComponent: WeatherGlass {
+                        width: pill.width
+                        height: pill.height
+                        weather: root.tools.weather
+                        theme: win.theme
+                        calm: root.light
+                    }
+                }
             }
 
             Repeater {

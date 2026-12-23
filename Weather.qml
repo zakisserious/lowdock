@@ -105,6 +105,15 @@ Scope {
         return `${n === 0 ? 0 : n}\u00b0`.replace("-", "\u2212");
     }
 
+    // What to draw on the dock's glass: rain, snow or sunlight, or nothing for a dry cloud or night
+    function sky(code: int, day: bool): string {
+        if (code >= 71 && code <= 77 || code === 85 || code === 86)
+            return "snow";
+        if (code >= 95 || code >= 51 && code <= 67 || code >= 80 && code <= 82)
+            return "rain";
+        return day && code <= 2 ? "sun" : "";
+    }
+
     // The World Meteorological Organization's numbers
     function icon(code: int, day: bool): string {
         if (code <= 1)

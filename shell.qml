@@ -1680,6 +1680,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool weather: false // from Open-Meteo, for the place below
             property var weatherPlace: null // { name, latitude, longitude }, chosen in the settings
             property bool weatherFahrenheit: false
+            property bool weatherGlass: false // rain, snow or sunlight on the dock, from the weather above
             property bool stats: false // processor, memory, temperature and network
             property bool clock: false // the time and the system tray, for a desktop without a bar
             property bool attention: true // come up when an app wants to be looked at
