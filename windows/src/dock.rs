@@ -1776,7 +1776,7 @@ impl Dock {
     // ---- Previews ----
 
     fn follow_previews(&mut self) {
-        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || !self.open {
+        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || !self.open {
             self.preview_since = None;
             if self.drag.is_some() || self.files_over {
                 self.close_popup();
@@ -2134,7 +2134,7 @@ impl Dock {
                 desktop::power(*n);
             }
             Kind::Setting(n) => desktop::open(&crate::settings::path(*n)),
-            Kind::Tool(t) => self.open_tool(*t, i),
+            Kind::Tool(t) => return self.open_tool(*t, i),
             Kind::Drive => desktop::open(&item.app.path),
             Kind::Bin => desktop::open("shell:RecycleBinFolder"),
             Kind::Answer(a) => desktop::copy(self.hwnd, a),
@@ -3768,8 +3768,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                     }
                 } else if d.told.over {
                     d.wipe_drop();
-                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
-                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Tool { .. }) {
+                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) {
                     d.close_popup();
                 } else {
                     d.open_menu(d.slot_at(d.laid(d.pointer).0 - d.row_left()));
