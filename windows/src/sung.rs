@@ -25,6 +25,47 @@ pub struct Sung {
 const TURN: f32 = 0.38;
 const NOTE: &str = "\u{266a}";
 
+impl Sung {
+    /// The line and word for `time` in the song, and whether what it shows changed. `now` is when a new line
+    /// started, for its turn into place.
+    pub fn set(&mut self, lines: &[Line], i: Option<usize>, time: f32, now: Instant) -> bool {
+        let at = (i, i.map_or(0, |i| begun(lines, i, time)));
+        let text = |i: Option<usize>| i.map(|i| lines.get(i).map_or("", |l| if l.1.is_empty() { NOTE } else { &l.1 }).to_string());
+        let line = text(i).unwrap_or(NOTE.into());
+        let next = text(Some(i.map_or(0, |i| i + 1))).unwrap_or_default();
+        let mut changed = false;
+        if at.0 != self.at.0 || line != self.now {
+            self.before = std::mem::replace(&mut self.now, line);
+            self.since = Some(now);
+            changed = true;
+        }
+        if next != self.next || at != self.at {
+            (self.next, self.at) = (next, at);
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn hash_state<H: std::hash::Hasher>(&self, h: &mut H) {
+        use std::hash::Hash;
+        (&self.now, &self.next, &self.before, self.at).hash(h);
+    }
+
+    /// A new line is still moving into its place
+    pub fn turning(&self) -> bool {
+        self.since.is_some_and(|t| t.elapsed().as_secs_f32() < TURN)
+    }
+
+    /// Clears the turn once it has reached its place, and says whether it did
+    pub fn turned(&mut self) -> bool {
+        let done = self.since.is_some_and(|t| t.elapsed().as_secs_f32() >= TURN);
+        if done {
+            self.since = None;
+        }
+        done
+    }
+}
+
 /// How many words of a line have begun. Nobody says when each does, so a long one gets more of the time.
 pub fn begun(lines: &[Line], i: usize, time: f32) -> usize {
     let (from, text) = (lines[i].0, &lines[i].1);
@@ -232,5 +273,17 @@ mod tests {
         // All of them by the time of the next line, however little there is
         let l = crate::lyrics::read("[00:01.00]a b c d e f\n[00:01.10]g");
         assert_eq!(begun(&l, 0, 1.1), 6);
+    }
+
+    #[test]
+    fn a_window_gets_the_line_that_is_sung() {
+        let l = crate::lyrics::read("[00:10.00]one two three\n[00:20.00]four");
+        let (mut s, now) = (Sung::default(), Instant::now());
+        assert!(s.set(&l, Some(0), 10.5, now));
+        assert_eq!((s.now.as_str(), s.next.as_str(), s.at), ("one two three", "four", (Some(0), begun(&l, 0, 10.5))));
+        assert!(!s.set(&l, Some(0), 10.6, now));
+        assert!(s.set(&l, Some(1), 20.0, now));
+        assert_eq!((s.now.as_str(), s.next.as_str(), s.at.0), ("four", "", Some(1)));
+        assert!(s.turning());
     }
 }

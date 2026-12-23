@@ -27,7 +27,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
   are cut short show in full when you rest on them. Click its button, or put `lowdock menu` on a key.
 - **More than search.** `10 km in miles` converts, `timer 5m` counts down on the dock, and `lock`, `sleep`, `restart`
   and `shut down` do that. The last two ask twice.
-- **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume.
+- **What's playing.** The cover on the dock, with controls and a seek bar when you rest on it. Scroll for volume. Drag the player that comes out of the dock, or its cover, away to keep it in a small window of its own; drop it back on the dock or close its cross to put it away.
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
   calendar, or the network, sound or battery for quick settings.
@@ -215,6 +215,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `musicColors` | Take the colors of what's playing from its cover. Off to begin with |
 | `searchFiles` | Find files when searching: in Desktop, Documents, Downloads, Pictures, Music and Videos, by name |
 | `media` | Show what's playing |
+| `floater` | The player pulled off the dock: `{"open": true, "x": 100, "y": 100}` |
 | `visualizer` | Move bars with the sound in previews |
 | `dance` | Move the dock's upper edge with the music. Off to begin with. Follows the notes if you have `cava` |
 | `danceIcons` | Move the icons with it, if `dance` is on |

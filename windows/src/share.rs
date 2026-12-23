@@ -4,7 +4,7 @@
 use crate::config::Config;
 use serde_json::{Map, Value, json};
 
-const MINE: &[&str] = &["pinned", "groups", "ignored", "openAtLogin", "askedLogin", "folders", "startPinned", "startFolders", "weatherPlace", "stay"];
+const MINE: &[&str] = &["pinned", "groups", "ignored", "openAtLogin", "askedLogin", "folders", "startPinned", "startFolders", "weatherPlace", "stay", "floater"];
 
 fn all(c: &Config) -> Map<String, Value> {
     match serde_json::to_value(c) {
@@ -133,8 +133,9 @@ mod tests {
         let mut c = Config::default();
         (c.dance, c.magnification, c.position, c.folders) = (true, 1.7, "left".into(), vec!["C:\\mine".into()]);
         c.colors.insert("surface".into(), "#102030".into());
+        c.floater = crate::config::Floater { open: true, x: 42.0, y: 24.0 };
         let text = export(&c);
-        assert!(!text.contains("mine") && text.contains("1.7,"));
+        assert!(!text.contains("mine") && text.contains("1.7,") && !text.contains("floater"));
         let mut to = Config::default();
         to.folders = vec!["D:\\other".into()];
         let (new, n) = import(&to, &text).unwrap();
