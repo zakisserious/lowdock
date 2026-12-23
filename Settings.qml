@@ -291,6 +291,19 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Show lyrics (sends song names to lrclib.net)"
+                    on: panel.config.lyrics
+                    onToggled: panel.shell.set("lyrics", !on)
+                }
+
+                Toggle {
+                    enabled: panel.config.lyrics
+                    label: "And keep them on the dock while a song plays"
+                    on: panel.config.lyricsDrop
+                    onToggled: panel.shell.set("lyricsDrop", !on)
+                }
+
+                Toggle {
                     label: "Take colors from the music"
                     on: panel.config.musicColors
                     onToggled: panel.shell.set("musicColors", !on)

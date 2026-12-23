@@ -47,6 +47,28 @@ Scope {
                 n.audio.muted = to;
     }
 
+    // The loudest of its streams, which is most often the only one
+    function loudness(id: string): real {
+        return Math.max(0, ...(byApp[id] ?? []).map(n => n.audio?.volume ?? 0));
+    }
+
+    function setLoudness(id: string, to: real): void {
+        for (const n of byApp[id] ?? [])
+            if (n.audio)
+                n.audio.volume = Math.max(0, Math.min(1, to));
+    }
+
+    // Louder or quieter, each from where it was. Louder also ends being muted.
+    function change(id: string, by: real): void {
+        for (const n of byApp[id] ?? []) {
+            if (!n.audio)
+                continue;
+            n.audio.volume = Math.max(0, Math.min(Math.max(1, by > 0 ? n.audio.volume : 0), n.audio.volume + by));
+            if (by > 0)
+                n.audio.muted = false;
+        }
+    }
+
     PwObjectTracker {
         objects: sounds.streams
     }

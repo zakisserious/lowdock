@@ -31,10 +31,15 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
   calendar, or the network, sound or battery for quick settings.
-- **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu.
+- **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu, or turn it down
+  there. Scrolling on it with Ctrl held does the same.
 - **A dock that dances.** Switch it on in the settings, and its upper edge moves with the music. So do the icons, if you like.
 - **It tells you things.** The next song, a finished download or a call you are in comes out of the dock as a drop of its glass.
   Click the song for the whole player, or the microphone to mute it.
+- **Lyrics.** Switch them on in the settings, and the player shows the line that is sung. They can stay on the dock too, for
+  as long as the song plays.
+- **A player to put anywhere.** Drag the player off the dock and it becomes a small window that stays where you leave it.
+  Drop it on the dock again, or close it, to put it away.
 - **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
   next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
@@ -217,6 +222,8 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `danceIcons` | Move the icons with it, if `dance` is on |
 | `live` | Tell about the next song, calls, finished downloads, headphones and the battery on a drop that comes out of the dock |
 | `liveVolume` | And about the volume. Off to begin with, as most desktops show that themselves |
+| `lyrics` | Show the words of the song in the player. Off to begin with, as it asks [lrclib.net](https://lrclib.net); see below |
+| `lyricsDrop` | And on a drop that stays on the dock while the song plays, if `lyrics` is on. Off to begin with |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
@@ -292,6 +299,9 @@ under other running apps, and `line` the borders and dividers.
   as it was when the dock opened.
 - It uses about 65 MB of memory, some 9 MB more since it has a Start menu, and no CPU while hidden or resting. Moving along the dock takes around 15% of one
   core, and live glass over a changing window about 2% more.
+- With `lyrics` on, lrclib.net is sent the title, artist, album and length of a song when its words would be in sight.
+  What it says is kept in `~/.cache/lowdock/lyrics`, for the last 200 songs, so it isn't asked again. Not every song has them.
+- Scrolling with Ctrl held needs `typeOver`, as a desktop only says which keys are held to what has the keyboard.
 - Unread badges need an app that sends the Unity launcher signal. Many Linux apps don't.
 - The edge also reveals the dock over fullscreen windows.
 - On an empty workspace, launchers open over the dock. Clicking in the part that covers it, such as the search bar

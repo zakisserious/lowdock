@@ -407,7 +407,7 @@ ShellRoot {
         id: sounds
 
         shell: root
-        active: (config.sounds || config.visualizer && win.previewId !== "") && root.shown
+        active: (config.sounds || win.engaged) && root.shown
     }
 
     readonly property Beat beat: Beat {
@@ -418,6 +418,20 @@ ShellRoot {
         shell: root
         active: config.live && root.shown
         volumes: config.liveVolume
+        singing: config.lyrics && config.lyricsDrop && root.shown && root.lyrics.found === "found" && (root.player?.isPlaying ?? false)
+    }
+
+    readonly property Lyrics lyrics: Lyrics {
+        player: root.player
+        active: config.lyrics
+        always: config.lyricsDrop && root.shown && (root.player?.isPlaying ?? false)
+    }
+
+    readonly property Floater floater: Floater {
+        shell: root
+        config: config
+        theme: theme
+        lyrics: root.lyrics
     }
 
     function timeOf(seconds: int): string {
@@ -745,6 +759,17 @@ ShellRoot {
             windows[((windows.indexOf(activeWindow) + step) % windows.length + windows.length) % windows.length].activate();
     }
 
+    // With Ctrl held it is how loud that app is, and nothing else
+    function turn(id: string, step: int): void {
+        const app = id === "&media" ? appOfPlayer(player) : id;
+        if (sounds.byApp[app]) {
+            sounds.change(app, -step * 0.05);
+            live.volumeOf(app, sounds.loudness(app), sounds.muted(app));
+        } else if (id === "&media") {
+            scroll(id, step);
+        }
+    }
+
     function focusWindow(window: var): void {
         focusTimer.target = window;
         focusTimer.interval = open ? 300 : 1;
@@ -1053,6 +1078,7 @@ ShellRoot {
                 { text: "Next", run: () => player?.next() },
                 { text: "Previous", run: () => player?.previous() },
                 {},
+                { text: floater.open ? "Put the Player Away" : "Float the Player", signs: ["window-new-symbolic", "window-restore-symbolic"], run: () => floater.toggle() },
                 { text: `Go to ${player?.identity ?? "Player"}`, run: () => raisePlayer() },
                 { text: "Remove from Dock", run: () => set("media", false) }
             ];
@@ -1110,7 +1136,7 @@ ShellRoot {
             rows.push({});
 
         if (sounds.byApp[id])
-            rows.push({ text: "Mute", checked: sounds.muted(id), run: () => sounds.toggle(id) }, {});
+            rows.push({ text: "Volume", app: id, turn: by => sounds.change(id, by), run: () => { sounds.toggle(id); return true; } }, { text: "Mute", checked: sounds.muted(id), run: () => sounds.toggle(id) }, {});
 
         rows.push({ text: config.pinned.includes(id) ? "Remove from Dock" : "Keep in Dock", run: () => togglePin(id) });
         if (entry)
@@ -1577,6 +1603,8 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool danceIcons: true // ...and the icons with it
             property bool live: true // tells about the next song, calls, downloads and the like on a drop
             property bool liveVolume: false // ...and about the volume, which most desktops do themselves
+            property bool lyrics: false // the words of the song in the player; asks lrclib.net, so it is told what plays
+            property bool lyricsDrop: false // ...and on a drop, for as long as it plays
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
             property bool clock: false // the time and the system tray, for a desktop without a bar
