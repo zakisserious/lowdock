@@ -47,14 +47,23 @@ dock() { qs -c lowdock ipc call dock "$@"; }
 uses() { echo "use: $1, $(awk '/^Pss_Anon:/ { print int($2 / 1024) }' /proc/$pid/smaps_rollup) MB of its own, $(awk '/^Pss:/ { print int($2 / 1024) }' /proc/$pid/smaps_rollup) MB in all"; }
 ticks() { awk '{ print $14 + $15 }' "/proc/$pid/stat"; }
 
+# Without a graphics card it starts once more by itself, so its process is another one then
+find_dock() {
+    for _ in {1..20}; do
+        pid=$(qs -c lowdock list 2>/dev/null | sed -n 's/.*Process ID: *//p' | head -1)
+        [[ -n $pid ]] && return
+        sleep 0.5
+    done
+}
+
 qs -c lowdock -n --no-color >"$out/dock.log" 2>&1 &
-pid=$!
-sleep 5
-expect "the dock starts" kill -0 $pid
+sleep 6
+find_dock
+expect "the dock starts" kill -0 "$pid"
 uses "just started"
 if [[ -n ${ONLY_START:-} ]]; then # to compare another version with
     echo finished
-    kill $pid
+    kill "$pid"
     [[ $desktop == sway ]] && swaymsg exit
     exit
 fi
@@ -92,7 +101,7 @@ sleep 1
 cp "$XDG_CONFIG_HOME/lowdock/dock.json" "$out/good.json"
 echo '{ "start": tru' >"$XDG_CONFIG_HOME/lowdock/dock.json"
 sleep 1.5
-expect "broken settings don't stop it" kill -0 $pid
+expect "broken settings don't stop it" kill -0 "$pid"
 cat "$out/good.json" >"$XDG_CONFIG_HOME/lowdock/dock.json"
 sleep 1.5
 
@@ -128,9 +137,10 @@ done
     grep -q '# mine' copy/lowdock
 ) && echo "ok    a clone updates itself" || echo "WRONG a clone updates itself"
 sleep 4
-pid=$(qs -c lowdock list 2>/dev/null | sed -n 's/.*Process ID: *//p' | head -1)
-expect "it is still running" kill -0 $pid
-kill $pid
+find_dock
+expect "it is still running" kill -0 "$pid"
+qs -c lowdock log 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' >>"$out/dock.log"
+kill "$pid"
 sleep 1
 # Its own files are named in what it says
 if grep -E "(WARN|ERROR).*(\.qml|scene)" "$out/dock.log" | grep -v "Cannot open: file://.*\(face\|icons\)\|Failed to deserialize json" | sort | uniq -c | sort -rn | head -30 | tee "$out/warnings.txt" | grep .; then
