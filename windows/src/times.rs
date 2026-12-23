@@ -81,7 +81,8 @@ fn say_times() {
             }
         };
 
-        let mut dance = Dance { amount: 1.0, ..Default::default() };
+        let mut dance = Dance::default();
+        dance.amount = 1.0;
         let mut frame = |n: usize, draw: &mut dyn FnMut(&mut Canvas, usize)| {
             let mut took = Vec::new();
             for i in 0..n {
