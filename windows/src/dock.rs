@@ -7,6 +7,7 @@
 pub mod start;
 
 use crate::{
+    aside,
     canvas::{Canvas, Colour, Picture, Rect, UNUSED},
     config::{self, Config, PRESETS, Pin},
     desktop::{self, App, File, Sheet, Window, Words},
@@ -319,7 +320,6 @@ pub struct Dock {
     pub items: Vec<Item>,
     pub front: isize,
     pub bin_full: bool,
-    bin_seen: Instant,
     used: HashMap<String, u32>,
     files: Arc<Mutex<Vec<String>>>,
     pub drives: Arc<Mutex<Vec<(String, String)>>>,
@@ -398,8 +398,8 @@ pub struct Dock {
     /// Whether Windows can leave the dock out of pictures of the screen; from Windows 10 2004
     pub can_hide: bool,
     pub placed: Vec<(isize, [i32; 4], bool)>,
-    /// What the settings file holds, and when it was last looked at
-    file: (String, Instant),
+    /// What the settings file holds
+    file: String,
     /// The size the pictures of the icons were made for
     pictured_at: f32,
     log: (String, u32),
@@ -424,8 +424,11 @@ pub struct Dock {
     /// What was beside the glass when it was last looked at, and how many times in a row that had changed
     pub seen: ([Vec<[u8; 4]>; 2], Instant),
     pub restless: u32,
-    /// The last picture of what is behind didn't work out
+    /// The last picture of what is behind didn't work out, and how many in a row
     missed: bool,
+    misses: u32,
+    /// How long the last one took
+    glass_took: Duration,
     /// Since a window moved, or went away or came
     settling: Option<Instant>,
     /// What the bar in the corner was drawn with
@@ -1045,15 +1048,18 @@ impl Dock {
                 self.dirty = true;
             }
         }
-        if self.file.1.elapsed() > Duration::from_secs(1) && self.panel.is_none() && self.drag.is_none() && self.resize.is_none() {
-            self.file.1 = Instant::now();
-            let found = config::found_colors();
+        if self.panel.is_none()
+            && self.drag.is_none()
+            && self.resize.is_none()
+            && let Some([settings, colours]) = aside::files()
+        {
+            let found = config::found_colors(&colours);
             if found != self.config.found_colors {
                 self.config.found_colors = found;
                 self.kept.take();
                 self.dirty = true;
             }
-            if let Some(c) = self.config.edited(&mut self.file.0) {
+            if let Some(c) = self.config.edited(settings, &mut self.file) {
                 self.pins = c.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
                 self.config = c;
                 self.close_popup();
@@ -1117,13 +1123,7 @@ impl Dock {
                 }
             }
         }
-        // Windows goes through everything in it to tell, so not as often
-        let full = if self.bin_seen.elapsed() > Duration::from_secs(3) {
-            self.bin_seen = Instant::now();
-            desktop::bin_count() > 0
-        } else {
-            self.bin_full
-        };
+        let full = aside::bin_full();
         self.updates.look(self.config.updates);
         let theme = desktop::theme();
         if full != self.bin_full || theme != self.raw_theme {
@@ -1431,11 +1431,14 @@ impl Dock {
         self.dirty |= std::mem::take(&mut self.start_waits);
         self.dirty |= self.resting_on.as_ref().is_some_and(|r| !r.2 && r.1.elapsed() >= start::TIP);
         if self.looked.elapsed() > Duration::from_millis(if self.open { 250 } else { 180 }) {
+            let since = Instant::now();
             self.look();
+            aside::tell_slow("looking at the desktop", since);
         }
         self.follow_previews();
         if self.popup_open() != self.raised {
             self.raised = self.popup_open();
+            self.misses = 0; // this one can be worth another try
             // The clock is in the same corner as a menu at the end of the dock, which belongs over it
             if self.raised {
                 let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
@@ -1491,12 +1494,19 @@ impl Dock {
                 self.stale = true;
                 self.redo_mirrors();
             }
-            let wait = if self.live() || (self.behind.is_none() || bigger) && !self.missed { 33 } else { 300 };
-            if self.config.glass && self.pictured.elapsed() > Duration::from_millis(wait) && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
+            // Where that takes long or never works, it mostly leaves it be, as the dock stands still meanwhile
+            let wait = if self.live() || (self.behind.is_none() || bigger) && !self.missed { Duration::from_millis(33) } else { aside::glass_wait(self.misses, self.glass_took) };
+            if self.config.glass && self.pictured.elapsed() > wait && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
+                let since = Instant::now();
                 self.look_behind();
+                self.glass_took = since.elapsed();
+                self.pictured = Instant::now();
+                aside::tell_slow("the picture for the glass", since);
             }
             if self.dirty {
+                let since = Instant::now();
                 self.draw();
+                aside::tell_slow("drawing", since);
                 if self.views.place(self.at) && self.live() {
                     self.hide_from_pictures(true);
                 }
@@ -1600,7 +1610,7 @@ impl Dock {
             desktop::wait_for_screen();
         }
         let area = self.status_area();
-        let mut tries = 0;
+        let (mut tries, since) = (0, Instant::now());
         let (picture, corner) = loop {
             let picture = desktop::behind(&mut self.capture, &on_screen);
             let corner = area.and_then(|a| desktop::behind(&mut self.capture_status, &a));
@@ -1612,7 +1622,7 @@ impl Dock {
             }
             SEEN_ITSELF.fetch_add(1, Ordering::Relaxed);
             tries += 1;
-            if tries > 3 || !self.can_hide {
+            if tries > 3 || !self.can_hide || since.elapsed() > Duration::from_millis(150) {
                 // What it had is better, until the next time
                 self.stale = true;
                 break (None, None);
@@ -1624,6 +1634,7 @@ impl Dock {
         }
         self.seen = (self.beside(), Instant::now());
         self.missed = picture.is_none();
+        self.misses = if self.missed { self.misses + 1 } else { 0 };
         if let Some((p, a)) = corner.zip(area) {
             let half = p.halved();
             if self.status.behind.as_ref().is_none_or(|b| b.2 != (a.x, a.y) || b.0.px != half.px) {
@@ -2067,9 +2078,7 @@ impl Dock {
             Act::Notifications => taskbar::windows_key(Some(VK_N)),
             Act::OpenBin => desktop::open("shell:RecycleBinFolder"),
             Act::Update => self.updates.go(),
-            Act::Empty => unsafe {
-                let _ = SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION);
-            },
+            Act::Empty => aside::empty_bin(),
             Act::OpenFolder(p) => desktop::open(&p),
             // Can take a while, and says it itself if it can't
             Act::Eject(p) => drop(std::thread::spawn(move || {
@@ -3068,7 +3077,7 @@ pub fn run() -> Result<()> {
         });
 
         // What it held before that, so that an edit in the first moments counts too
-        let file = std::fs::read_to_string(desktop::config_dir().join("dock.json")).unwrap_or_default();
+        let file = std::fs::read_to_string(desktop::config_dir().join(config::FILE)).unwrap_or_default();
         let config = Config::load();
         let pins = config.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
         let used = std::fs::read_to_string(desktop::config_dir().join("used.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -3106,7 +3115,6 @@ pub fn run() -> Result<()> {
             items: Vec::new(),
             front: 0,
             bin_full: false,
-            bin_seen: now - Duration::from_secs(60),
             used,
             files: Default::default(),
             drives,
@@ -3124,7 +3132,7 @@ pub fn run() -> Result<()> {
             hovered: now,
             open: false,
             slide: 0.0,
-            file: (file, Instant::now()),
+            file,
             pictured_at: 0.0,
             log: (String::new(), 0),
             mag: 0.0,
@@ -3188,6 +3196,8 @@ pub fn run() -> Result<()> {
             seen: (Default::default(), Instant::now()),
             restless: 0,
             missed: false,
+            misses: 0,
+            glass_took: Duration::ZERO,
             settling: None,
             coloured: [0.0; 20],
             counted: -1,
