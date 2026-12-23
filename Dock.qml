@@ -1109,6 +1109,7 @@ PanelWindow {
 
                     readonly property bool media: modelData === "&media"
                     readonly property bool timing: modelData === "&timer"
+                    readonly property string shape: root.shapeOf(modelData)
                     readonly property bool marked: modelData === "&start" || modelData === "&search" // drawn here, in the theme's colours
                     readonly property bool working: timing ? true : media ? (root.player?.lengthSupported ?? false) && root.player.length > 0 : badge?.working ?? false
                     readonly property real progress: timing ? timers.left / timers.length : media ? (root.player?.position ?? 0) / Math.max(1, root.player?.length ?? 1) : badge?.progress ?? 0
@@ -1216,7 +1217,7 @@ PanelWindow {
                     Image {
                         id: iconImage
 
-                        visible: !slot.separator && !slot.marked && !(slot.media && root.player?.trackArtUrl) && !faceLoader.active
+                        visible: !slot.separator && !slot.marked && !(slot.media && root.player?.trackArtUrl) && !faceLoader.active && !slot.shape
                         x: -width / 2
                         y: -height - slot.up
                         width: slot.size
@@ -1229,7 +1230,7 @@ PanelWindow {
                         opacity: slot.hiddenApp ? 0.65 : 1
                         // Rendered once at full size, so magnifying never re-rasterises
                         sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
-                        source: slot.separator || slot.marked ? "" : root.iconOf(slot.modelData)
+                        source: slot.separator || slot.marked || slot.shape ? "" : root.iconOf(slot.modelData)
                         fillMode: Image.PreserveAspectFit
                         mipmap: true
                         asynchronous: slot.modelData[0] === "%" // a photo takes a while
@@ -1280,6 +1281,23 @@ PanelWindow {
                             Scale { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; yScale: win.flipped ? -1 : 1 },
                             Rotation { origin.x: iconSquare.width / 2; origin.y: iconSquare.height / 2; angle: -win.turn }
                         ]
+
+                        Loader {
+                            active: slot.shape !== ""
+
+                            sourceComponent: Sign {
+                                width: win.icon
+                                height: win.icon
+                                scale: slot.size / win.icon
+                                transformOrigin: Item.TopLeft
+                                dots: Math.ceil(win.icon * win.maxScale)
+                                file: slot.shape
+                                weight: win.glass ? 0.45 : 0.8
+                                // Glass takes the colour of what is behind it, so there they are nearer to the text's
+                                ink: Qt.tint(theme.accent, Qt.alpha(theme.text, win.glass ? 0.45 : 0))
+                                ink2: Qt.tint(theme.accent2, Qt.alpha(theme.text, win.glass ? 0.3 : 0))
+                            }
+                        }
 
                         Loader {
                             anchors.fill: parent

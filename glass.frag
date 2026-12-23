@@ -71,7 +71,8 @@ vec3 pure(vec4 c)
 float kept(vec2 p, vec2 halfSize, vec2 room)
 {
     vec2 left = vec2(room.x - max(abs(p.x) - halfSize.x, -p.y - halfSize.y), room.y - (p.y - halfSize.y));
-    return clamp((min(left.x, left.y) - 2.5) / 5.0, 0.0, 1.0);
+    float corner = max(0.0, min(abs(p.x) - halfSize.x, p.y - halfSize.y)); // two edges are near there
+    return clamp((min(left.x, left.y) - corner - 2.5) / 5.0, 0.0, 1.0);
 }
 
 // Light that follows the pointer, and how much of it is here

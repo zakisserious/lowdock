@@ -828,12 +828,22 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
         property real tintAmount: 0.66
         property real blur: 14
 
-        color: bar.glass ? "transparent" : Qt.alpha(tint, solid)
-        border.width: bar.glass ? 0 : 1
+        readonly property bool shaded: !bar.glass && GraphicsInfo.api !== GraphicsInfo.Software
+        readonly property vector2d room: Qt.vector2d(Math.min(slab.x, slab.parent.width - slab.x - slab.width), slab.parent.height - slab.y - slab.height)
+
+        color: bar.glass || shaded ? "transparent" : Qt.alpha(tint, solid)
+        border.width: bar.glass || shaded ? 0 : 1
         border.color: Qt.alpha(bar.theme.text, 0.13)
 
+        Edge {
+            visible: slab.shaded
+            theme: bar.theme
+            fill: Qt.alpha(slab.tint, slab.solid)
+            room: slab.room
+        }
+
         Glass {
-            room: Qt.vector2d(Math.min(slab.x, slab.parent.width - slab.x - slab.width), slab.parent.height - slab.y - slab.height)
+            room: slab.room
             visible: bar.glass
             backdrop: bar.behind
             picture: bar.picture

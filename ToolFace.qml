@@ -51,11 +51,11 @@ Item {
 
         // The processor and the memory, as two bars that fill up
         Item {
-            Image {
+            Sign {
                 anchors.fill: parent
-                sourceSize: Qt.size(width * 2, height * 2)
-                source: face.tools.iconOf("&stats")
-                mipmap: true
+                file: Qt.resolvedUrl("own-stats.svg").toString()
+                ink: face.theme.accent
+                ink2: face.theme.accent2
             }
 
             Repeater {
@@ -64,14 +64,21 @@ Item {
                 Rectangle {
                     required property var modelData
                     required property int index
-                    readonly property real most: parent.height * 0.5
 
                     x: parent.width * modelData[1]
+                    y: parent.height * 0.22
                     width: parent.width * 0.18
-                    height: Math.max(width * 0.5, most * Math.min(1, modelData[0]))
-                    y: parent.height * 0.75 - height
-                    radius: width * 0.3
-                    color: index ? "#a78bfa" : modelData[0] > 0.85 ? "#ff8f70" : "#5ee0c0"
+                    height: parent.height * 0.56
+                    radius: width * 0.4
+                    color: Qt.alpha(face.theme.surface, 0.55)
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: Math.max(width, parent.height * Math.min(1, parent.modelData[0]))
+                        radius: parent.radius
+                        color: parent.modelData[0] > 0.9 ? "#ff8f70" : parent.index ? face.theme.accent2 : face.theme.accent
+                    }
                 }
             }
         }

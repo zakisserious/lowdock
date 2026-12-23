@@ -227,6 +227,12 @@ ShellRoot {
         return /\.pdf$/i.test(name) ? "application-pdf" : "text-x-generic";
     }
 
+    // The dock's own things are drawn in the theme's colours, from a picture that has only their shape
+    function shapeOf(id: string): string {
+        const name = !shaders ? "" : id === "@trash" ? trashFiles.count ? "trash-full" : "trash" : id === "&shelf" ? tools.iconOf(id).includes("full") ? "shelf-full" : "shelf" : id === "&clipboard" ? "clipboard" : isPlace(id) ? /download/i.test(nameOf(id)) ? "downloads" : "folder" : "";
+        return name && Qt.resolvedUrl(`own-${name}.svg`).toString();
+    }
+
     function iconOf(id: string): string {
         if (tools.has(id))
             return tools.iconOf(id);

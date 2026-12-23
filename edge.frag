@@ -51,7 +51,8 @@ vec3 pure(vec4 c)
 float kept(vec2 p, vec2 halfSize, vec2 room)
 {
     vec2 left = vec2(room.x - max(abs(p.x) - halfSize.x, -p.y - halfSize.y), room.y - (p.y - halfSize.y));
-    return clamp((min(left.x, left.y) - 2.5) / 5.0, 0.0, 1.0);
+    float corner = max(0.0, min(abs(p.x) - halfSize.x, p.y - halfSize.y)); // two edges are near there
+    return clamp((min(left.x, left.y) - corner - 2.5) / 5.0, 0.0, 1.0);
 }
 
 // Light that follows the pointer, and how much of it is here
@@ -108,10 +109,11 @@ void main()
     float pale = dot(pure(fill), vec3(0.2126, 0.7152, 0.0722));
     float level = clamp(p.y / halfSize.y, -1.0, 1.0);
     vec3 body = clamp(pure(fill) + mix(vec3(0.045), vec3(-0.035), level * 0.5 + 0.5) * mix(1.0, 0.8, pale), 0.0, 1.0);
+    vec3 edged = mix(pure(rim), pure(glow2), smoothstep(-0.9, 0.9, p.x / halfSize.x));
+    body = mix(body, edged, 0.09 * (1.0 - 0.6 * level)); // a hint of the theme's colours, more at the top
     vec4 colour = vec4(body * fill.a, fill.a) * inside;
     colour = colour * (1.0 - line.a * border) + vec4(line.rgb, line.a) * border;
     // Its rim goes from one colour of the theme to the other
-    vec3 edged = mix(pure(rim), pure(glow2), smoothstep(-0.9, 0.9, p.x / halfSize.x));
     float ring = border * rim.a * (0.55 - 0.25 * level);
     colour = colour * (1.0 - ring) + vec4(edged, 1.0) * ring;
     float lamp = shone(flat_, halfSize.y) * inside;
