@@ -729,9 +729,17 @@ PanelWindow {
 
                 Toggle {
                     label: "A little pet"
-                    note: "Walks, sleeps and dances on the dock's upper edge"
+                    note: "Walks, naps and dances on the dock's upper edge"
                     on: panel.config.pet
                     onToggled: panel.shell.set("pet", !on)
+                }
+
+                Choice {
+                    visible: panel.config.pet
+                    label: "Which one"
+                    options: [["Cat", "cat"], ["Dog", "dog"], ["Bunny", "bunny"], ["Penguin", "penguin"], ["Duck", "duck"], ["Slime", "slime"]]
+                    now: panel.config.petKind
+                    onPicked: to => panel.shell.set("petKind", to)
                 }
 
                 Toggle {

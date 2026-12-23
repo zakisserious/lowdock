@@ -256,7 +256,8 @@ town. Every value is checked; a file that doesn't pass changes nothing. Import k
 | `iconSize` | Icon size in pixels |
 | `magnify`, `magnification` | Whether icons grow under the pointer, and by how much |
 | `lively` | Icons spring when clicked and make room when one is dragged, and a click sends a small ripple along the dock. Still if your desktop's animations are off |
-| `pet` | A small pet on the dock's upper edge that walks, sleeps and dances. Off to begin with |
+| `pet` | A small pet on the dock's upper edge that walks, naps and dances to your music. Off to begin with |
+| `petKind` | Which one: `cat`, `dog`, `bunny`, `penguin`, `duck` or `slime` |
 | `previews` | Show an app's windows when you rest on it |
 | `colors` | Your own colours; see below |
 | `dayNight` | Use `dayColors` while your desktop is light and `nightColors` while it is dark, instead of `colors`. Off to begin with |

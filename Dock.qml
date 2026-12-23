@@ -1503,13 +1503,16 @@ PanelWindow {
                 }
             }
 
-            Pet {
-                dock: win
-                theme: win.theme
+            Loader {
                 active: config.pet
-                playing: root.player?.isPlaying ?? false
-                still: root.still.wanted
-                calm: root.light
+
+                sourceComponent: Pet {
+                    dock: win
+                    kind: config.petKind
+                    playing: root.player?.isPlaying ?? false
+                    still: root.still.wanted
+                    calm: root.light
+                }
             }
 
             Rectangle {

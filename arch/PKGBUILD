@@ -27,7 +27,7 @@ build() {
 package() {
   cd "$pkgname-$pkgver"
   local dest="$pkgdir/etc/xdg/quickshell/lowdock"
-  install -Dm644 -t "$dest" ./*.qml ./*.svg ./*.frag.qsb matugen.json
+  install -Dm644 -t "$dest" ./*.qml ./*.svg ./*.frag.qsb matugen.json pets.json
   install -Dm644 -t "$dest/desktops" desktops/*.qml
   install -Dm755 -t "$dest" add-app.py first-run.py game-icon.py transfer.py
   # KWin shares its windows only with programs that have a desktop file

@@ -30,11 +30,12 @@ BOOLS = {
     "weatherFahrenheit": False, "stats": False, "clock": False, "attention": True,
     "updates": True, "autoHide": True, "makeRoom": False, "everyScreen": True,
     "ownWindows": True, "showOnEmpty": True, "magnify": True, "previews": True,
-    "glass": False,
+    "glass": False, "pet": False, "weatherGlass": False,
 }
 ENUMS = {
     "position": ({"bottom", "left", "right"}, "bottom"),
     "lyricsSide": ({"left", "right", "both", "above"}, "left"),
+    "petKind": ({"cat", "dog", "bunny", "penguin", "duck", "slime"}, "cat"),
     "effects": ({"auto", "full", "light"}, "auto"),
     "startIcon": ({"dock", "orb", "dots", "tiles", "petals"}, "dock"),
 }
