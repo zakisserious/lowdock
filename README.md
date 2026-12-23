@@ -225,7 +225,7 @@ glass and moves the pet half as often; on Automatic, the dock does that by itsel
 
 ## Settings
 
-![The settings popup and the liquid glass look](assets/settings.png)
+![The settings: pets, the weather on the dock, what uses more and what the dock uses now](assets/settings.png)
 
 Right-click a divider and choose **Dock Settings**, or run `lowdock settings`. Changes apply straight away.
 
