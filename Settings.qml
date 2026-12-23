@@ -1,5 +1,7 @@
 import QtQuick
+import QtQuick.Dialogs
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 
 // The Dock Settings popup. Changes show on the dock as they are made.
@@ -21,6 +23,48 @@ PanelWindow {
     readonly property var keptOff: config.ignored.filter(id => id !== "org.quickshell")
 
     signal dismissed
+
+    property string transferNote: ""
+
+    function transfer(kind: string, url: string): void {
+        const path = decodeURIComponent(String(url).replace(/^file:\/\//, ""));
+        if (!path)
+            return;
+        transferProcess.importing = kind === "import";
+        transferNote = kind === "export" ? "Exporting\u2026" : "Importing\u2026";
+        transferProcess.command = ["python3", `${Quickshell.shellDir}/transfer.py`, kind, path];
+        transferProcess.running = true;
+    }
+
+    Process {
+        id: transferProcess
+
+        property bool importing: false
+
+        stdout: StdioCollector {
+            onStreamFinished: if (text.trim()) panel.transferNote = text.trim()
+        }
+        stderr: StdioCollector {
+            onStreamFinished: if (text.trim()) panel.transferNote = text.trim()
+        }
+        onExited: code => {
+            if (code === 0 && transferProcess.importing)
+                panel.shell.reloadSettings();
+        }
+    }
+
+    FileDialog {
+        id: filePicker
+
+        property bool saving: true
+
+        title: saving ? "Export Settings" : "Import Settings"
+        fileMode: saving ? FileDialog.SaveFile : FileDialog.OpenFile
+        nameFilters: ["Lowdock settings (*.json)"]
+        defaultSuffix: saving ? "json" : ""
+        currentFolder: "file://" + panel.shell.home
+        onAccepted: panel.transfer(saving ? "export" : "import", selectedFile.toString())
+    }
 
     function setTerminal(step: int): void {
         const n = terminals.length;
@@ -721,6 +765,47 @@ PanelWindow {
                     label: "Tell me about new versions"
                     on: panel.config.updates
                     onToggled: panel.shell.set("updates", !on)
+                }
+            }
+
+            Card {
+                title: "Settings file"
+
+                Row {
+                    spacing: 8
+
+                    Button {
+                        text: "Export\u2026"
+                        onClicked: {
+                            filePicker.saving = true;
+                            filePicker.open();
+                        }
+                    }
+
+                    Button {
+                        text: "Import\u2026"
+                        onClicked: {
+                            filePicker.saving = false;
+                            filePicker.open();
+                        }
+                    }
+                }
+
+                Label {
+                    visible: panel.transferNote !== ""
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: panel.quiet
+                    font.pixelSize: 11
+                    text: panel.transferNote
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    color: panel.quiet
+                    font.pixelSize: 11
+                    text: "Apps, folders, terminal and your weather town stay on this computer."
                 }
             }
 
