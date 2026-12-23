@@ -31,6 +31,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **A clock and system tray, if you want them.** For a desktop without a bar: switch them on in the settings. Tray icons
   wait in a drawer behind an arrow, with their menus, beside the network and Bluetooth. Click the time for a
   calendar, or the network, sound or battery for quick settings.
+- **Everyday tools, if you want them.** Switch them on in the settings: a shelf to drop files on and drag them out of again,
+  what you copied before, the weather, and how busy the computer is. Each has its place on the dock, and one that is off isn't loaded.
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu, or turn it down
   there. Scrolling on it with Ctrl held does the same.
 - **A dock that dances.** Switch it on in the settings, and its upper edge moves with the music. So do the icons, if you like.
@@ -226,6 +228,13 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `lyricsDrop` | And on a drop that stays on the dock while the song plays, if `lyrics` is on. Off to begin with |
 | `sounds` | Mark apps that are playing sound |
 | `typeOver` | Typing with the pointer on the dock starts a search |
+| `shelf` | A shelf that files can be dropped on. Off to begin with. It keeps where they are, up to 100, and never moves or deletes them |
+| `clipboard` | What you copied, to copy it again. Off to begin with. Needs `wl-clipboard` |
+| `clipboardPaused` | Keep nothing of what is copied for now |
+| `weather` | The weather, from [Open-Meteo](https://open-meteo.com). Off to begin with |
+| `weatherPlace` | Where that is for: `name`, `latitude` and `longitude`. Type a town in the settings to fill it in |
+| `weatherFahrenheit` | In Fahrenheit. Set when you choose a town in the United States |
+| `stats` | How busy the processor, memory and network are, and how warm it is. Off to begin with |
 | `clock` | The time and the system tray in the corner. Off to begin with, as most bars have them |
 | `attention` | Come up for a moment when an app wants to be looked at |
 | `position` | `"bottom"`, `"left"` or `"right"` |
@@ -294,6 +303,13 @@ under other running apps, and `line` the borders and dividers.
   rule syntax differs between versions. To get blur, add rules for the `quickshell-dock` namespace.
 - If `dock.json` can't be read, it is kept as `dock.json.bad` before anything new is saved.
 - After changing the wallpaper or colours by hand, `lowdock refresh` has the dock look again.
+- The clipboard history is kept in memory only and is gone when the dock stops: the last 50 texts of up to 100 KB and
+  pictures of up to 1 MB. It leaves out passwords only if the password manager marks them as secret (`x-kde-passwordManagerHint`,
+  as KeePassXC does). One that doesn't is kept like any other text, so pause it or clear it then.
+- With the weather on, Open-Meteo gets the town you type when you press Enter, then the coordinates of the one you chose,
+  rounded to about a kilometre. It is asked every 30 minutes at most, only while the dock is in sight, and like any website it sees your
+  IP address. The dock never works out where you are. If it can't be reached at all, it is tried again after 5 minutes.
+- The files on the shelf are listed in `~/.local/state/lowdock/shelf.json`. With 100 on it, the oldest makes room for a new one.
 - The network and Bluetooth in the corner need Quickshell 0.3 or newer, NetworkManager and BlueZ.
 - On Sway, niri and the like, a bar is taken to be at the top, as they don't say where one is.
 - Liquid glass shows windows behind it live, about 20 times a second, and the rest of the screen (wallpaper, bars)

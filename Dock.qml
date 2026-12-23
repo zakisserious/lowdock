@@ -40,7 +40,7 @@ PanelWindow {
     readonly property bool settled: config.autoHide ? resting : out && !(root.fullscreenOn(screen) ?? true)
 
     readonly property bool givingBack: giveBack.running
-    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false) || root.floater.pulling || root.floater.returning
+    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false) || root.floater.pulling || root.floater.returning || current && root.tools.dragging
 
     function place(to: ShellScreen): void {
         screen = to;
@@ -399,7 +399,8 @@ PanelWindow {
     property var menuRows: []
     property real popupX: 0
     property string stackPath: "" // folder whose contents are showing
-    readonly property bool popupOpen: menuOpen || stackPath !== ""
+    property string tool: "" // tool whose popup is open; see Tools.qml
+    readonly property bool popupOpen: menuOpen || stackPath !== "" || tool !== ""
     property string previewId: "" // app whose windows are showing
     property Item previewGroup: null // the cards for that app
 
@@ -416,8 +417,11 @@ PanelWindow {
     property real slide: win.out && !away && !(shooting && config.autoHide) ? 1 : 0
 
     function slotWidth(i: int): real {
-        return root.isDivider(win.slots[i]) ? 17 : cell;
+        return root.isDivider(win.slots[i]) ? 17 : win.slots[i] === "&shelf" ? cell + shelfRoom : cell;
     }
+
+    // Easy to hit with files in hand: up to twice as wide, if there is room
+    readonly property real shelfRoom: fileDrop.containsDrag && win.slots.includes("&shelf") ? Math.max(0, Math.min(cell, length - 32 - win.slots.reduce((sum, id) => sum + (root.isDivider(id) ? 17 : cell), 0))) : 0
 
     // Index of the slot at a point along the unmagnified row, or -1
     function slotAt(at: real): int {
@@ -434,7 +438,13 @@ PanelWindow {
     function closePopup(): void {
         menuOpen = false;
         stackPath = "";
+        tool = "";
         previewId = "";
+    }
+
+    function openTool(id: string): void {
+        popupX = geometry.left + (geometry.centres[hot] ?? 0);
+        tool = id;
     }
 
     function openMenu(at: real): void {
@@ -509,6 +519,14 @@ PanelWindow {
                 closePopup();
             else
                 event.accepted = false;
+            return;
+        }
+
+        if (tool) {
+            if (k === Qt.Key_Escape)
+                closePopup();
+            else
+                event.accepted = toolView.item?.key(event) ?? false;
             return;
         }
 
@@ -855,6 +873,10 @@ PanelWindow {
 
             anchors.fill: parent
             onEntered: drag => {
+                if (root.tools.dragging) { // from the shelf itself, which has to stay
+                    drag.accepted = false;
+                    return;
+                }
                 root.take(win, true);
                 win.closePopup();
                 win.cursor = drag.x - win.rowLeft;
@@ -863,8 +885,9 @@ PanelWindow {
             onPositionChanged: drag => win.cursor = drag.x - win.rowLeft
             onExited: win.hovering = false
             onDropped: drop => {
-                if (win.hot >= 0)
-                    root.dropOn(win.slots[win.hot], drop.urls);
+                const id = root.tools.target(win.slots[win.hot] ?? "");
+                if (id)
+                    root.dropOn(id, drop.urls);
                 drop.accept();
                 win.hovering = false;
             }
@@ -1146,6 +1169,19 @@ PanelWindow {
                         border.color: Qt.alpha(theme.accent, 0.22)
                     }
 
+                    // Where files can be dropped to have them at hand
+                    Rectangle {
+                        visible: slot.modelData === "&shelf" && fileDrop.containsDrag
+                        x: -width / 2
+                        y: -height + 6
+                        width: (win.cell + win.shelfRoom) * (win.geometry.scales[slot.index] ?? 1) - 4
+                        height: slot.size + 12
+                        radius: 12
+                        color: Qt.alpha(theme.accent, root.tools.target(win.slots[win.hot] ?? "") === "&shelf" ? 0.35 : 0.12)
+                        border.width: 1.5
+                        border.color: theme.accent
+                    }
+
                     // The icon chosen from the keyboard, which may not be magnified
                     Rectangle {
                         visible: win.keys && win.hot === slot.index
@@ -1177,7 +1213,7 @@ PanelWindow {
                     Image {
                         id: iconImage
 
-                        visible: !slot.separator && !slot.marked && !(slot.media && root.player?.trackArtUrl)
+                        visible: !slot.separator && !slot.marked && !(slot.media && root.player?.trackArtUrl) && !faceLoader.active
                         x: -width / 2
                         y: -height - slot.up
                         width: slot.size
@@ -1270,6 +1306,21 @@ PanelWindow {
                                 source: slot.media ? root.player?.trackArtUrl ?? "" : ""
                                 sourceSize: Qt.size(win.icon * win.maxScale, win.icon * win.maxScale)
                                 fillMode: Image.PreserveAspectCrop
+                            }
+                        }
+
+                        Loader {
+                            id: faceLoader
+
+                            active: root.tools.hasFace(slot.modelData)
+                            sourceComponent: ToolFace {
+                                tools: root.tools
+                                theme: win.theme
+                                tool: slot.modelData
+                                width: win.icon
+                                height: win.icon
+                                scale: slot.size / win.icon
+                                transformOrigin: Item.TopLeft
                             }
                         }
 
@@ -1628,6 +1679,7 @@ PanelWindow {
                 id: popup
 
                 readonly property bool stack: win.stackPath !== ""
+                readonly property bool tool: win.tool !== ""
                 readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
                 visible: (win.popupOpen || preview) && !win.aboveShooting
@@ -1647,8 +1699,8 @@ PanelWindow {
 
                 // Its size upright. On a turned dock the background is laid out turned, like the dock, and what
                 // is on it turned back upright.
-                readonly property real across: preview ? (win.previewGroup?.width ?? 0) + 12 : stack ? 412 : 264
-                readonly property real tall: (preview ? win.previewGroup?.height ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
+                readonly property real across: preview ? (win.previewGroup?.width ?? 0) + 12 : tool ? (toolView.item?.implicitWidth ?? 0) + 12 : stack ? 412 : 264
+                readonly property real tall: (preview ? win.previewGroup?.height ?? 0 : tool ? toolView.item?.implicitHeight ?? 0 : stack ? stackView.height : menuColumn.implicitHeight) + 12
 
                 x: Math.max(0, Math.min(parent.width - width, win.popupX - width / 2))
                 y: pill.y + pill.height - 14 - win.icon * win.maxScale - height - 6
@@ -1907,6 +1959,26 @@ PanelWindow {
                                         all: !group.player
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    Loader {
+                        id: toolView
+
+                        x: 6
+                        y: 6
+                        width: parent.width - 12
+                        height: parent.height - 12
+
+                        Connections {
+                            target: win
+
+                            function onToolChanged(): void {
+                                if (win.tool)
+                                    toolView.setSource(root.tools.viewOf(win.tool), { win: win, shell: root, tools: root.tools, theme: win.theme });
+                                else
+                                    toolView.source = "";
                             }
                         }
                     }

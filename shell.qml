@@ -161,7 +161,7 @@ ShellRoot {
     function slotsFor(windows: var): var {
         const pinned = dragOrder ?? config.pinned.filter(id => entryFor(id) || windows[id]);
         const running = Object.keys(windows).filter(id => !pinned.includes(id));
-        const places = config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home));
+        const places = [...tools.ids, ...config.folders.map(f => "@" + f.replace(/^~(?=\/|$)/, home))];
         places.push(...drives.ids);
         if (config.trash)
             places.push("@trash");
@@ -184,6 +184,8 @@ ShellRoot {
     }
 
     function nameOf(id: string): string {
+        if (tools.has(id))
+            return tools.nameOf(id);
         if (id === "&search")
             return "Search";
         if (id === "&start")
@@ -224,6 +226,8 @@ ShellRoot {
     }
 
     function iconOf(id: string): string {
+        if (tools.has(id))
+            return tools.iconOf(id);
         if (id[0] === "!" || id === "&timer")
             return Quickshell.iconPath(finder.actionIcon(id), "preferences-system");
         if (id === "&search")
@@ -317,6 +321,14 @@ ShellRoot {
         on: config.drives
         onOpened: path => root.openFolder(root.fileUrl(path))
     }
+
+    // The shelf, clipboard, weather and system stats
+    readonly property Tools tools: Tools {
+        shell: root
+        config: root.settings
+        seen: mainDock.visible || others.instances.some(d => d.visible)
+    }
+    readonly property var settings: config
 
     Search {
         id: finder
@@ -677,6 +689,10 @@ ShellRoot {
             timers.stop();
             return;
         }
+        if (tools.has(id)) {
+            win.openTool(id);
+            return;
+        }
         if (id[0] === "!") {
             if (finder.act(id))
                 hide();
@@ -828,6 +844,10 @@ ShellRoot {
     // Files dropped on an icon: bin them, move them into the folder, or open them with the app
     function dropOn(id: string, urls: var): void {
         const files = urls.map(u => String(u)).filter(u => u.startsWith("file://"));
+        if (id === "&shelf" && tools.shelf) {
+            tools.shelf.add(files);
+            return;
+        }
         // A name that isn't UTF-8 can't be turned into a path here; the bin takes the address itself
         const paths = [];
         for (const u of files) {
@@ -1051,6 +1071,8 @@ ShellRoot {
                 { text: "Dock Settings\u2026", run: () => openSettings() }
             ];
 
+        if (tools.has(id))
+            return tools.menuFor(id);
         if (id === "&timer")
             return [{ text: "Stop the Timer", run: () => timers.stop() }, { text: "One More Minute", run: () => timers.start(Math.max(0, timers.left) + 60) }];
         if (id[0] === "!")
@@ -1617,6 +1639,13 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool lyricsDrop: false // ...and on a drop, for as long as it plays
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
+            property bool shelf: false // keeps files at hand
+            property bool clipboard: false // what was copied, in memory only
+            property bool clipboardPaused: false
+            property bool weather: false // from Open-Meteo, for the place below
+            property var weatherPlace: null // { name, latitude, longitude }, chosen in the settings
+            property bool weatherFahrenheit: false
+            property bool stats: false // processor, memory, temperature and network
             property bool clock: false // the time and the system tray, for a desktop without a bar
             property bool attention: true // come up when an app wants to be looked at
             property bool updates: true // say in the menu when there is a newer version
