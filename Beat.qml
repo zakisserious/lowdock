@@ -10,6 +10,7 @@ Scope {
     id: beat
 
     required property bool active
+    property bool light: false // half as often
 
     readonly property int count: 8 // parts of the sound, from low to high
     readonly property int places: 16 // along the edge
@@ -94,7 +95,7 @@ Scope {
     FrameAnimation {
         property real gone: 0
 
-        running: beat.active || beat.poked !== null
+        running: beat.active && !beat.light || beat.poked !== null
         onTriggered: {
             gone += frameTime;
             if (gone < 0.0155) // 60 times a second is plenty on a faster screen
@@ -117,11 +118,26 @@ Scope {
         }
     }
 
+    // A running FrameAnimation has every window drawn on each frame of the screen, and this only what moved
+    Timer {
+        property real last: 0
+
+        interval: 33
+        repeat: true
+        running: beat.active && beat.light
+        onRunningChanged: last = Date.now()
+        onTriggered: {
+            const now = Date.now();
+            beat.move(Math.max(0.01, Math.min(0.05, (now - last) / 1000)));
+            last = now;
+        }
+    }
+
     Process {
         running: beat.active && !beat.plain
         command: ["sh", "-c", `command -v cava >/dev/null && [ -d "$XDG_RUNTIME_DIR" ] || exit 9
 f=$XDG_RUNTIME_DIR/lowdock-beat
-printf '%s\n' '[general]' 'framerate=60' 'bars=${beat.count}' 'lower_cutoff_freq=40' 'higher_cutoff_freq=10000' '[smoothing]' 'noise_reduction=35' '[output]' 'method=raw' 'channels=mono' 'raw_target=/dev/stdout' 'data_format=ascii' 'ascii_max_range=1000' >"$f" || exit 9
+printf '%s\n' '[general]' 'framerate=${beat.light ? 30 : 60}' 'bars=${beat.count}' 'lower_cutoff_freq=40' 'higher_cutoff_freq=10000' '[smoothing]' 'noise_reduction=35' '[output]' 'method=raw' 'channels=mono' 'raw_target=/dev/stdout' 'data_format=ascii' 'ascii_max_range=1000' >"$f" || exit 9
 exec cava -p "$f"`]
         onExited: {
             // Also if it can't listen, but not when stopped from here
@@ -151,12 +167,12 @@ exec cava -p "$f"`]
     }
 
     Timer {
-        interval: 16
+        interval: beat.light ? 33 : 16
         repeat: true
         running: beat.listens
         onTriggered: {
             beat.hear([1, 0.8, 0.55, 0.7, 0.5, 0.65, 0.4, 0.5].map(part => part * beat.loud));
-            beat.loud *= 0.85;
+            beat.loud *= beat.light ? 0.72 : 0.85;
         }
     }
 }

@@ -250,6 +250,7 @@ They are kept in `~/.config/lowdock/dock.json`, which you can also edit yourself
 | `colors` | Your own colours; see below |
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
 | `glass` | The liquid glass look |
+| `effects` | `"auto"`, `"full"`, or `"light"` for a slow computer: no glass or glow, and fewer and shorter movements. Auto is light without a graphics card, on a small computer, on battery saver, or once the dock was drawn too slowly |
 | `updates` | Ask GitHub once a day whether there is a newer version, and say so in the menu |
 
 ## Colours

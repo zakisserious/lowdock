@@ -101,7 +101,7 @@ ShellRoot {
     Binding {
         target: root.desk
         property: "watching"
-        value: root.shown && config.glass || !config.autoHide || config.showOnEmpty
+        value: root.shown && config.glass && !root.light || !config.autoHide || config.showOnEmpty
     }
 
     Binding {
@@ -423,7 +423,20 @@ ShellRoot {
     }
 
     readonly property Beat beat: Beat {
-        active: config.dance && root.shown && (root.player?.isPlaying ?? false)
+        // Without shaders only the icons can move
+        active: config.dance && root.shown && (config.danceIcons || root.shaders) && (root.player?.isPlaying ?? false)
+        light: root.light
+    }
+
+    readonly property bool light: effects.light
+    readonly property bool shaders: Quickshell.env("QT_QUICK_BACKEND") !== "software"
+
+    Effects {
+        id: effects
+
+        wanted: config.effects
+        moving: root.beat.active || win.sliding
+        busy: loginTimer.running
     }
 
     readonly property Still still: Still {
@@ -813,7 +826,17 @@ ShellRoot {
                 workingDirectory: entry.workingDirectory
             });
         else
-            entry.execute();
+            execute(entry);
+    }
+
+    // An app or one of its actions, without what is set only for the dock
+    function execute(what: var): void {
+        const environment = { MALLOC_CONF: null };
+        if (Quickshell.env("LOWDOCK_AGAIN")) {
+            environment.QT_QUICK_BACKEND = null;
+            environment.LOWDOCK_AGAIN = null;
+        }
+        Quickshell.execDetached({ command: what.command, workingDirectory: what.workingDirectory ?? "", environment });
     }
 
     function isHidden(window: var): bool {
@@ -1159,7 +1182,7 @@ ShellRoot {
             rows.push({
                 text: a.name,
                 run: () => {
-                    a.execute();
+                    execute(a);
                     hide();
                 }
             });
@@ -1662,6 +1685,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property var colors: ({}) // overrides for any of theme.defaults
             property var opacity: null // 0 to 1, or null to match Caelestia
             property bool glass: false
+            property string effects: "auto" // or "full", or "light" for a slow computer
 
             onAutoHideChanged: {
                 if (!autoHide)

@@ -428,6 +428,24 @@ PanelWindow {
                     }
                 }
 
+                Row {
+                    width: parent.width
+                    spacing: 8
+
+                    Repeater {
+                        model: [["Effects: auto", "auto"], ["Full", "full"], ["Light", "light"]]
+
+                        Button {
+                            required property var modelData
+
+                            width: (content.width - 16) / 3
+                            text: modelData[0]
+                            chosen: panel.config.effects === modelData[1]
+                            onClicked: panel.shell.set("effects", modelData[1])
+                        }
+                    }
+                }
+
                 Slide {
                     enabled: panel.config.glass || panel.theme.alpha < 1
                     label: "Transparency"
