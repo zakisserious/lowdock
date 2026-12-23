@@ -48,6 +48,13 @@ window, are in its menu, with the files it had open last. Those are left out whe
 
 To keep the taskbar, switch off **Replace the Windows taskbar while it runs** in the settings.
 
+### App folders
+
+Drag a pinned app onto another one to make a folder with both. Drag an app onto a folder to add it there, or
+drag it away to take it off the dock. Click a folder to see its apps and open one. Right-click an app in the folder
+to take it out or remove it from the dock, or right-click the folder to take all of them out. In `dock.json` the
+folders are in `groups`, as `{"name": "Games", "apps": ["C:\\..."]}`, beside the flat `pinned` list it leaves as it was.
+
 ### More than one screen
 
 Every screen has the dock and the clock, with the apps you keep in the dock and those with a window on that screen. Only

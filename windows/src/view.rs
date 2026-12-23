@@ -51,6 +51,12 @@ pub enum Do {
     Theme,
     Preset(usize),
     Allow(String),
+    /// A tab of the settings
+    Tab(usize),
+    /// How the dock stays when windows are open: Hide, Float over, Keep room
+    DockMode(u8),
+    /// An app kept in a folder
+    GroupApp(String),
     Dismiss,
 }
 
@@ -314,6 +320,10 @@ impl Dock {
         let size = icon * g.scales[i];
         let bounce = self.bounce(item) * s + self.ride(g, i);
         let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size - bounce, size, size));
+        if drop_target(self, item) {
+            c.round(at.grown(6.0 * s), 14.0 * s, t.accent.alpha(0.22));
+            c.outline(at.grown(6.0 * s), 14.0 * s, 1.5 * s, t.accent);
+        }
         let active = item.windows.iter().any(|w| w.handle == self.front);
         // A tile behind the app in use, and behind what the pointer is on where that doesn't grow
         let pointed = hot == Some(i) && !self.config.magnify && !self.keys && self.drag.is_none();
@@ -371,6 +381,24 @@ impl Dock {
                     let r = Rect::new(at.x + size * 0.08, at.y + size - 7.0 * s, size * 0.84, 6.0 * s);
                     c.round(r, 3.0 * s, t.surface.alpha(0.85));
                     c.round(Rect::new(r.x + s, r.y + s, ((r.w - 2.0 * s) * p.now() / p.length).max(4.0 * s), 4.0 * s), 2.0 * s, t.accent);
+                }
+            }
+            Kind::Group(_) => {
+                let apps = self.group_apps(&item.app.name);
+                let radius = (size * 0.28).min(12.0 * s);
+                c.round(at, radius, t.text.alpha(if item.hidden() { 0.05 } else { 0.09 }));
+                c.outline(at, radius, (size * 0.02).max(1.0), t.text.alpha(0.14));
+                let inset = size * 0.12;
+                let gap = (size * 0.06).max(2.0 * s);
+                let small = (size - inset * 2.0 - gap) / 2.0;
+                for (k, app) in apps.iter().take(4).enumerate() {
+                    let px = at.x + inset + (k % 2) as f32 * (small + gap);
+                    let py = at.y + inset + (k / 2) as f32 * (small + gap);
+                    let b = Rect::new(px, py, small, small);
+                    match self.picture_for(&app.path, &app.program) {
+                        Some(p) => c.picture(&p, b, if item.hidden() { 0.65 } else { 1.0 }),
+                        None => c.round(b, small * 0.2, t.muted.alpha(0.35)),
+                    }
                 }
             }
             _ => match self.picture_of(item) {
@@ -551,6 +579,47 @@ impl Dock {
                 self.glyph(c, '\u{e838}', at.x + 18.0 * s, at.y + 15.0 * s, 14.0, t.text.alpha(0.8));
                 self.say(c, "Open in File Explorer", at.x + 36.0 * s, at.y + 15.0 * s, 13.0, 400, t.text, at.w, Side::Left);
                 hits.push((at, Do::Folder));
+                self.tell_name(c, &r, tip, t);
+                r
+            }
+            Popup::Group { name, along, chosen, first } => {
+                let apps = self.group_apps(name);
+                let rows = apps.len().div_ceil(3).max(1);
+                let visible = rows.min(3);
+                let tall = 46.0 + visible as f32 * 82.0 + 8.0;
+                let r = self.popup_at(264.0 * s, tall * s, foot, *along);
+                self.slab(c, r, 14.0, t.raised, 0.7, 0.97);
+                let first = (*first).min(rows.saturating_sub(3));
+                let mut tip = None;
+                self.say(c, name, r.x + 12.0 * s, r.y + 23.0 * s, 15.0, 600, t.text, r.w - 24.0 * s, Side::Left);
+                let tile = r.w / 3.0;
+                for slot in 0..visible * 3 {
+                    let k = first * 3 + slot;
+                    let Some(app) = apps.get(k) else { break };
+                    let at = Rect::new(r.x + (slot % 3) as f32 * tile, r.y + 42.0 * s + (slot / 3) as f32 * 82.0 * s, tile, 82.0 * s);
+                    let on = self.over(&at) || *chosen == Some(k);
+                    if on {
+                        c.round(at.grown(-2.0 * s), 10.0 * s, t.text.alpha(0.1));
+                    }
+                    let icon = Rect::new(at.x + at.w / 2.0 - 20.0 * s, at.y + 8.0 * s, 40.0 * s, 40.0 * s);
+                    match self.picture_for(&app.path, &app.program) {
+                        Some(p) => c.picture(&p, icon, 1.0),
+                        None => c.round(icon.grown(-3.0 * s), 9.0 * s, t.muted.alpha(0.4)),
+                    }
+                    let room = at.w - 10.0 * s;
+                    self.say(c, &app.name, at.x + at.w / 2.0, at.y + 62.0 * s, 11.0, 400, t.text, room, Side::Middle);
+                    if on && self.words.get(&app.name, 11.0 * s, 400).w as f32 > room {
+                        tip = Some((at, app.name.clone()));
+                    }
+                    hits.push((at, Do::GroupApp(app.path.clone())));
+                }
+                if rows > visible {
+                    let track = Rect::new(r.x + r.w - 6.0 * s, r.y + 46.0 * s, 3.0 * s, (visible as f32 * 82.0 - 8.0) * s);
+                    c.round(track, 1.5 * s, t.text.alpha(0.12));
+                    let part = visible as f32 / rows as f32;
+                    let at = (first as f32 / (rows - visible) as f32) * (1.0 - part);
+                    c.round(Rect::new(track.x, track.y + track.h * at, track.w, track.h * part), 1.5 * s, t.accent.alpha(0.8));
+                }
                 self.tell_name(c, &r, tip, t);
                 r
             }
@@ -942,4 +1011,16 @@ fn cross(c: &mut Canvas, r: Rect, half: f32, width: f32, ink: Colour) {
     let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
     c.line((x - half, y - half), (x + half, y + half), width, ink);
     c.line((x - half, y + half), (x + half, y - half), width, ink);
+}
+
+/// Whether this slot is where a dragged app would join a folder
+fn drop_target(d: &Dock, item: &Item) -> bool {
+    match &d.drag_onto {
+        Some(t) => match &item.kind {
+            Kind::Group(name) => t.strip_prefix('/') == Some(name.as_str()),
+            Kind::App => *t == item.app.path,
+            _ => false,
+        },
+        None => false,
+    }
 }

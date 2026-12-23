@@ -68,6 +68,8 @@ pub enum Kind {
     Do(usize),
     /// One of settings::PAGES
     Setting(usize),
+    /// A folder of pinned apps, by name
+    Group(String),
 }
 
 #[derive(Clone, Copy)]
@@ -97,7 +99,11 @@ impl Item {
     }
 
     pub fn key(&self) -> String {
-        if self.kind == Kind::Media { "&media".into() } else { self.app.program.clone() }
+        match &self.kind {
+            Kind::Media => "&media".into(),
+            Kind::Group(name) => format!("/{name}"),
+            _ => self.app.program.clone(),
+        }
     }
 
     pub fn hidden(&self) -> bool {
@@ -172,6 +178,7 @@ pub enum Popup {
     Stack { path: String, files: Vec<File>, along: f32, chosen: usize, first: usize },
     Preview { key: String, along: f32 },
     Start(Box<start::StartMenu>),
+    Group { name: String, along: f32, chosen: Option<usize>, first: usize },
 }
 
 #[derive(Clone)]
@@ -202,6 +209,12 @@ enum Act {
     Mute(String),
     Pin(App),
     Unpin(String),
+    /// Open an app that is kept in a folder
+    GroupApp(String),
+    /// An app out of a folder, with the folder's name
+    TakeOut(String, String),
+    /// Take every app out of a folder
+    Ungroup(String),
     Login(String),
     /// The answer to whether the dock itself starts with Windows
     AtLogin(bool),
@@ -389,6 +402,8 @@ pub struct Dock {
     pub press: Option<(Option<usize>, f32, f32, Instant)>,
     handled: bool,
     pub drag: Option<String>,
+    /// The app or folder that the dragged one would join
+    pub drag_onto: Option<String>,
     pub resize: Option<(f32, f32)>,
     pub wanting: Vec<isize>,
     pub wanted_at: Instant,
@@ -875,7 +890,17 @@ impl Dock {
             return;
         }
         let mut items: Vec<Item> = Vec::new();
+        let mut shown_groups: Vec<String> = Vec::new();
         for app in &self.pins {
+            if let Some(g) = self.config.groups.iter().find(|g| g.apps.iter().any(|p| *p == app.path)) {
+                if !shown_groups.iter().any(|n| *n == g.name) {
+                    shown_groups.push(g.name.clone());
+                    let mut i = Item::plain(Kind::Group(g.name.clone()), &g.name);
+                    i.pinned = true;
+                    items.push(i);
+                }
+                continue;
+            }
             items.push(Item { kind: Kind::App, app: app.clone(), windows: Vec::new(), pinned: true });
         }
         let first = self.has_start() as usize;
@@ -889,12 +914,20 @@ impl Dock {
             if self.config.ignored.contains(&w.program) {
                 continue;
             }
-            let kept = items[..pinned].iter().any(|i| desktop::same(&i.app.program, &w.program));
+            let kept = self.pins.iter().any(|a| desktop::same(&a.program, &w.program));
             if own && !here(w) {
                 // One that is kept on the dock still goes to its windows on another screen if it has none here
                 if !kept || self.windows.iter().any(|o| desktop::same(&o.program, &w.program) && here(o)) {
                     continue;
                 }
+            }
+            let group = self.pins.iter().find(|a| desktop::same(&a.program, &w.program))
+                .and_then(|a| self.config.groups.iter().find(|g| g.apps.iter().any(|p| *p == a.path)).map(|g| g.name.clone()));
+            if let Some(name) = group
+                && let Some(i) = items.iter_mut().find(|i| matches!(&i.kind, Kind::Group(n) if *n == name))
+            {
+                i.windows.push(w.clone());
+                continue;
             }
             if let Some(i) = items.iter_mut().find(|i| desktop::same(&i.app.program, &w.program)) {
                 i.windows.push(w.clone());
@@ -1025,6 +1058,90 @@ impl Dock {
         let what = if item.kind == Kind::Bin { What::Bin(self.bin_full) } else { What::App(key.clone(), item.app.program.clone()) };
         self.pictures.ask(&key, size, what);
         self.pictures.before(&key)
+    }
+
+    /// The pinned apps of a folder, in the order the folder lists them
+    fn group_apps(&self, name: &str) -> Vec<App> {
+        self.config
+            .groups
+            .iter()
+            .find(|g| g.name == name)
+            .map(|g| g.apps.iter().filter_map(|p| self.pins.iter().find(|a| a.path == *p).cloned()).collect())
+            .unwrap_or_default()
+    }
+
+    /// A picture of an app kept in a folder, at the size icons are drawn
+    fn picture_for(&mut self, path: &str, program: &str) -> Option<Rc<Picture>> {
+        let size = self.picture_size();
+        let sized = format!("{path}\n{size}");
+        if let Some(p) = self.icons.get(&sized) {
+            return p.clone();
+        }
+        self.pictures.ask(path, size, What::App(path.into(), program.into()));
+        self.pictures.before(path)
+    }
+
+    /// Takes an app out of every folder. One app left alone comes out too, as on Linux; `pinned` keeps it.
+    fn remove_from_groups(&mut self, path: &str) {
+        let mut empty = Vec::new();
+        for (i, g) in self.config.groups.iter_mut().enumerate() {
+            if g.apps.iter().any(|a| a == path) {
+                g.apps.retain(|a| a != path);
+                if g.apps.len() <= 1 {
+                    empty.push(i);
+                }
+            }
+        }
+        for i in empty.into_iter().rev() {
+            self.config.groups.remove(i);
+        }
+    }
+
+    /// Puts a pinned app into a folder, or into a new one with another pinned app at `target`.
+    fn join_group(&mut self, path: &str, target: &str) {
+        if path == target || !self.pins.iter().any(|a| a.path == path) {
+            return;
+        }
+        if let Some(name) = target.strip_prefix('/') {
+            if !self.config.groups.iter().any(|g| g.name == name) {
+                return;
+            }
+            if self.config.groups.iter().any(|g| g.name == name && g.apps.iter().any(|a| a == path)) {
+                return;
+            }
+            self.remove_from_groups(path);
+            if let Some(g) = self.config.groups.iter_mut().find(|g| g.name == name) {
+                g.apps.push(path.to_string());
+            }
+        } else if self.pins.iter().any(|a| a.path == target) {
+            let existing = self.config.groups.iter().find(|g| g.apps.iter().any(|a| a == target)).map(|g| g.name.clone());
+            if existing.as_ref().is_some_and(|name| self.config.groups.iter().any(|g| g.name == *name && g.apps.iter().any(|a| a == path))) {
+                return;
+            }
+            self.remove_from_groups(path);
+            if let Some(name) = existing {
+                if let Some(g) = self.config.groups.iter_mut().find(|g| g.name == name) {
+                    g.apps.push(path.to_string());
+                }
+            } else {
+                let mut name = "Folder".to_string();
+                let mut n = 2;
+                while self.config.groups.iter().any(|g| g.name == name) {
+                    name = format!("Folder {n}");
+                    n += 1;
+                }
+                self.config.groups.push(config::Group { name, apps: vec![target.to_string(), path.to_string()] });
+            }
+        }
+    }
+
+    fn take_out_of_group(&mut self, group: &str, path: &str) {
+        if let Some(g) = self.config.groups.iter_mut().find(|g| g.name == group) {
+            g.apps.retain(|a| a != path);
+        }
+        if self.config.groups.iter().any(|g| g.name == group && g.apps.len() <= 1) {
+            self.config.groups.retain(|g| g.name != group);
+        }
     }
 
     /// Icons and the like that have been found
@@ -1433,7 +1550,7 @@ impl Dock {
                 *chosen = Some(i);
             }
         }
-        let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)); // while choosing from a menu
+        let still = matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }); // while choosing from a menu
         if over && !still && (moved || !self.keys) {
             let cursor = x - self.row_left();
             if (cursor - self.cursor).abs() > 0.4 {
@@ -1455,6 +1572,7 @@ impl Dock {
                 if let Some(item) = item.filter(|i| i.kind == Kind::App && self.query.is_empty()) {
                     self.close_popup();
                     self.drag = Some(item.app.path.clone());
+                    self.drag_onto = None;
                     self.handled = true;
                 }
             } else if !far && !self.handled && !still && at.elapsed() > Duration::from_millis(700) && item.is_some() {
@@ -1496,16 +1614,61 @@ impl Dock {
     }
 
     /// Moves the dragged icon to where the pointer is. A running app dragged in among the pinned ones is
-    /// pinned too.
+    /// pinned too. Held over the middle of another pinned app or folder, it joins it instead.
     fn reorder(&mut self, x: f32) {
         let Some(path) = self.drag.clone() else { return };
-        let to = ((x - self.row_left()) / self.cell() - self.has_start() as u8 as f32).floor().max(0.0) as usize;
         let from = self.pins.iter().position(|a| a.path == path);
+        let at = x - self.row_left();
+        let target = self.slot_at(at);
+        let mut join = None;
+        if let Some(ti) = target
+            && !self.dragged_out()
+        {
+            let start = (0..ti).map(|n| self.slot(n)).sum::<f32>();
+            let middle = start + self.slot(ti) / 2.0;
+            let item = &self.items[ti];
+            let same = item.kind == Kind::App && item.app.path == path;
+            if from.is_some() && item.pinned && !same && matches!(&item.kind, Kind::App | Kind::Group(_)) && (at - middle).abs() < self.cell() * 0.32 {
+                join = Some(match &item.kind {
+                    Kind::Group(name) => format!("/{name}"),
+                    _ => item.app.path.clone(),
+                });
+            }
+        }
+        if let Some(onto) = join {
+            self.drag_onto = Some(onto);
+            return;
+        }
+        self.drag_onto = None;
+        let to = if let Some(ti) = target {
+            let kind = self.items[ti].kind.clone();
+            let path_at = self.items[ti].app.path.clone();
+            let pinned = self.items[ti].pinned;
+            match kind {
+                Kind::Start => 0,
+                Kind::Group(name) => {
+                    let (first, last) = self.config.groups.iter().find(|g| g.name == name).map_or((0, 0), |g| {
+                        let first = self.pins.iter().position(|a| g.apps.iter().any(|p| *p == a.path)).unwrap_or(0);
+                        let last = self.pins.iter().rposition(|a| g.apps.iter().any(|p| *p == a.path)).unwrap_or(first);
+                        (first, last)
+                    });
+                    let centre = (0..ti).map(|n| self.slot(n)).sum::<f32>() + self.slot(ti) / 2.0;
+                    if at < centre { first } else { last + 1 }
+                }
+                Kind::App if pinned => self.pins.iter().position(|a| a.path == path_at).unwrap_or(self.pins.len()),
+                _ => self.pins.len(),
+            }
+        } else {
+            self.pins.len()
+        };
         match from {
-            Some(from) if from != to.min(self.pins.len() - 1) => {
-                let a = self.pins.remove(from);
-                self.pins.insert(to.min(self.pins.len()), a);
-                self.refresh_items();
+            Some(from) if !self.pins.is_empty() => {
+                let to = to.min(self.pins.len() - 1);
+                if from != to {
+                    let a = self.pins.remove(from);
+                    self.pins.insert(to, a);
+                    self.refresh_items();
+                }
             }
             None if to < self.pins.len() && !self.dragged_out() => {
                 if let Some(a) = self.items.iter().find(|i| i.app.path == path).map(|i| i.app.clone()) {
@@ -1520,7 +1683,7 @@ impl Dock {
     // ---- Previews ----
 
     fn follow_previews(&mut self) {
-        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || !self.open {
+        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || !self.open {
             self.preview_since = None;
             if self.drag.is_some() || self.files_over {
                 self.close_popup();
@@ -1592,7 +1755,7 @@ impl Dock {
             }
         }
         // A menu doesn't take the keyboard, so without this Escape would go to the app behind it
-        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. });
+        let menu = !self.keys && matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Group { .. });
         if menu != self.escape {
             self.escape = menu;
             unsafe {
@@ -1849,6 +2012,10 @@ impl Dock {
                 self.open_stack(i);
                 return;
             }
+            Kind::Group(_) => {
+                self.open_group(i);
+                return;
+            }
             Kind::Timer(s) => self.countdown = Some(Countdown { ends: Instant::now() + Duration::from_secs(*s as u64), length: *s, told: false }),
             Kind::Countdown => {
                 self.countdown = None;
@@ -1952,6 +2119,16 @@ impl Dock {
         if matches!(self.popup, Popup::Start(_)) {
             return self.start_scrolled(by);
         }
+        if let Popup::Group { name, .. } = &self.popup {
+            let name = name.clone();
+            let rows = self.group_apps(&name).len().div_ceil(3);
+            let last = rows.saturating_sub(3);
+            if let Popup::Group { first, .. } = &mut self.popup {
+                *first = (*first as isize + by).clamp(0, last as isize) as usize;
+            }
+            self.dirty = true;
+            return;
+        }
         if let Popup::Stack { files, first, .. } = &mut self.popup {
             let last = files.len().saturating_sub(13) / 4 * 4;
             *first = (*first as isize + by * 4).clamp(0, last as isize) as usize;
@@ -1991,6 +2168,29 @@ impl Dock {
         self.close_popup();
         self.popup = Popup::Stack { files: desktop::files(&path), path, along: self.middle(i), chosen: 0, first: 0 };
         self.dirty = true;
+    }
+
+    fn open_group(&mut self, i: usize) {
+        let name = self.items[i].app.name.clone();
+        let along = self.middle(i);
+        self.close_popup();
+        self.popup = Popup::Group { name, along, chosen: None, first: 0 };
+        self.dirty = true;
+    }
+
+    /// Opens or goes to an app that is kept in a folder
+    fn open_group_app(&mut self, path: &str, new: bool) {
+        self.close_popup();
+        let Some(app) = self.pins.iter().find(|a| a.path == path).cloned() else { return };
+        let windows: Vec<Window> = self.windows.iter().filter(|w| desktop::same(&w.program, &app.program)).cloned().collect();
+        if windows.is_empty() || new {
+            self.launch(&app.path);
+        } else {
+            let active = windows.iter().position(|w| w.handle == self.front);
+            desktop::go_to(&windows[active.map_or(0, |a| (a + 1) % windows.len())]);
+        }
+        self.hide();
+        self.refresh_items();
     }
 
     // ---- Menus ----
@@ -2079,6 +2279,7 @@ impl Dock {
                 m
             }
             Kind::Folder => vec![row(format!("Open \u{201c}{}\u{201d}", item.app.name), Act::OpenFolder(item.app.path.clone())), gap(), row("Remove from Dock", Act::RemoveFolder(item.app.path.clone()))],
+            Kind::Group(_) => vec![row("Open", Act::Activate(i.unwrap_or(0))), row("Take All Out of the Folder", Act::Ungroup(item.app.name.clone()))],
             Kind::Start => vec![
                 row("Show the Desktop", Act::Keys(VK_D)),
                 row("Task View", Act::Keys(VK_TAB)),
@@ -2273,7 +2474,17 @@ impl Dock {
             }
             Act::Unpin(p) => {
                 self.pins.retain(|a| a.path != p);
+                self.remove_from_groups(&p);
                 self.save_pins();
+            }
+            Act::GroupApp(p) => self.open_group_app(&p, false),
+            Act::TakeOut(group, path) => {
+                self.take_out_of_group(&group, &path);
+                self.changed();
+            }
+            Act::Ungroup(name) => {
+                self.config.groups.retain(|g| g.name != name);
+                self.changed();
             }
             Act::Login(p) => {
                 if self.config.open_at_login.contains(&p) {
@@ -2295,6 +2506,10 @@ impl Dock {
                 self.changed();
             }
             Act::Never(p) => {
+                let gone: Vec<String> = self.pins.iter().filter(|a| a.program == p).map(|a| a.path.clone()).collect();
+                for path in gone {
+                    self.remove_from_groups(&path);
+                }
                 self.pins.retain(|a| a.program != p);
                 self.config.ignored.push(p);
                 self.save_pins();
@@ -2558,6 +2773,7 @@ impl Dock {
                 }
             }
             Do::Player => self.go_to_player(),
+            Do::GroupApp(p) => self.open_group_app(&p, false),
             Do::File(i) => self.open_file(i),
             Do::App(i) => self.run_from_start(i, false),
             Do::Power(n) => self.power_from_start(n),
@@ -2600,7 +2816,7 @@ impl Dock {
         if !self.hovering {
             self.hovered = Instant::now();
         }
-        let resting = self.hovering && self.hovered.elapsed() > Duration::from_millis(150) && !matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_));
+        let resting = self.hovering && self.hovered.elapsed() > Duration::from_millis(150) && !matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. });
         let want = self.config.type_over && (resting && !self.keys || self.keys && !self.focused);
         unsafe {
             if want && self.hook.is_none() {
@@ -2718,6 +2934,49 @@ impl Dock {
         if matches!(self.popup, Popup::Start(_)) {
             return self.start_key(k, shift);
         }
+        let group = match &self.popup {
+            Popup::Group { name, chosen, first, .. } => Some((name.clone(), *chosen, *first)),
+            _ => None,
+        };
+        if let Some((name, mut chosen, mut first)) = group {
+            let apps = self.group_apps(&name);
+            let n = apps.len();
+            let to = match k {
+                VK_LEFT => chosen.map_or(0, |c| c.saturating_sub(1)),
+                VK_RIGHT => chosen.map_or(0, |c| (c + 1).min(n.saturating_sub(1))),
+                VK_UP => chosen.map_or(0, |c| c.saturating_sub(3)),
+                VK_DOWN => chosen.map_or(0, |c| (c + 3).min(n.saturating_sub(1))),
+                VK_RETURN => {
+                    if let Some(c) = chosen
+                        && let Some(app) = apps.get(c)
+                    {
+                        let path = app.path.clone();
+                        self.open_group_app(&path, shift);
+                    }
+                    return;
+                }
+                VK_ESCAPE => {
+                    self.close_popup();
+                    return;
+                }
+                _ => return,
+            };
+            if n > 0 {
+                chosen = Some(to.min(n - 1));
+                let row = chosen.unwrap_or(0) / 3;
+                if row < first {
+                    first = row;
+                }
+                if row >= first + 3 {
+                    first = row + 1 - 3;
+                }
+            }
+            if let Popup::Group { chosen: c, first: f, .. } = &mut self.popup {
+                *c = chosen;
+                *f = first;
+            }
+            return;
+        }
         match &mut self.popup {
             Popup::Stack { files, chosen, first, .. } => {
                 let n = files.len();
@@ -2796,7 +3055,7 @@ impl Dock {
 
     fn pressed(&mut self) {
         self.handled = false;
-        if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+        if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
             return;
         }
         let at = self.laid(self.pointer);
@@ -2815,15 +3074,19 @@ impl Dock {
             self.place(None);
             self.changed();
         } else if let Some(path) = self.drag.take() {
-            // Dropped well away from the dock, it comes off
-            if self.dragged_out() {
+            let onto = self.drag_onto.take();
+            if let Some(target) = onto {
+                self.join_group(&path, &target);
+            } else if self.dragged_out() {
+                // Dropped well away from the dock, it comes off
                 self.pins.retain(|a| a.path != path);
+                self.remove_from_groups(&path);
             }
             self.save_pins();
         } else if self.handled {
         } else if self.over_popup {
             self.click_popup();
-        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
             if matches!(self.popup, Popup::Start(_)) { self.hide() } else { self.close_popup() }
         } else if let Some(i) = press.and_then(|p| p.0).filter(|i| self.hot() == Some(*i)) {
             self.activate(i, false);
@@ -3014,7 +3277,24 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                     if let Some(i) = d.start_at_pointer() {
                         d.menu_from_start(i);
                     }
-                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+                } else if d.over_popup && matches!(d.popup, Popup::Group { .. }) {
+                    let name = if let Popup::Group { name, .. } = &d.popup { Some(name.clone()) } else { None };
+                    let (x, y) = d.pointer;
+                    let path = d.hits.iter().rev().find(|h| h.0.holds(x, y)).and_then(|h| if let Do::GroupApp(p) = &h.1 { Some(p.clone()) } else { None });
+                    if let (Some(name), Some(path)) = (name, path) {
+                        let rows = vec![
+                            row("Open", Act::GroupApp(path.clone())),
+                            row("Take Out of the Folder", Act::TakeOut(name, path.clone())),
+                            row("Remove from Dock", Act::Unpin(path)),
+                        ];
+                        let along = d.laid(d.pointer).0;
+                        d.close_popup();
+                        d.popup = Popup::Menu { rows, along, chosen: None };
+                        d.dirty = true;
+                    } else {
+                        d.close_popup();
+                    }
+                } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. }) {
                     d.close_popup();
                 } else {
                     d.open_menu(d.slot_at(d.laid(d.pointer).0 - d.row_left()));
@@ -3352,6 +3632,7 @@ pub fn run() -> Result<()> {
             press: None,
             handled: false,
             drag: None,
+            drag_onto: None,
             resize: None,
             wanting: Vec::new(),
             wanted_at: now - Duration::from_secs(5),
