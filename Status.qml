@@ -829,7 +829,7 @@ notify-send -a lowdock -- "There is no program for these settings" "Any of these
         property real blur: 14
 
         readonly property bool shaded: !bar.glass && GraphicsInfo.api !== GraphicsInfo.Software
-        readonly property vector2d room: Qt.vector2d(Math.min(slab.x, slab.parent.width - slab.x - slab.width), slab.parent.height - slab.y - slab.height)
+        readonly property vector2d room: Qt.vector2d(Math.min(slab.x, slab.parent.width - slab.x - slab.width) - 3, slab.parent.height - slab.y - slab.height - 3) // in a corner of the screen it has to end sooner
 
         color: bar.glass || shaded ? "transparent" : Qt.alpha(tint, solid)
         border.width: bar.glass || shaded ? 0 : 1

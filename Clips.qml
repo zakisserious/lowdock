@@ -57,10 +57,7 @@ Scope {
             watcher.running = true;
     }
 
-    property bool rested: false
     onPausedChanged: {
-        if (paused)
-            rested = true;
         problem = "";
         watcher.running = !paused;
     }
@@ -98,8 +95,8 @@ printf '%s %s\\036' "$type" "$data" || kill $PPID
         stdout: SplitParser {
             splitMarker: "\u001e"
             onRead: line => {
-                // It begins with what is there already. After a pause, that is what wasn't meant to be kept
-                if (clips.paused || clips.rested && Date.now() - watcher.since < 1000)
+                // It begins with what is there already, which wasn't copied while it watched
+                if (clips.paused || Date.now() - watcher.since < 1000)
                     return;
                 const [, type, data] = /^(text|image\/\w+) ([^]*)$/.exec(line) ?? [];
                 if (data?.trim())
