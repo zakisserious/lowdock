@@ -1983,7 +1983,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         active: root.startThere
 
         Start {
-            open: root.startOpen
+            wanted: root.startOpen
             shell: root
             config: config
             theme: theme

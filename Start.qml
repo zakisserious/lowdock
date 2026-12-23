@@ -15,7 +15,7 @@ PanelWindow {
     required property var theme
     required property var dock // the dock's window, which it opens beside
 
-    property bool open: true // false while it goes back into the button
+    property bool wanted: true // false while it goes back into the button
 
     signal dismissed
     signal gone // back in the button
@@ -429,14 +429,14 @@ PanelWindow {
     margins.right: config.position === "right" ? away : 0
     WlrLayershell.namespace: "quickshell-dock-start"
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: wanted ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     mask: Region {
-        item: menu.open ? sheet : null
+        item: menu.wanted ? sheet : null
     }
 
     // ---- Out of the button, and back ----
 
-    readonly property bool out: open && ready
+    readonly property bool out: wanted && ready
     property real grown: 0
     // Where the button is, in this window
     readonly property point from: config.position === "bottom" ? Qt.point(Math.max(30, reserved[0] + dock.rowLeft + dock.cell / 2 - margins.left), height) : Qt.point(config.position === "left" ? 0 : width, height / 2)
@@ -445,7 +445,7 @@ PanelWindow {
         grow.stop();
         if (calm) {
             grown = out ? 1 : 0;
-            if (!open)
+            if (!wanted)
                 gone();
             return;
         }
@@ -460,7 +460,7 @@ PanelWindow {
 
         target: menu
         property: "grown"
-        onFinished: if (!menu.open) menu.gone()
+        onFinished: if (!menu.wanted) menu.gone()
     }
 
     // The screen as it is before the menu shows, for the glass to bend. The menu waits for it, but not for long
@@ -510,7 +510,7 @@ PanelWindow {
 
     // Clicking anywhere else closes it
     Grab {
-        active: menu.open
+        active: menu.wanted
         onCleared: menu.dismissed()
     }
 
