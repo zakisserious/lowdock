@@ -1,6 +1,6 @@
 # Maintainer: zakisserious <147680120+zakisserious@users.noreply.github.com>
 pkgname=lowdock
-pkgver=1.7.1
+pkgver=1.7.2
 pkgrel=1
 pkgdesc="Dock for Hyprland, KDE Plasma and other Wayland desktops, with live glass, search and window previews"
 arch=('x86_64' 'aarch64')
@@ -17,7 +17,7 @@ optdepends=('gtk3: drop files on an app to open them'
             'networkmanager: show the network in the corner'
             'bluez: show Bluetooth in the corner')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('eeb8f736a348a31baeb6568ae1199c97b7cab16abb12cda8fd381561e254c3a2')
+sha256sums=('1a2bc2f31f9237e37c6c2bb7d0eedcd7108c167b8db697520e2bd1a53ccecc12')
 
 build() {
   make -C "$pkgname-$pkgver/kwin"
@@ -28,7 +28,7 @@ package() {
   local dest="$pkgdir/etc/xdg/quickshell/lowdock"
   install -Dm644 -t "$dest" ./*.qml ./*.svg glass.frag.qsb matugen.json
   install -Dm644 -t "$dest/desktops" desktops/*.qml
-  install -Dm755 -t "$dest" add-app.py first-run.py
+  install -Dm755 -t "$dest" add-app.py first-run.py game-icon.py
   # KWin shares its windows only with programs that have a desktop file
   install -Dm755 kwin/lowdock-kwin "$pkgdir/usr/lib/lowdock/lowdock-kwin"
   install -Dm644 kwin/lowdock-kwin.js "$pkgdir/usr/lib/lowdock/lowdock-kwin.js"
