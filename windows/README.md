@@ -119,8 +119,8 @@ pointer is.
 
 ### What it uses
 
-On a PC with two screens: about 17 MB of memory, 19 with the Start menu open, and 2 more for the small helper that brings
-the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
+On a PC with two screens: about 17 MB of memory, a little more while the Start menu is open, and 2 more for the small
+helper that brings the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
 
 ## Commands
 

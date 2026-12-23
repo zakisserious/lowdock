@@ -486,7 +486,7 @@ impl Dock {
         self.config
             .start_folders
             .get(name)
-            .map(|all| all.iter().filter(|id| !id.starts_with('/') && self.entry_for(id).is_some()).cloned().collect())
+            .map(|all| all.iter().filter(|id| !id.starts_with('/') && self.entry_for(id.as_str()).is_some()).cloned().collect())
             .unwrap_or_default()
     }
 
@@ -557,12 +557,6 @@ impl Dock {
         m.tile_press = None;
         m.drag = None;
 
-        let groups: Vec<Group> = Group::ALL.into_iter().filter(|g| self.installed.iter().any(|a| apps::group(a) == *g)).collect();
-        m.pages = [Page::Home, Page::All].into_iter().chain(groups.into_iter().map(Page::Of)).collect();
-        if !m.pages.contains(&m.page) {
-            m.page = Page::Home;
-        }
-
         if !m.query.trim().is_empty() {
             m.folder.clear();
             m.editing = None;
@@ -586,6 +580,11 @@ impl Dock {
             return;
         }
 
+        let groups: Vec<Group> = Group::ALL.into_iter().filter(|g| self.installed.iter().any(|a| apps::group(a) == *g)).collect();
+        m.pages = [Page::Home, Page::All].into_iter().chain(groups.into_iter().map(Page::Of)).collect();
+        if !m.pages.contains(&m.page) {
+            m.page = Page::Home;
+        }
         let mut all: Vec<&App> = self.installed.iter().collect();
         all.sort_by_key(|a| (a.name.chars().next().is_some_and(char::is_alphabetic), a.name.to_lowercase()));
         // Pinned, most used, recent files and what is playing on the first page
@@ -1426,8 +1425,10 @@ impl Dock {
         let dirty = match &mut self.popup {
             Popup::Start(m) => {
                 if let Some(press) = m.tile_press.clone() {
-                    if moved && (pointer.0 - press.from.0).hypot(pointer.1 - press.from.1) > 8.0 * scale
-                        && let Some(grid) = m.grid.iter().find(|g| g.within.eq_ignore_ascii_case(&press.within)).cloned()
+                    let grid = m.grid.iter().find(|g| g.within.eq_ignore_ascii_case(&press.within)).cloned();
+                    if moved
+                        && (pointer.0 - press.from.0).hypot(pointer.1 - press.from.1) > 8.0 * scale
+                        && let Some(grid) = grid
                         && grid.ids.iter().any(|id| id.eq_ignore_ascii_case(&press.id))
                     {
                         m.drag = Some(Drag {
@@ -2505,15 +2506,15 @@ impl Dock {
                         None => Some(pos),
                     };
                     let at = Rect::new(cell_x, y, cell, tall);
-                    if let Some(i) = found_i
-                        && let Some(item) = m.found.get(i).cloned()
-                    {
-                        let on = m.chosen == pos && m.foot_at < 0 && m.rows.is_none() && m.drag.is_none();
-                        let dim = m.drag.is_some() && m.drag.as_ref().is_some_and(|d| d.id.eq_ignore_ascii_case(&item.app.path));
-                        if !dim {
-                            self.draw_tile(c, m, &item, i, at, on, t, until, waiting, tip);
+                    if let Some(i) = found_i {
+                        if let Some(item) = m.found.get(i).cloned() {
+                            let on = m.chosen == pos && m.foot_at < 0 && m.rows.is_none() && m.drag.is_none();
+                            let dim = m.drag.is_some() && m.drag.as_ref().is_some_and(|d| d.id.eq_ignore_ascii_case(&item.app.path));
+                            if !dim {
+                                self.draw_tile(c, m, &item, i, at, on, t, until, waiting, tip);
+                            }
+                            hits.push((at, Do::App(i)));
                         }
-                        hits.push((at, Do::App(i)));
                     }
                     cell_x += cell;
                 }
@@ -2581,16 +2582,18 @@ fn update_drag(m: &mut StartMenu, pointer: (f32, f32), scale: f32) -> bool {
             drag.onto = target.unwrap_or_default();
         } else {
             drag.onto.clear();
-            let mut others: Vec<String> = grid.ids.iter().filter(|v| !v.eq_ignore_ascii_case(&drag.id)).cloned().collect();
-            if let Some(t) = target.as_ref().filter(|t| !t.eq_ignore_ascii_case(&drag.id)) {
-                let pos = grid.ids.iter().position(|v| v.eq_ignore_ascii_case(t)).unwrap_or(0);
-                let before_count = grid.ids[..pos].iter().filter(|v| !v.eq_ignore_ascii_case(&drag.id)).count();
-                let insert = (before_count + if beside > 0.0 { 1 } else { 0 }).min(others.len());
-                others.insert(insert, drag.id.clone());
-            } else {
-                others.push(drag.id.clone());
+            if !target.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(&drag.id)) {
+                let mut others: Vec<String> = grid.ids.iter().filter(|v| !v.eq_ignore_ascii_case(&drag.id)).cloned().collect();
+                if let Some(t) = target.as_ref() {
+                    let pos = grid.ids.iter().position(|v| v.eq_ignore_ascii_case(t)).unwrap_or(0);
+                    let before_count = grid.ids[..pos].iter().filter(|v| !v.eq_ignore_ascii_case(&drag.id)).count();
+                    let insert = (before_count + if beside > 0.0 { 1 } else { 0 }).min(others.len());
+                    others.insert(insert, drag.id.clone());
+                } else {
+                    others.push(drag.id.clone());
+                }
+                drag.order = others;
             }
-            drag.order = others;
         }
     }
     (drag.onto.clone(), drag.order.clone(), drag.out) != before
