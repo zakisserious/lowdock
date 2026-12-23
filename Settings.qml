@@ -87,10 +87,21 @@ PanelWindow {
                     height: 28
 
                     Label {
+                        id: title
+
                         anchors.verticalCenter: parent.verticalCenter
                         text: "Dock Settings"
                         font.pixelSize: 17
                         font.weight: Font.DemiBold
+                    }
+
+                    Label {
+                        anchors.left: title.right
+                        anchors.leftMargin: 10
+                        anchors.baseline: title.baseline
+                        color: panel.theme.muted
+                        text: `lowdock ${panel.shell.version}`
+                        font.pixelSize: 12
                     }
 
                     Button {
