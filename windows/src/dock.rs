@@ -958,6 +958,20 @@ impl Dock {
         self.pins.iter().for_each(|a| consider(a, true));
         self.installed.iter().for_each(|a| consider(a, false));
         self.items.iter().filter(|i| !i.pinned && !i.windows.is_empty()).for_each(|i| consider(&i.app, false));
+        // Nothing close enough: perhaps one letter was wrong
+        if wanted.chars().count() > 3 && !found.iter().any(|(s, _)| *s >= 60) {
+            let slipped = |name: &str| name.to_lowercase().split([' ', '-', '_', '.']).any(|w| search::slipped(w, &wanted));
+            let mut try_one = |app: &App, pinned: bool| {
+                if found.iter().any(|(_, i)| i.app.name.eq_ignore_ascii_case(&app.name)) || !slipped(&app.name) {
+                    return;
+                }
+                let windows: Vec<Window> = self.windows.iter().filter(|w| desktop::same(&w.program, &app.program)).cloned().collect();
+                let score = 45 + self.used.get(&app.path).copied().unwrap_or(0).min(9);
+                found.push((score, Item { kind: Kind::App, app: app.clone(), windows, pinned }));
+            };
+            self.pins.iter().for_each(|a| try_one(a, true));
+            self.installed.iter().for_each(|a| try_one(a, false));
+        }
         if !self.adding {
             found.extend(crate::settings::find(&wanted).into_iter().map(|(score, n)| (score, Item::plain(Kind::Setting(n), crate::settings::PAGES[n].0))));
         }
@@ -1039,7 +1053,9 @@ impl Dock {
                 crate::sites::ask(&address);
             }
             if let Some(path) = f.key.strip_prefix("|file") {
-                self.thumbs.insert(path.into(), f.picture);
+                if matches!(self.popup, Popup::Stack { .. } | Popup::Start(_)) {
+                    self.thumbs.insert(path.into(), f.picture);
+                }
                 continue;
             }
             // Other screens can have another size
@@ -1235,6 +1251,9 @@ impl Dock {
             if self.query.is_empty() && self.drag.is_none() {
                 self.refresh_items();
             }
+            if music {
+                self.refill_start();
+            }
         }
         if std::mem::take(&mut self.start_apps) {
             for p in self.config.open_at_login.clone() {
@@ -1405,6 +1424,7 @@ impl Dock {
         }
 
         self.reach_edge(p);
+        self.start_moved(moved);
         let mut area = self.resting();
         if self.hovering {
             let more = self.icon() * (self.config.scale() - 1.0);
@@ -1574,6 +1594,7 @@ impl Dock {
             }
             self.refill_start();
         }
+        self.check_start_recent();
         // More of its pictures
         self.dirty |= std::mem::take(&mut self.start_waits);
         self.dirty |= self.resting_on.as_ref().is_some_and(|r| !r.2 && r.1.elapsed() >= start::TIP);
@@ -2560,6 +2581,7 @@ impl Dock {
             Do::Player => self.go_to_player(),
             Do::File(i) => self.open_file(i),
             Do::App(i) => self.run_from_start(i, false),
+            Do::Start(i) => self.start_clicked(i),
             Do::Power(n) => self.power_from_start(n),
             Do::Page(p) => self.show_page(p),
             Do::Letter(n) => self.jump_in_start(n),
@@ -2797,6 +2819,9 @@ impl Dock {
     fn pressed(&mut self) {
         self.handled = false;
         if self.over_popup || matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
+            if matches!(self.popup, Popup::Start(_)) {
+                self.start_pressed();
+            }
             return;
         }
         let at = self.laid(self.pointer);
@@ -2821,10 +2846,18 @@ impl Dock {
             }
             self.save_pins();
         } else if self.handled {
+        } else if matches!(self.popup, Popup::Start(_)) {
+            if !self.start_released() {
+                if self.over_popup {
+                    self.click_popup();
+                } else {
+                    self.hide();
+                }
+            }
         } else if self.over_popup {
             self.click_popup();
-        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
-            if matches!(self.popup, Popup::Start(_)) { self.hide() } else { self.close_popup() }
+        } else if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. }) {
+            self.close_popup();
         } else if let Some(i) = press.and_then(|p| p.0).filter(|i| self.hot() == Some(*i)) {
             self.activate(i, false);
         }
@@ -3011,9 +3044,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             with(|d| {
                 d.follow_pointer();
                 if d.over_popup && matches!(d.popup, Popup::Start(_)) {
-                    if let Some(i) = d.start_at_pointer() {
-                        d.menu_from_start(i);
-                    }
+                    d.right_click_start();
                 } else if d.over_popup || matches!(d.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_)) {
                     d.close_popup();
                 } else {
