@@ -119,9 +119,9 @@ done
     echo "# newer" >>from/lowdock
     git -C from commit -qam two
     sed 's/qs -c lowdock/qs -c nothing/' copy/lowdock >run && cmp -s run copy/lowdock && exit 1
-    ./copy/lowdock update | grep -q '^Updated'
+    said=$(./copy/lowdock update) && [[ $said == *Updated.* ]]
     grep -q '# newer' copy/lowdock
-    ./copy/lowdock update | grep -q 'newest version'
+    said=$(./copy/lowdock update) && [[ $said == *"newest version"* ]]
     echo "# newest" >>from/lowdock
     git -C from commit -qam three
     echo "# mine" >>copy/lowdock
