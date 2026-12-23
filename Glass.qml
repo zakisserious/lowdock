@@ -23,6 +23,8 @@ ShaderEffect {
     property real beside: 0
     property vector4d drop: Qt.vector4d(0, 0, 0, 0)
     property real goo: 0
+    property color rim: "transparent"
+    property vector2d spot: Qt.vector2d(0, 0) // where the pointer is, from the middle, and its light
 
     readonly property real margin: 22
     readonly property real bezel: Math.min(18, Math.min(parent.width, parent.height) * 0.42)

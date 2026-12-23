@@ -981,6 +981,9 @@ PanelWindow {
                 readonly property vector4d drop_: Qt.vector4d(drop.x + drop.width / 2 - pill.x - pill.width / 2, drop.y + drop.height / 2 - pill.y - pill.height / 2, drop.width / 2, drop.height / 2)
                 readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2)) : 0
 
+                readonly property color rim: Qt.alpha(theme.accent, 0.5)
+                property real lamp: win.mag
+                readonly property vector2d spot: Qt.vector2d(win.rowLeft + win.cursor - x - width / 2, lamp)
                 readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software
 
                 radius: Math.min(28, height * 0.38)
@@ -996,6 +999,8 @@ PanelWindow {
                     readonly property real beside: pill.beside
                     readonly property vector4d drop: pill.drop_
                     readonly property real goo: pill.goo
+                    readonly property color rim: pill.rim
+                    readonly property vector2d spot: pill.spot
                     readonly property real peak: win.leap * 1.25
                     readonly property color glow2: theme.glow2
                     readonly property size size: Qt.size(width, height)
@@ -1025,6 +1030,8 @@ PanelWindow {
                     beside: pill.beside
                     drop: pill.drop_
                     goo: pill.goo
+                    rim: pill.rim
+                    spot: pill.spot
                     peak: win.leap * 1.25
                     glow2: theme.glow2
                     waves: pill.waves

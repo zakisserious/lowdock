@@ -23,6 +23,8 @@ layout(std140, binding = 0) uniform buf {
     float beside;     // more room at both ends, for a drop wider than the dock
     vec4 drop;        // a drop that comes out of the dock: its middle, from that of the dock, and half its size
     float goo;        // how much they pull at each other, or 0 without one
+    vec4 rim;         // the first colour of its rim, which has glow2 at the other end
+    vec2 spot;        // where the pointer is, from the middle, and how much it shines
     float margin;     // space around the slab, for its shadow
 };
 
@@ -35,6 +37,20 @@ vec2 part(vec4 high, vec4 t)
     vec4 inner = step(a, vec4(1.0));
     vec4 steep = mix(-0.5 * rest * rest, a * (1.5 * a - 2.0), inner) * sign(t);
     return vec2(dot(high, mix(rest * rest * rest / 6.0, near, inner)), dot(high, steep));
+}
+
+// Colours arrive multiplied by their alpha
+vec3 pure(vec4 c)
+{
+    return c.rgb / max(c.a, 0.001);
+}
+
+// Light that follows the pointer, and how much of it is here
+float shone(vec2 p, float high)
+{
+    vec2 at = (p - vec2(spot.x, high * 0.35)) / vec2(high * 1.5, high * 1.15);
+    float s = max(0.0, 1.0 - dot(at, at));
+    return spot.y * s * s;
 }
 
 // The dock and a drop beside it as one liquid. How far from both, and how much of that is the drop.
@@ -80,11 +96,18 @@ void main()
     float inside = smoothstep(0.5, -0.5, d);
     float border = inside * smoothstep(-1.5, -0.5, d);
     // Lighter towards the top, with a bright edge there: strong on a light dock, a hint on a dark one
-    float pale = dot(fill.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float pale = dot(pure(fill), vec3(0.2126, 0.7152, 0.0722));
     float level = clamp(p.y / halfSize.y, -1.0, 1.0);
-    vec3 body = clamp(fill.rgb + mix(vec3(0.045), vec3(-0.035), level * 0.5 + 0.5) * mix(1.0, 0.8, pale), 0.0, 1.0);
+    vec3 body = clamp(pure(fill) + mix(vec3(0.045), vec3(-0.035), level * 0.5 + 0.5) * mix(1.0, 0.8, pale), 0.0, 1.0);
     vec4 colour = vec4(body * fill.a, fill.a) * inside;
-    colour = colour * (1.0 - line.a * border) + vec4(line.rgb * line.a, line.a) * border;
+    colour = colour * (1.0 - line.a * border) + vec4(line.rgb, line.a) * border;
+    // Its rim goes from one colour of the theme to the other
+    vec3 edged = mix(pure(rim), pure(glow2), smoothstep(-0.9, 0.9, p.x / halfSize.x));
+    float ring = border * rim.a * (0.55 - 0.25 * level);
+    colour = colour * (1.0 - ring) + vec4(edged, 1.0) * ring;
+    float lamp = shone(flat_, halfSize.y) * inside;
+    colour = colour * (1.0 - lamp * 0.2) + vec4(edged, 1.0) * lamp * 0.2;
+    colour = colour * (1.0 - lamp * border) + vec4(edged, 1.0) * lamp * border;
     float shine = inside * smoothstep(-2.6, -1.6, d) * smoothstep(-0.6, -1.4, d) * mix(up * (1.0 - wet), 0.6, wet) * mix(0.14, 0.75, pale) * fill.a;
     colour = colour * (1.0 - shine) + vec4(shine);
     float far = clamp(1.0 - max(d, 0.0) / max(margin, 1.0), 0.0, 1.0);
@@ -92,7 +115,7 @@ void main()
 
     // Light at the crest, fading into the dock and a little way out of it
     float crest = glow.a * up * (1.0 - wet) * (0.35 + 0.65 * clamp(high / max(peak, 1.0) * 1.6, 0.0, 1.0));
-    vec3 tone = mix(glow.rgb, glow2.rgb, smoothstep(0.1, 0.95, abs(p.x) / halfSize.x));
+    vec3 tone = mix(pure(glow), pure(glow2), smoothstep(0.1, 0.95, abs(p.x) / halfSize.x));
     float light = crest * (d < 0.0 ? 0.42 * exp(d / 7.0) + 0.5 * exp(d / 1.3) : 0.42 * exp(-d / 3.0) * smoothstep(9.0, 4.0, d));
     colour = colour * (1.0 - light) + vec4(tone, 1.0) * light;
     fragColor = colour * qt_Opacity;
