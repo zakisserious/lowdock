@@ -1,6 +1,6 @@
 # Maintainer: zakisserious <147680120+zakisserious@users.noreply.github.com>
 pkgname=lowdock
-pkgver=1.7.2
+pkgver=1.7.3
 pkgrel=1
 pkgdesc="Dock for Hyprland, KDE Plasma and other Wayland desktops, with live glass, search and window previews"
 arch=('x86_64' 'aarch64')
@@ -17,7 +17,7 @@ optdepends=('gtk3: drop files on an app to open them'
             'networkmanager: show the network in the corner'
             'bluez: show Bluetooth in the corner')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1a2bc2f31f9237e37c6c2bb7d0eedcd7108c167b8db697520e2bd1a53ccecc12')
+sha256sums=('542d569a0cdcce5f95527d27b3ee83d35ed062c59ebe6543e17a7b8b0ee6a64a')
 
 build() {
   make -C "$pkgname-$pkgver/kwin"
