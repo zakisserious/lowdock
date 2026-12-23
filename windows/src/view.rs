@@ -305,19 +305,53 @@ impl Dock {
         self.sheet = Some(sheet);
     }
 
+    /// Only the part of the dock that the weather or the pet changed is drawn and shown again
+    pub fn draw_part(&mut self, part: [usize; 4]) {
+        let Some(mut sheet) = self.sheet.take() else { return };
+        let (w, h) = (sheet.w, sheet.h);
+        let (x0, y0, x1, y1) = (part[0].min(w), part[1].min(h), part[2].min(w), part[3].min(h));
+        if x0 >= x1 || y0 >= y1 {
+            self.sheet = Some(sheet);
+            return;
+        }
+        let r = Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32);
+        let mut c = Canvas::new(w, h, sheet.pixels(), crate::canvas::UNUSED);
+        c.set_clip(&r);
+        c.wipe(&r);
+        self.paint(&mut c);
+        if self.open {
+            let q = self.stretched();
+            c.touchable(self.to_window(Rect::new(q.x, q.y, q.w, q.h + self.margin())));
+        }
+        let used = c.used;
+        sheet.used = both(sheet.used, used); // for the next time all of it is drawn
+        present(self.hwnd, &sheet, self.at, Some(both(used, [x0, y0, x1, y1])));
+        self.sheet = Some(sheet);
+    }
+
+    /// The dock's rounded slab as it is now, and in the window
+    pub fn pill_of(&self, g: &Geometry) -> (Rect, Rect) {
+        let pill_h = self.pill_height();
+        let down = (1.0 - self.slide) * (pill_h + self.margin() + 32.0 * self.scale);
+        let (wl, wr) = self.wings();
+        let pill = Rect::new(g.left - self.pad() - wl, self.resting().y + down, g.width + self.pad() * 2.0 + wl + wr, pill_h);
+        (pill, self.to_window(pill))
+    }
+
+    pub fn sky_pill(&self) -> Rect {
+        self.pill_of(&self.geometry()).1
+    }
+
     fn paint(&mut self, c: &mut Canvas) {
         let s = self.scale;
         let t = self.theme();
         let g = self.geometry();
         let hot = self.hot();
-        let (icon, pill_h) = (self.icon(), self.pill_height());
-        let down = (1.0 - self.slide) * (pill_h + self.margin() + 32.0 * s); // its shadow goes too
-        let (wl, wr) = self.wings();
-        let pill = Rect::new(g.left - self.pad() - wl, self.resting().y + down, g.width + self.pad() * 2.0 + wl + wr, pill_h);
+        let icon = self.icon();
+        let (pill, r) = self.pill_of(&g);
         let foot = pill.y + pill.h - 14.0 * s;
         let glass = self.config.glass;
         let solid = if glass { 0.8 } else { self.config.alpha() };
-        let r = self.to_window(pill);
         let along_center = if self.sideways() { r.y + r.h / 2.0 } else { r.x + r.w / 2.0 };
         let lamp = self.row_left() + self.cursor - along_center;
         let drop = self.place_drop(&pill, &g);
@@ -337,6 +371,9 @@ impl Dock {
         }
         if !self.effects.light {
             c.lamp(r, 22.0 * s, lamp, self.mag, t.accent, self.sideways(), s);
+        }
+        if !self.sky.kind().is_empty() {
+            self.sky.draw(c, r, 22.0 * s, &t, s);
         }
 
         self.hits.clear();
@@ -1642,7 +1679,9 @@ impl Dock {
                         button!(Rect { y: y + (i / 3) as f32 * 34.0 * s, ..third(i % 3) }, name, cf.pet_kind == key, Do::PetKind(key));
                     }
                     y += 72.0 * s;
+                    toggle!("Made of pixels", cf.pet_pixels, true, Do::Flip(|c| &mut c.pet_pixels));
                 }
+                toggle!("Weather on the dock", cf.weather_glass, true, Do::Flip(|c| &mut c.weather_glass));
                 heading!("Share your settings");
                 for (i, name) in ["Export\u{2026}", "Import\u{2026}"].into_iter().enumerate() {
                     button!(Rect { y, ..third(i) }, name, false, Do::Share(i == 0));

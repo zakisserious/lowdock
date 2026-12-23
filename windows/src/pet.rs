@@ -1,33 +1,71 @@
-//! A small pet on the dock's upper edge: it walks along it, naps, and hops while music plays. The six of them are
-//! drawn in pets.json, which the Linux version uses too. It has no timer: the dock's own looks whether it is time for
-//! a step, and only a step draws anything.
+//! A small pet on the dock's upper edge: it walks from end to end, sits and naps, dances while music plays, runs to
+//! the pointer when that is on the dock, and is glad about a click. pets/draw.py drew the pictures, which the Linux
+//! version uses too. It has no timer: the dock's own looks whether it is time for a step, and a step draws only the
+//! part of the dock where the pet is.
 
 use super::*;
-use crate::canvas::{Canvas, Colour, Picture};
+use crate::canvas::{Canvas, Picture};
 
 pub const KINDS: [(&str, &str); 6] = [("Cat", "cat"), ("Dog", "dog"), ("Bunny", "bunny"), ("Penguin", "penguin"), ("Duck", "duck"), ("Slime", "slime")];
 
-#[derive(serde::Deserialize)]
+/// Frames in a row of the picture, and in all of it
+const ACROSS: usize = 10;
+const FRAMES: usize = 75;
+/// What a frame is drawn in
+const PARTS: f32 = 136.0;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Mood {
+    #[default]
+    Walk,
+    Run,
+    Sit,
+    Nap,
+    Dance,
+    Glad,
+}
+
+impl Mood {
+    /// Its first frame, how many there are, and how long each stays
+    fn frames(self) -> (u32, u32, u64) {
+        match self {
+            Mood::Walk => (0, 20, 33),
+            Mood::Run => (0, 20, 22),
+            Mood::Sit => (20, 24, 110),
+            Mood::Nap => (44, 8, 350),
+            Mood::Dance => (52, 20, 40),
+            Mood::Glad => (52, 20, 33),
+        }
+    }
+}
+
 struct Look {
-    colors: HashMap<char, String>,
-    walk: [Vec<String>; 2],
-    sleep: Vec<String>,
+    kind: String,
+    pixels: bool,
+    size: usize,
+    /// All of its frames as large as they are shown, so that the picture they came from can go
+    frames: Vec<Picture>,
 }
 
 #[derive(Default)]
 pub struct Pet {
-    look: Option<(String, Look)>,
-    /// As last drawn: which picture, the size of a square, and whether it goes left
-    shown: Option<((usize, usize, bool), Picture)>,
+    look: Option<Look>,
     last: Option<Instant>,
-    awake: bool,
-    hopping: bool,
-    /// Left until its nap
-    steps: u32,
-    foot: bool,
+    mood: Mood,
+    /// Since when, as it gets into it with a little bounce
+    since: Option<Instant>,
+    /// What it does by itself, and for how much longer unless it walks
+    own: Mood,
+    rest: u32,
+    glad: u32,
+    tick: u32,
     left: bool,
+    /// Which way it looks, from -1 to 1 while it turns
+    facing: f32,
     /// Along the dock, 0 to 1
     place: f32,
+    /// Where it was last drawn, in the window
+    drawn: Option<[usize; 4]>,
 }
 
 /// Not the same each time, which is all it has to be
@@ -36,108 +74,234 @@ fn some(most: u32) -> u32 {
     ((t / 100).wrapping_mul(2_654_435_761) >> 8) % most.max(1)
 }
 
-fn look(kind: &str) -> Option<Look> {
-    let mut all: HashMap<String, Look> = serde_json::from_str(include_str!("../../pets.json")).ok()?;
-    all.remove(kind).or_else(|| all.remove("cat"))
+fn sheet(kind: &str, pixels: bool) -> &'static [u8] {
+    macro_rules! one {
+        ($name:literal) => {
+            if pixels { include_bytes!(concat!("../../pets/", $name, "-pixels.png")) as &[u8] } else { include_bytes!(concat!("../../pets/", $name, ".png")) }
+        };
+    }
+    match kind {
+        "dog" => one!("dog"),
+        "bunny" => one!("bunny"),
+        "penguin" => one!("penguin"),
+        "duck" => one!("duck"),
+        "slime" => one!("slime"),
+        _ => one!("cat"),
+    }
 }
 
-/// One of its pictures with a dark line all round, so that it stands out on every wallpaper
-fn picture(look: &Look, frame: usize, dot: usize, left: bool) -> Picture {
-    let rows = if frame == 2 { &look.sleep } else { &look.walk[frame] };
-    let mut p = Picture::new(18 * dot, 14 * dot);
-    let mut fill = |x: usize, y: usize, c: [u8; 4]| {
-        let x = if left { 17 - x } else { x };
-        for j in y * dot..(y + 1) * dot {
-            p.px[j * 18 * dot + x * dot..][..dot].fill(c);
-        }
-    };
-    for edge in [true, false] {
-        for (y, row) in rows.iter().enumerate().take(12) {
-            for (x, key) in row.chars().enumerate().take(16).filter(|k| k.1 != '.') {
-                if edge {
-                    for (x, y) in [(x, y + 1), (x + 2, y + 1), (x + 1, y), (x + 1, y + 2)] {
-                        fill(x, y, [28, 20, 20, 255]);
-                    }
-                } else {
-                    let c = look.colors.get(&key).and_then(|c| Colour::parse(c)).unwrap_or(Colour(1.0, 1.0, 1.0, 1.0));
-                    fill(x + 1, y + 1, [(c.2 * 255.0) as u8, (c.1 * 255.0) as u8, (c.0 * 255.0) as u8, 255]);
-                }
-            }
-        }
+fn cut(all: &Picture, pixels: bool, size: usize) -> Vec<Picture> {
+    let n = all.w / ACROSS;
+    if n == 0 || all.h < FRAMES.div_ceil(ACROSS) * n {
+        return Vec::new();
     }
-    p
+    (0..FRAMES)
+        .map(|i| {
+            let from = |x: usize, y: usize| all.px[(i / ACROSS * n + y) * all.w + i % ACROSS * n + x];
+            let take = |size: usize| Picture { w: size, h: size, px: (0..size * size).map(|p| from((p % size * 2 + 1) * n / (size * 2), (p / size * 2 + 1) * n / (size * 2))).collect() };
+            if pixels { take(size) } else { take(n).fitted(size) }
+        })
+        .collect()
 }
 
 impl Dock {
-    fn pet_dot(&self) -> usize {
-        ((self.icon() / 26.0).round() as usize).max(2)
+    fn pet_size(&self) -> usize {
+        let size = self.icon() * 1.15;
+        // Squares are only crisp at a whole number of pixels each
+        if self.config.pet_pixels { ((size / 26.0).round() as usize).max(2) * 26 } else { size.round().max(16.0) as usize }
     }
 
-    pub fn follow_pet(&mut self) {
+    fn pet_span(&self, part: f32) -> f32 {
+        (self.resting().w - 100.0 * part).max(1.0)
+    }
+
+    /// Where it is, as the dock is laid out
+    fn pet_box(&self, pill: &Rect) -> Rect {
+        let size = self.pet_size() as f32;
+        let part = size / PARTS;
+        let x = self.resting().x + self.pet.place * self.pet_span(part) - 18.0 * part;
+        let high = if self.dance.amount > 0.0 { self.dance.at((x + size / 2.0 - pill.x) / pill.w.max(1.0)) * self.leap() * 0.85 } else { 0.0 };
+        Rect::new(x, pill.y - size + 5.0 * part - high, size, size)
+    }
+
+    fn pet_pill(&self) -> Rect {
+        self.pill_of(&self.geometry()).0
+    }
+
+    /// Milliseconds until its next step
+    pub fn pet_wait(&self) -> u64 {
+        let pet = &self.pet;
+        if pet.look.is_none() || !self.open {
+            return u64::MAX;
+        }
+        let changing = pet.since.is_some_and(|t| t.elapsed() < Duration::from_millis(260)) || pet.facing.abs() < 1.0;
+        let wait = if changing { 33 } else { pet.mood.frames().2 };
+        // Half as often on a weak computer, two frames on
+        if self.effects.light && pet.mood != Mood::Nap { wait * 2 } else { wait }
+    }
+
+    pub fn follow_pet(&mut self) -> Option<[usize; 4]> {
         if !self.config.pet {
             if self.pet.look.is_some() {
                 self.pet = Pet::default();
                 self.dirty = true;
             }
-            return;
+            return None;
         }
         if !self.open || self.slide <= 0.0 {
-            return;
+            return None;
         }
-        if self.pet.look.as_ref().is_none_or(|l| l.0 != self.config.pet_kind) {
-            self.pet.look = look(&self.config.pet_kind).map(|l| (self.config.pet_kind.clone(), l));
-            self.pet.shown = None;
+        let size = self.pet_size();
+        if self.pet.look.as_ref().is_none_or(|l| l.kind != self.config.pet_kind || l.pixels != self.config.pet_pixels || l.size != size) {
+            let (kind, pixels) = (self.config.pet_kind.clone(), self.config.pet_pixels);
+            let frames = desktop::decode(sheet(&kind, pixels)).map_or(Vec::new(), |all| cut(&all, pixels, size));
+            if self.pet.facing == 0.0 {
+                self.pet.facing = 1.0;
+            }
+            self.pet.look = Some(Look { kind, pixels, size, frames });
             self.dirty = true;
         }
-        let hopping = self.playing().is_some_and(|p| p.playing);
-        let (awake, light) = (self.pet.awake, self.effects.light);
-        let wait = if hopping { 260 } else if awake { if light { 300 } else { 180 } } else { 25_000 };
-        if self.pet.hopping == hopping && self.pet.last.is_some_and(|t| t.elapsed() < Duration::from_millis(wait)) {
-            return;
+        // It holds still for whatever is over the dock or moves it
+        if self.popup_open() || self.keys || self.drag.is_some() || self.resize.is_some() {
+            return None;
         }
-        let along = self.pet_dot() as f32 / self.pet_span().max(1.0);
-        let pet = &mut self.pet;
-        pet.last = Some(Instant::now());
-        pet.hopping = hopping;
-        pet.foot = !pet.foot;
-        if hopping {
-            pet.left ^= some(12) == 0;
-        } else if !awake {
-            (pet.awake, pet.steps, pet.left) = (true, 30 + some(50), pet.left ^ (some(2) == 0));
+        let part = size as f32 / PARTS;
+        let span = self.pet_span(part);
+        let wanted = (self.laid(self.pointer).0 - self.resting().x - 50.0 * part).clamp(0.0, span);
+        let away = wanted - self.pet.place * span;
+        let playing = self.playing().is_some_and(|p| p.playing);
+        let mood = if self.pet.glad > 0 {
+            Mood::Glad
+        } else if self.hovering {
+            if away.abs() > 45.0 * part { Mood::Run } else { Mood::Sit }
+        } else if playing {
+            Mood::Dance
         } else {
-            pet.place += if pet.left { -along } else { along };
-            if !(0.0..=1.0).contains(&pet.place) {
-                pet.place = pet.place.clamp(0.0, 1.0);
-                pet.left = !pet.left;
-            }
-            pet.steps = pet.steps.saturating_sub(1);
-            pet.awake = pet.steps > 0;
+            self.pet.own
+        };
+        let wait = self.pet_wait();
+        let light = self.effects.light;
+        let pet = &mut self.pet;
+        if mood != pet.mood {
+            (pet.mood, pet.since, pet.tick) = (mood, Some(Instant::now()), 0);
+        } else if pet.last.is_some_and(|t| t.elapsed() < Duration::from_millis(wait.saturating_sub(4))) {
+            return None;
         }
-        self.dirty = true;
+        // Sitting and napping keep their pace while it still turns or bounces
+        let due = pet.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(mood.frames().2.min(110) - 4)) || wait >= mood.frames().2;
+        pet.last = Some(Instant::now());
+        pet.step(due, away, part, span, if light && mood != Mood::Nap { 2 } else { 1 }, self.hovering);
+        // Where it was and where it is now, with what goes up from its head
+        let at = self.pet_box(&self.pet_pill());
+        let n = size as f32;
+        let r = self.to_window(Rect::new(at.x - n * 0.4, at.y - n * 0.65, n * 1.8, n * 1.65 + 1.0));
+        let now = [r.x.floor(), r.y.floor(), (r.x + r.w).ceil(), (r.y + r.h).ceil()].map(|v| v.max(0.0) as usize);
+        let was = self.pet.drawn.replace(now).unwrap_or(now);
+        if self.dance.amount > 0.0 {
+            self.dirty = true;
+        }
+        Some(crate::canvas::both(was, now))
     }
 
-    fn pet_span(&self) -> f32 {
-        self.resting().w - 16.0 * self.scale - 18.0 * self.pet_dot() as f32
+    /// A click on it, which it likes
+    pub fn click_pet(&mut self) -> bool {
+        if self.pet.look.is_none() || !self.open {
+            return false;
+        }
+        let pill = self.pet_pill();
+        let (at, (x, y)) = (self.pet_box(&pill), self.laid(self.pointer));
+        let part = at.w / PARTS;
+        if y >= pill.y || !Rect::new(at.x + 18.0 * part, at.y + 30.0 * part, 100.0 * part, at.h).holds(x, y) {
+            return false;
+        }
+        (self.pet.glad, self.pet.own, self.pet.rest) = (60, Mood::Sit, 48);
+        true
     }
 
     pub fn draw_pet(&mut self, c: &mut Canvas, pill: &Rect) {
-        let dot = self.pet_dot();
-        let (w, h) = (18.0 * dot as f32, 14.0 * dot as f32);
-        let x = self.resting().x + 8.0 * self.scale + self.pet.place * self.pet_span().max(0.0) + w / 2.0;
-        let high = if self.dance.amount > 0.0 { self.dance.at((x - pill.x) / pill.w.max(1.0)) * self.leap() * 0.85 } else { 0.0 };
+        let at = self.pet_box(pill);
         let pet = &self.pet;
-        let up = pet.awake || pet.hopping;
-        let hop = if pet.hopping && pet.foot { 2.0 * dot as f32 } else { 0.0 };
-        let y = pill.y - h / 2.0 + 2.0 * dot as f32 - hop - high;
-        let at = self.to_window(Rect::new(x, y, 0.0, 0.0)); // it stays upright at the sides
-        let pet = &mut self.pet;
-        let Some((_, look)) = &pet.look else { return };
-        let key = (if up { pet.foot as usize } else { 2 }, dot, pet.left);
-        if pet.shown.as_ref().is_none_or(|s| s.0 != key) {
-            pet.shown = Some((key, picture(look, key.0, dot, key.2)));
+        let Some(look) = pet.look.as_ref().filter(|l| l.frames.len() == FRAMES) else { return };
+        let n = look.size as f32;
+        let (first, count, _) = pet.mood.frames();
+        let t = pet.since.map_or(1.0, |t| t.elapsed().as_secs_f32());
+        let squash = if t < 0.26 { 1.0 - 0.2 * (-12.0 * t).exp() * (18.0 * t).cos() } else { 1.0 };
+        let turn = if pet.facing.abs() < 0.1 { 0.1 } else { pet.facing };
+        let frame = &look.frames[(first + pet.tick % count) as usize];
+        self.stamp(c, frame, &at, (n / 2.0, n), (turn * (2.0 - squash), squash), 1.0);
+        // What it feels: a heart, a note or a z that goes up from its head and fades
+        let (sign, long) = match pet.mood {
+            Mood::Glad => (72, 30),
+            Mood::Dance => (73, 30),
+            Mood::Nap => (74, 8),
+            _ => return,
+        };
+        let nap = pet.mood == Mood::Nap;
+        let up = (pet.tick % long) as f32 / long as f32;
+        let side = if !nap && pet.tick % 60 > 29 { -1.0 } else { 1.0 };
+        let r = Rect::new(at.x + n * (0.3 + 0.08 * (up * 5.0).sin()) * side, at.y + n * ((if nap { -0.05 } else { -0.38 }) - up * 0.22), n, n);
+        let scale = if look.pixels { 1.0 } else { 0.55 + up * 0.15 };
+        self.stamp(c, &look.frames[sign], &r, (n / 2.0, n / 2.0), (scale, scale), 1.0 - up * up);
+    }
+
+    /// A frame at `r`, made wider and taller from a point of it. At the sides it climbs, as the dock is turned there.
+    fn stamp(&self, c: &mut Canvas, p: &Picture, r: &Rect, from: (f32, f32), by: (f32, f32), shown: f32) {
+        let n = p.w;
+        let mut out = Picture::new(n, n);
+        let left = self.config.position == "left";
+        let pixels = self.config.pet_pixels;
+        for y in 0..n {
+            for x in 0..n {
+                let (u, v) = if left { (y, n - 1 - x) } else if self.sideways() { (y, x) } else { (x, y) };
+                let u = from.0 + (u as f32 + 0.5 - from.0) / by.0 - 0.5;
+                let v = from.1 + (v as f32 + 0.5 - from.1) / by.1 - 0.5;
+                let px = if pixels { p.at(u.round() as i32, v.round() as i32) } else { p.between(u, v) };
+                out.px[y * n + x] = px.map(|k| (k * shown + 0.5) as u8);
+            }
         }
-        if let Some((_, p)) = &pet.shown {
-            c.lay(p, (at.x - w / 2.0).round() as i32, (at.y - h / 2.0).round() as i32);
+        let w = self.to_window(*r);
+        c.lay(&out, w.x.round() as i32, w.y.round() as i32);
+    }
+}
+
+impl Pet {
+    fn step(&mut self, due: bool, away: f32, part: f32, span: f32, by: u32, hovered: bool) {
+        let way = if self.left { -1.0 } else { 1.0 };
+        self.facing += (way - self.facing).clamp(-0.5, 0.5);
+        if !due {
+            return;
+        }
+        self.tick = (self.tick + by) % 120;
+        let mut go = |to: f32| {
+            self.left = to < 0.0;
+            self.place = (self.place + to * by as f32 * part / span).clamp(0.0, 1.0);
+        };
+        match self.mood {
+            Mood::Glad => self.glad = self.glad.saturating_sub(by),
+            Mood::Run => go(5.4 * away.signum()),
+            _ if hovered => {
+                if away.abs() > 12.0 * part {
+                    self.left = away < 0.0;
+                }
+            }
+            Mood::Dance => self.left ^= self.tick % 40 == 0,
+            _ => {
+                let mut next = Mood::Walk;
+                if self.own == Mood::Walk {
+                    go(1.8 * way);
+                    let end = self.place == if self.left { 0.0 } else { 1.0 };
+                    if !end && some(830) > 0 {
+                        return;
+                    }
+                    next = if end && some(2) == 0 { Mood::Nap } else { Mood::Sit };
+                    self.left ^= end;
+                } else if self.rest > 1 {
+                    self.rest -= 1;
+                    return;
+                }
+                self.rest = if next == Mood::Sit { 40 + some(50) } else { 60 + some(60) };
+                self.own = next;
+            }
         }
     }
 }
@@ -147,16 +311,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_six_are_drawn() {
+    fn all_of_them_are_there() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
         for (_, kind) in KINDS {
-            let l = look(kind).unwrap();
-            for rows in [&l.walk[0], &l.walk[1], &l.sleep] {
-                assert!(rows.len() == 12 && rows.iter().all(|r| r.len() == 16), "{kind}");
-                assert!(rows.iter().flat_map(|r| r.chars()).all(|c| c == '.' || l.colors.contains_key(&c)), "{kind}");
+            for pixels in [false, true] {
+                let all = cut(&desktop::decode(sheet(kind, pixels)).unwrap(), pixels, 52);
+                assert_eq!(all.len(), FRAMES, "{kind}");
+                assert!(all.iter().all(|f| f.w == 52 && f.px.iter().any(|p| p[3] > 200)), "{kind}");
             }
-            let (a, b) = (picture(&l, 0, 2, false), picture(&l, 0, 2, true));
-            assert!((0..a.w).all(|x| a.px[10 * a.w + x] == b.px[10 * a.w + a.w - 1 - x]));
         }
         assert!((0..200).all(|_| some(12) < 12));
+    }
+
+    #[test]
+    fn walks_to_the_end_and_rests_there() {
+        let mut pet = Pet { facing: 1.0, ..Default::default() };
+        let mut rested = false;
+        for _ in 0..4000 {
+            pet.mood = pet.own;
+            pet.step(true, 0.0, 0.4, 500.0, 1, false);
+            rested |= pet.own != Mood::Walk;
+            assert!((0.0..=1.0).contains(&pet.place) && pet.facing.abs() <= 1.0);
+        }
+        assert!(rested);
     }
 }

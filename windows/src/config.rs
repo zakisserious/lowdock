@@ -65,6 +65,8 @@ pub struct Config {
     pub pet: bool,
     /// "cat", "dog", "bunny", "penguin", "duck" or "slime"
     pub pet_kind: String,
+    /// Made of squares, as in old games
+    pub pet_pixels: bool,
     /// Tells about songs, calls, downloads and the like on a drop that comes out of the dock
     pub live: bool,
     /// Also about the volume when something else changes it
@@ -119,6 +121,8 @@ pub struct Config {
     pub weather: bool,
     pub weather_place: Option<crate::weather::Place>,
     pub weather_fahrenheit: bool,
+    /// Rain, snow or sunlight on the dock's glass, from the weather already fetched
+    pub weather_glass: bool,
     /// A shelf that files can be dropped on
     pub shelf: bool,
     /// From 0.1: "dodge", "always" or "hide"
@@ -158,6 +162,7 @@ impl Default for Config {
             lively: true,
             pet: false,
             pet_kind: "cat".into(),
+            pet_pixels: false,
             live: true,
             live_volume: false,
             music_colors: false,
@@ -192,6 +197,7 @@ impl Default for Config {
             weather: false,
             weather_place: None,
             weather_fahrenheit: false,
+            weather_glass: false,
             shelf: false,
             found_colors: found_colors(&std::fs::read_to_string(desktop::config_dir().join(COLOURS)).unwrap_or_default()),
             stay: None,
