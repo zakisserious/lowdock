@@ -886,6 +886,16 @@ PanelWindow {
         }
 
         Region {
+            readonly property var pet: petLoader.item
+            readonly property rect area: pet?.visible ? win.toWindow(Qt.rect(pet.x, pet.y + dock.y, pet.width, pet.height)) : Qt.rect(0, 0, 0, 0)
+
+            x: area.x
+            y: area.y
+            width: area.width
+            height: area.height
+        }
+
+        Region {
             readonly property rect area: drop.shown ? win.toWindow(Qt.rect(drop.x, drop.y + dock.y, drop.width, drop.height + drop.gap)) : Qt.rect(0, 0, 0, 0)
 
             x: area.x
@@ -1504,6 +1514,8 @@ PanelWindow {
             }
 
             Loader {
+                id: petLoader
+
                 active: config.pet
 
                 sourceComponent: Pet {
