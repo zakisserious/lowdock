@@ -51,7 +51,7 @@ Scope {
         interval: 1000
         running: effects.software && effects.light && !effects.busy && !Quickshell.env("QT_QUICK_BACKEND") && !Quickshell.env("LOWDOCK_AGAIN")
         onTriggered: {
-            Quickshell.execDetached(["sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; export LOWDOCK_AGAIN=1; QT_QUICK_BACKEND=software qs -p "$2" -d -n || exec qs -p "$2" -d -n', "sh", Quickshell.processId, Quickshell.shellDir]);
+            Quickshell.execDetached(["sh", "-c", 'for i in $(seq 50); do kill -0 "$1" 2>/dev/null || break; sleep 0.1; done; export LOWDOCK_AGAIN=1; QT_QUICK_BACKEND=software qs -p "$2" -d -n || exec qs -p "$2" -d -n', "sh", Quickshell.processId, Quickshell.shellDir]);
             Qt.quit();
         }
     }
