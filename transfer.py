@@ -24,7 +24,7 @@ PERSONAL = {
 BOOLS = {
     "trash": True, "drives": True, "musicColors": False, "search": True, "start": False,
     "startRecent": True, "searchFiles": True, "media": True, "visualizer": True,
-    "dance": False, "danceIcons": True, "lively": True, "live": True, "liveVolume": False,
+    "dayNight": False, "dance": False, "danceIcons": True, "lively": True, "live": True, "liveVolume": False,
     "lyrics": False, "lyricsDrop": False, "sounds": True, "typeOver": True, "shelf": False,
     "clipboard": False, "clipboardPaused": False, "weather": False,
     "weatherFahrenheit": False, "stats": False, "clock": False, "attention": True,
@@ -44,7 +44,9 @@ COLORS = {
 }
 COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
-KEYS = set(BOOLS) | set(ENUMS) | set(INTS) | set(REALS) | {"colors", "opacity"}
+PALETTES = {"colors", "dayColors", "nightColors"}
+
+KEYS = set(BOOLS) | set(ENUMS) | set(INTS) | set(REALS) | PALETTES | {"opacity"}
 
 
 def fail(message):
@@ -69,6 +71,8 @@ def check(key, value):
         return value
     if key in INTS:
         low, high, _ = INTS[key]
+        if type(value) is float and value.is_integer():
+            value = int(value)  # Windows writes 52.0
         if type(value) is not int or not low <= value <= high:
             raise ValueError(f"{key} must be a whole number from {low} to {high}")
         return value
@@ -83,15 +87,15 @@ def check(key, value):
         if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1:
             raise ValueError("opacity must be null or a number from 0 to 1")
         return float(value)
-    if key == "colors":
+    if key in PALETTES:
         if not isinstance(value, dict) or len(value) > len(COLORS):
-            raise ValueError("colors must be an object of colour names and values")
+            raise ValueError(f"{key} must be an object of colour names and values")
         out = {}
         for name, colour in value.items():
             if name not in COLORS:
-                raise ValueError(f"colors has an unknown name: {name}")
+                raise ValueError(f"{key} has an unknown name: {name}")
             if not isinstance(colour, str) or not COLOR_RE.match(colour):
-                raise ValueError(f"colors.{name} must be a colour like #rrggbb")
+                raise ValueError(f"{key}.{name} must be a colour like #rrggbb")
             out[name] = colour
         return out
     raise ValueError(f"unknown setting: {key}")
@@ -106,7 +110,7 @@ def default(key):
         return INTS[key][2]
     if key in REALS:
         return REALS[key][2]
-    return [] if key == "colors" else None
+    return {} if key in PALETTES else None
 
 
 def read_config(path):
@@ -162,8 +166,8 @@ def import_settings(file):
 
     checked = {}
     for key, value in data["settings"].items():
-        if key in PERSONAL:
-            continue
+        if key not in KEYS:
+            continue  # personal, or something only the other system or a newer version has
         try:
             checked[key] = check(key, value)
         except ValueError as e:
