@@ -26,6 +26,11 @@ layout(std140, binding = 0) uniform buf {
     float above;      // more room over the slab, for the wave
     mat4 waves;       // how high the upper edge is at 16 places from left to right, while the dock dances
     vec4 glow;        // light along that edge, its alpha how much
+    vec4 glow2;       // its colour towards both ends
+    float peak;       // the highest the wave gets
+    float beside;     // more room at both ends, for a drop wider than the dock
+    vec4 drop;        // a drop that comes out of the dock: its middle, from that of the dock, and half its size
+    float goo;        // how much they pull at each other, or 0 without one
 };
 
 layout(binding = 1) uniform sampler2D backdrop;
@@ -52,10 +57,24 @@ vec2 part(vec4 high, vec4 t)
     return vec2(dot(high, mix(rest * rest * rest / 6.0, near, inner)), dot(high, steep));
 }
 
+// The dock and a drop beside it as one liquid. How far from both, and how much of that is the drop.
+vec3 pour(float d, vec2 p, out vec2 n)
+{
+    vec2 at = p - drop.xy;
+    float r = min(24.0, min(drop.z, drop.w));
+    vec2 q = abs(at) - drop.zw + r;
+    float e = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    n = q.x > 0.0 && q.y > 0.0 ? normalize(q) : q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    n *= vec2(at.x < 0.0 ? -1.0 : 1.0, at.y < 0.0 ? -1.0 : 1.0);
+    float h = clamp(0.5 + 0.5 * (d - e) / goo, 0.0, 1.0);
+    return vec3(mix(d, e, h) - goo * h * (1.0 - h), h, e);
+}
+
 void main()
 {
-    vec2 halfSize = vec2(size.x, size.y - above) * 0.5 - margin;
+    vec2 halfSize = vec2(size.x - beside * 2.0, size.y - above) * 0.5 - margin;
     vec2 p = qt_TexCoord0 * size - vec2(size.x, size.y + above) * 0.5;
+    vec2 flat_ = p;
     float r = min(radius, min(halfSize.x, halfSize.y));
 
     // The upper half is stretched to reach the wave
@@ -74,6 +93,14 @@ void main()
     d /= mix(1.0, squeeze * sqrt(1.0 + steep * steep), up); // pixels again
     n *= vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
     n = normalize(n - vec2(steep * up, 0.0));
+    float wet = 0.0;
+    if (goo > 0.0) {
+        vec2 m;
+        vec3 both = pour(d, flat_, m);
+        d = both.x;
+        wet = both.y;
+        n = normalize(mix(n, m, wet) + vec2(0.0, 1e-4));
+    }
 
     // Profile of the curved rim: 0 where it meets the flat middle, 1 at the very edge
     float t = clamp(1.0 + d / bezel, 0.0, 1.0);
@@ -89,7 +116,7 @@ void main()
 
     float grey = dot(colour, vec3(0.2126, 0.7152, 0.0722));
     colour = mix(vec3(grey), colour, 1.35);
-    colour = mix(colour, tint.rgb, tintAmount * mix(1.0, 0.55, t));
+    colour = mix(colour, tint.rgb, mix(tintAmount, max(tintAmount, 0.62), wet) * mix(1.0, 0.55, t));
 
     // Light from the upper left, and its reflection on the far side
     float facing = dot(n, normalize(vec2(-0.45, -0.9)));
@@ -98,12 +125,13 @@ void main()
     colour += t * t * t * 0.07;
     colour += 0.05 * smoothstep(0.1, -1.0, p.y / halfSize.y);
 
-    float crest = glow.a * up * (0.35 + 0.65 * clamp(high / max(above, 1.0) * 1.6, 0.0, 1.0));
-    colour = mix(colour, glow.rgb, crest * (0.38 * exp(min(d, 0.0) / 8.0) + 0.4 * exp(min(d, 0.0) / 1.3)));
+    float crest = glow.a * up * (1.0 - wet) * (0.35 + 0.65 * clamp(high / max(peak, 1.0) * 1.6, 0.0, 1.0));
+    vec3 light = mix(glow.rgb, glow2.rgb, smoothstep(0.1, 0.95, abs(p.x) / halfSize.x));
+    colour = mix(colour, light, crest * (0.38 * exp(min(d, 0.0) / 8.0) + 0.4 * exp(min(d, 0.0) / 1.3)));
 
     float inside = smoothstep(0.6, -0.6, d);
     float far = max(d - 1.0, 0.0) / max(margin, 1.0);
     float shadow = 0.30 * pow(max(0.0, 1.0 - far), 3.0) * (1.0 - inside);
     float halo = crest * (1.0 - inside) * 0.42 * exp(-max(d, 0.0) / 3.0);
-    fragColor = vec4(clamp(colour, 0.0, 1.0) * inside + glow.rgb * halo, inside + max(shadow, halo)) * qt_Opacity;
+    fragColor = vec4(clamp(colour, 0.0, 1.0) * inside + light * halo, inside + max(shadow, halo)) * qt_Opacity;
 }

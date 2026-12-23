@@ -227,7 +227,7 @@ ShellRoot {
         if (id[0] === "!" || id === "&timer")
             return Quickshell.iconPath(finder.actionIcon(id), "preferences-system");
         if (id === "&search")
-            return Quickshell.iconPath("system-search", "edit-find");
+            return Qt.resolvedUrl("search.svg").toString();
         if (id === "&start")
             return Qt.resolvedUrl("start.svg").toString();
         if (id === "&media")
@@ -372,6 +372,7 @@ ShellRoot {
             if (timers.left)
                 return;
             Quickshell.execDetached(["notify-send", "-a", "lowdock", "-i", "alarm-symbolic", "Time's up", `Your ${timers.say(timers.length)} timer has finished`]);
+            root.live.note(["alarm-symbolic", "appointment-soon-symbolic"], "Time's up", `Your ${timers.say(timers.length)} timer`, 8000);
             if (!root.open) {
                 peek.restart();
                 root.show(root.desk.focusedScreen);
@@ -411,6 +412,16 @@ ShellRoot {
 
     readonly property Beat beat: Beat {
         active: config.dance && root.shown && (root.player?.isPlaying ?? false)
+    }
+
+    readonly property Live live: Live {
+        shell: root
+        active: config.live && root.shown
+        volumes: config.liveVolume
+    }
+
+    function timeOf(seconds: int): string {
+        return timers.say(seconds);
     }
 
     // The one playing, or else the one that last was
@@ -722,7 +733,11 @@ ShellRoot {
     function scroll(id: string, step: int): void {
         if (id === "&media") {
             if (player?.volumeSupported)
-                player.volume = Math.max(0, Math.min(1, player.volume - step * 0.05));
+{
+                const to = Math.max(0, Math.min(1, player.volume - step * 0.05));
+                player.volume = to;
+                live.volume(to, false);
+            }
             return;
         }
         const windows = windowsOf(id).filter(w => !isHidden(w));
@@ -847,7 +862,7 @@ ShellRoot {
     }
 
     function usePreset(p: var): void {
-        set("colors", { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent });
+        set("colors", { surface: p.surface, raised: p.raised, text: p.text, muted: p.muted, line: p.line, accent: p.accent, accent2: p.accent2 });
     }
 
     // Stays open, so colours can be tried one after another. Takes the opacity because config still
@@ -1559,6 +1574,8 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             property bool visualizer: true // bars that move with the sound, in the preview of what plays it
             property bool dance: false // the dock's upper edge moves with the music
             property bool danceIcons: true // ...and the icons with it
+            property bool live: true // tells about the next song, calls, downloads and the like on a drop
+            property bool liveVolume: false // ...and about the volume, which most desktops do themselves
             property bool sounds: true // mark apps playing sound
             property bool typeOver: true // typing with the pointer on the dock starts a search
             property bool clock: false // the time and the system tray, for a desktop without a bar
@@ -1607,13 +1624,19 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
             })
         // Offered in the menu; picking one copies it into config.colors
         readonly property var presets: [
-            { name: "Black", swatch: "#000000", surface: "#000000", raised: "#1a1a1a", text: "#f2f2f2", muted: "#8a8a8a", line: "#3a3a3a", accent: "#ffffff" },
-            { name: "White", swatch: "#f5f5f7", surface: "#f5f5f7", raised: "#ffffff", text: "#1d1d1f", muted: "#86868b", line: "#c7c7cc", accent: "#0071e3" },
-            { name: "Blue", surface: "#14233c", raised: "#203354", text: "#dbe6f8", muted: "#8296b8", line: "#34496e", accent: "#7db4ff" },
-            { name: "Purple", surface: "#251a3a", raised: "#362750", text: "#e8def8", muted: "#9d8cba", line: "#4c3b69", accent: "#c8a6ff" },
-            { name: "Pink", surface: "#3a1728", raised: "#52243a", text: "#fbdde9", muted: "#bd8aa2", line: "#6c3750", accent: "#ff9ac4" },
-            { name: "Red", surface: "#3b1515", raised: "#532222", text: "#fbdedc", muted: "#bd8a87", line: "#6d3533", accent: "#ff9a92" },
-            { name: "Green", surface: "#142a1e", raised: "#203d2d", text: "#d8f0e0", muted: "#84a892", line: "#345542", accent: "#86dba6" }
+            { name: "Black", swatch: "#000000", surface: "#000000", raised: "#1a1a1a", text: "#f2f2f2", muted: "#8a8a8a", line: "#3a3a3a", accent: "#ffffff", accent2: "#8ab4ff" },
+            { name: "White", swatch: "#f5f5f7", surface: "#f5f5f7", raised: "#ffffff", text: "#1d1d1f", muted: "#86868b", line: "#c7c7cc", accent: "#0071e3", accent2: "#a044ff" },
+            { name: "Blue", surface: "#14233c", raised: "#203354", text: "#dbe6f8", muted: "#8296b8", line: "#34496e", accent: "#7db4ff", accent2: "#5ff0e0" },
+            { name: "Purple", surface: "#251a3a", raised: "#362750", text: "#e8def8", muted: "#9d8cba", line: "#4c3b69", accent: "#c8a6ff", accent2: "#ff8ad8" },
+            { name: "Pink", surface: "#3a1728", raised: "#52243a", text: "#fbdde9", muted: "#bd8aa2", line: "#6c3750", accent: "#ff9ac4", accent2: "#ffb38a" },
+            { name: "Red", surface: "#3b1515", raised: "#532222", text: "#fbdedc", muted: "#bd8a87", line: "#6d3533", accent: "#ff9a92", accent2: "#ffc46b" },
+            { name: "Green", surface: "#142a1e", raised: "#203d2d", text: "#d8f0e0", muted: "#84a892", line: "#345542", accent: "#86dba6", accent2: "#d3f06b" },
+            { name: "Aurora", surface: "#0b1626", raised: "#15263c", text: "#e2f4f3", muted: "#7d9cac", line: "#28425a", accent: "#4ff0b7", accent2: "#a57bff" },
+            { name: "Sunset", surface: "#2a1220", raised: "#412034", text: "#ffe9dd", muted: "#c08c92", line: "#63344a", accent: "#ff9f5a", accent2: "#ff4f8b" },
+            { name: "Ocean", surface: "#06212b", raised: "#0f3440", text: "#ddf5fa", muted: "#76a2ae", line: "#1f505f", accent: "#3fd5ff", accent2: "#4b7bff" },
+            { name: "Neon", surface: "#100a1f", raised: "#1f1538", text: "#f4eaff", muted: "#9184b5", line: "#3b2b63", accent: "#ff3fc8", accent2: "#29e7ff" },
+            { name: "Gold", surface: "#1c1710", raised: "#2f271b", text: "#faf0dc", muted: "#a8977a", line: "#4f4330", accent: "#ffcf5c", accent2: "#ff8f4a" },
+            { name: "Coffee", surface: "#211813", raised: "#35281f", text: "#f6e9de", muted: "#a98f7e", line: "#543f31", accent: "#e8b48a", accent2: "#f28f79" }
         ]
         property var file: null // colors.json, written by matugen or anything else
         property var caelestia: null
@@ -1628,13 +1651,18 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         property color muted: pick("muted")
         property color line: pick("line")
         property color accent: pick("accent")
+        // A second one beside it, for what shines. Unless it is given, a little further round the wheel
+        property color accent2: pick("accent2")
+        // The light of a dock that dances has the colours of the cover, also where the dock itself doesn't
+        property color glow: music?.accent ?? accent
+        property color glow2: music?.accent2 ?? accent2
         property color badge: pick("badge")
         property color onBadge: pick("onBadge")
 
         // First source that has a usable value for this colour
         function pick(name: string): color {
             for (const source of [config.musicColors ? music : null, config.colors, file, caelestia, pywal]) {
-                const value = source?.[name];
+                const value = source?.[name] ?? (name === "accent2" && source?.accent ? beside(source.accent) : null);
                 try {
                     if (value)
                         return Qt.color(String(value));
@@ -1642,7 +1670,12 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                     console.warn(`Ignoring colour "${name}":`, value);
                 }
             }
-            return Qt.color(defaults[name]);
+            return name === "accent2" ? beside(defaults.accent) : Qt.color(defaults[name]);
+        }
+
+        function beside(value: var): color {
+            const c = Qt.color(String(value));
+            return c.hslSaturation < 0.05 ? c : Qt.hsla((c.hslHue + 0.89) % 1, c.hslSaturation, c.hslLightness, 1);
         }
 
         function fromCaelestia(c: var): var {
@@ -1653,6 +1686,7 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
                 muted: "outline",
                 line: "outlineVariant",
                 accent: "primary",
+                accent2: "tertiary",
                 badge: "error",
                 onBadge: "onError"
             };
@@ -1665,13 +1699,28 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
 
         // The cover's strongest colour, made dark enough to read on and light enough to be seen
         function fromCover(found: var): var {
-            const best = [...found].sort((a, b) => b.hslSaturation * (1 - Math.abs(b.hslLightness * 2 - 1)) - a.hslSaturation * (1 - Math.abs(a.hslLightness * 2 - 1)))[0];
+            const vivid = c => c.hslSaturation * (1 - Math.abs(c.hslLightness * 2 - 1));
+            const all = [...found].sort((a, b) => vivid(b) - vivid(a));
+            const best = all[0];
             if (!best)
                 return null;
-            const strength = best.hslSaturation * (1 - Math.abs(best.hslLightness * 2 - 1));
+            const strength = vivid(best);
             const grey = strength < 0.08; // black and white covers
             const shade = (most, light) => Qt.hsla(Math.max(0, best.hslHue), grey ? 0 : Math.min(most, best.hslSaturation), light, 1);
-            return { surface: shade(0.4, 0.12), raised: shade(0.35, 0.19), text: shade(0.5, 0.93), muted: shade(0.2, 0.62), line: shade(0.3, 0.31), accent: shade(0.9, 0.76) };
+            // Another that is clearly not the same, if the cover has one
+            const apart = c => Math.min(Math.abs(c.hslHue - best.hslHue), 1 - Math.abs(c.hslHue - best.hslHue));
+            const other = all.find(c => vivid(c) > Math.max(0.1, strength * 0.3) && apart(c) > 0.07);
+            const bright = c => Qt.hsla(Math.max(0, c.hslHue), Math.max(0.65, Math.min(0.95, c.hslSaturation * 1.25)), 0.7, 1);
+            const accent = grey ? shade(0, 0.85) : bright(best);
+            return {
+                surface: shade(0.5, 0.11),
+                raised: shade(0.42, 0.18),
+                text: shade(0.5, 0.94),
+                muted: shade(0.25, 0.65),
+                line: shade(0.35, 0.31),
+                accent,
+                accent2: other ? bright(other) : beside(accent)
+            };
         }
 
         function fromPywal(w: var): var {
@@ -1694,12 +1743,15 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         Behavior on muted { ColorAnimation { duration: 300 } }
         Behavior on line { ColorAnimation { duration: 300 } }
         Behavior on accent { ColorAnimation { duration: 300 } }
+        Behavior on accent2 { ColorAnimation { duration: 300 } }
+        Behavior on glow { ColorAnimation { duration: 500 } }
+        Behavior on glow2 { ColorAnimation { duration: 500 } }
     }
 
     ColorQuantizer {
         id: quantizer
 
-        readonly property string art: config.musicColors && root.player?.isPlaying ? root.player.trackArtUrl ?? "" : ""
+        readonly property string art: (config.musicColors || config.dance) && root.player?.isPlaying ? root.player.trackArtUrl ?? "" : ""
         property string picture: "" // on this computer
 
         depth: 3

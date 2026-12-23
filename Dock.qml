@@ -40,7 +40,7 @@ PanelWindow {
     readonly property bool settled: config.autoHide ? resting : out && !(root.fullscreenOn(screen) ?? true)
 
     readonly property bool givingBack: giveBack.running
-    readonly property bool pointed: hovering || popupHover.hovered || (statusLoader.item?.hovered ?? false)
+    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false)
 
     function place(to: ShellScreen): void {
         screen = to;
@@ -173,7 +173,7 @@ PanelWindow {
     // Where on the screen the glass is: the dock, its name label and any popup, with room for the
     // bend at their edges
     readonly property rect glassArea: {
-        const items = [pill, label, popup, field].filter(i => i.visible);
+        const items = [pill, label, popup, field, drop].filter(i => i.visible);
         const left = Math.min(...items.map(i => i.x)) - 24;
         const right = Math.max(...items.map(i => i.x + i.width)) + 24;
         const top = Math.min(...items.map(i => i.y)) - 24;
@@ -764,7 +764,7 @@ PanelWindow {
     WlrLayershell.layer: (low || !config.autoHide && !win.settled && !win.summoned) && !win.keys && !win.panelOpen ? WlrLayer.Top : WlrLayer.Overlay
 
     property bool low: false
-    readonly property bool lowWanted: win.settled && !win.atEdge && !cover.touched && !engaged && !popupHover.hovered && !(statusLoader.item?.hovered ?? false)
+    readonly property bool lowWanted: win.settled && !win.atEdge && !cover.touched && !engaged && !popupHover.hovered && !dropHover.hovered && !(statusLoader.item?.hovered ?? false)
     onLowChanged: if (!low) coverTimer.restart()
 
     // A change of layer is lost if it comes while the dock is moving to another screen, so it waits
@@ -790,6 +790,15 @@ PanelWindow {
 
         Region {
             readonly property rect area: popup.visible ? win.toWindow(Qt.rect(popup.x, popup.y + dock.y, popup.width, popup.height)) : Qt.rect(0, 0, 0, 0)
+
+            x: area.x
+            y: area.y
+            width: area.width
+            height: area.height
+        }
+
+        Region {
+            readonly property rect area: drop.shown ? win.toWindow(Qt.rect(drop.x, drop.y + dock.y, drop.width, drop.height + drop.gap)) : Qt.rect(0, 0, 0, 0)
 
             x: area.x
             y: area.y
@@ -966,7 +975,11 @@ PanelWindow {
                 readonly property color fill: Qt.alpha(theme.surface, config.glass ? 0.8 : theme.alpha)
                 readonly property color line: Qt.alpha(theme.text, 0.13)
                 readonly property matrix4x4 waves: Qt.matrix4x4(...win.wave.map((_, i) => win.wave[i % 4 * 4 + (i >> 2)])) // by columns
-                readonly property color glow: Qt.alpha(theme.accent, win.dancing * (0.3 + 0.7 * win.root.beat.glow))
+                readonly property color glow: Qt.alpha(theme.glow, win.dancing * (0.3 + 0.7 * win.root.beat.glow))
+                readonly property real above: Math.max(win.dancing > 0 ? win.leap * 1.25 : 0, drop.visible ? pill.y - drop.y + 14 : 0)
+                readonly property real beside: drop.visible ? Math.max(0, pill.x - drop.x, drop.x + drop.width - pill.x - pill.width) + 14 : 0
+                readonly property vector4d drop_: Qt.vector4d(drop.x + drop.width / 2 - pill.x - pill.width / 2, drop.y + drop.height / 2 - pill.y - pill.height / 2, drop.width / 2, drop.height / 2)
+                readonly property real goo: drop.visible ? Math.max(0.01, 30 * Math.min(1, drop.rise * 2)) : 0
 
                 radius: 22
                 color: win.glass || ripple.visible ? "transparent" : fill
@@ -977,16 +990,22 @@ PanelWindow {
                     id: ripple
 
                     readonly property real radius: pill.radius
-                    readonly property real above: win.leap * 1.25 + 10
+                    readonly property real above: pill.above + 10
+                    readonly property real beside: pill.beside
+                    readonly property vector4d drop: pill.drop_
+                    readonly property real goo: pill.goo
+                    readonly property real peak: win.leap * 1.25
+                    readonly property color glow2: theme.glow2
                     readonly property size size: Qt.size(width, height)
                     readonly property color fill: pill.fill
                     readonly property color line: pill.line
                     readonly property matrix4x4 waves: pill.waves
                     readonly property color glow: pill.glow
 
-                    visible: !win.glass && win.dancing > 0
+                    visible: !win.glass && (win.dancing > 0 || pill.goo > 0)
+                    x: -beside
                     y: -above
-                    width: parent.width
+                    width: parent.width + beside * 2
                     height: parent.height + above
                     fragmentShader: Qt.resolvedUrl("edge.frag.qsb")
                 }
@@ -998,7 +1017,12 @@ PanelWindow {
                     watch: [pill.x, pill.y, dock.y, scene.x, scene.y, win.turn, win.width, win.height]
                     tint: theme.surface
                     tintAmount: config.opacity ?? 0.3
-                    above: win.dancing > 0 ? win.leap * 1.25 : 0
+                    above: pill.above
+                    beside: pill.beside
+                    drop: pill.drop_
+                    goo: pill.goo
+                    peak: win.leap * 1.25
+                    glow2: theme.glow2
                     waves: pill.waves
                     glow: pill.glow
                 }
@@ -1283,6 +1307,111 @@ PanelWindow {
                     color: theme.text
                     font.family: "Rubik"
                     font.pixelSize: 13
+                }
+            }
+
+            // What the dock tells about, on a drop that comes out of it
+            Item {
+                id: drop
+
+                property bool open: false // to the whole player
+                readonly property string kind: open ? "player" : root.live.kind
+                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting
+                property real rise: shown ? 1 : 0
+                property real across: face.wanted.width
+                property real tall: face.wanted.height
+                // Out of the way of what the pointer is on
+                property real gap: 9 + (win.engaged && !dropHover.hovered ? win.overflow * win.mag + (label.visible ? 34 : 0) : 0)
+                readonly property real grown: Math.max(0.05, Math.min(1.12, 0.25 + 0.75 * rise))
+                readonly property string slotId: kind === "song" || kind === "player" || kind === "volume" ? "&media" : ""
+                readonly property real from: {
+                    const i = win.slots.indexOf(slotId);
+                    return i < 0 || !slotId ? pill.x + pill.width / 2 : win.geometry.left + win.geometry.centres[i];
+                }
+                readonly property real fullWidth: win.sideways ? tall : across
+                readonly property real fullHeight: win.sideways ? across : tall
+                readonly property real middle: fullWidth + 28 > pill.width ? pill.x + pill.width / 2 : Math.max(pill.x + 14 + fullWidth / 2, Math.min(pill.x + pill.width - 14 - fullWidth / 2, from))
+                readonly property real waves: win.dancing > 0 ? Math.max(0, win.waveAt((middle - pill.x) / pill.width)) : 0
+
+                visible: rise > 0.01
+                width: fullWidth * grown
+                height: fullHeight * grown
+                x: middle - width / 2
+                y: pill.y + pill.height / 2 - height / 2 - (pill.height / 2 + gap + waves + fullHeight / 2) * Math.max(0, rise)
+                onShownChanged: if (!shown) open = false
+
+                Behavior on rise { SpringAnimation { spring: 3.6; damping: 0.3; epsilon: 0.003 } }
+                Behavior on across { enabled: drop.visible; SpringAnimation { spring: 4; damping: 0.36; epsilon: 0.2 } }
+                Behavior on tall { enabled: drop.visible; SpringAnimation { spring: 4; damping: 0.36; epsilon: 0.2 } }
+                Behavior on gap { SpringAnimation { spring: 4; damping: 0.4; epsilon: 0.2 } }
+
+                Connections {
+                    target: root.live
+
+                    function onPulsed(): void {
+                        bump.restart();
+                    }
+                }
+
+                SequentialAnimation {
+                    id: bump
+
+                    NumberAnimation { target: faceHolder; property: "scale"; to: 1.06; duration: 90; easing.type: Easing.OutCubic }
+                    NumberAnimation { target: faceHolder; property: "scale"; to: 1; duration: 260; easing.type: Easing.OutBack }
+                }
+
+                HoverHandler {
+                    id: dropHover
+
+                    enabled: drop.shown
+                    onHoveredChanged: {
+                        root.live.held = hovered;
+                        if (hovered)
+                            root.take(win, false);
+                    }
+                }
+
+                Timer {
+                    interval: 700
+                    running: drop.open && !dropHover.hovered
+                    onTriggered: drop.open = false
+                }
+
+                Item {
+                    id: faceHolder
+
+                    anchors.centerIn: parent
+                    width: drop.across
+                    height: drop.tall
+                    opacity: Math.max(0, Math.min(1, (drop.rise - 0.55) / 0.35))
+                    transform: [
+                        Scale { origin.x: faceHolder.width / 2; origin.y: faceHolder.height / 2; yScale: win.flipped ? -1 : 1 },
+                        Rotation { origin.x: faceHolder.width / 2; origin.y: faceHolder.height / 2; angle: -win.turn }
+                    ]
+
+                    DropFace {
+                        id: face
+
+                        // What it was while it goes back in
+                        readonly property string now: drop.kind
+                        readonly property var latest: root.live.notice
+
+                        anchors.fill: parent
+                        live: root.live
+                        shell: root
+                        theme: win.theme
+                        bars: config.visualizer
+                        node: kind === "player" ? sounds.byApp[root.appOfPlayer(root.player)]?.[0] ?? null : null
+                        onNowChanged: if (now) kind = now
+                        onLatestChanged: if (latest) notice = latest
+                        Component.onCompleted: if (now) kind = now
+                        onPressed: {
+                            if (kind === "song")
+                                drop.open = true;
+                            else if (kind === "note")
+                                root.live.dismiss();
+                        }
+                    }
                 }
             }
 

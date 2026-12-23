@@ -17,6 +17,12 @@ ShaderEffect {
     property real above: 0
     property matrix4x4 waves: Qt.matrix4x4(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     property color glow: "transparent"
+    property color glow2: glow
+    property real peak: above
+    // A drop that comes out of it: its middle, from that of the glass, and half its size
+    property real beside: 0
+    property vector4d drop: Qt.vector4d(0, 0, 0, 0)
+    property real goo: 0
 
     readonly property real margin: 22
     readonly property real bezel: Math.min(18, Math.min(parent.width, parent.height) * 0.42)
@@ -41,9 +47,9 @@ ShaderEffect {
     readonly property point axisX: placed.x
     readonly property point axisY: placed.y
 
-    x: -margin
+    x: -margin - beside
     y: -margin - above
-    width: parent.width + margin * 2
+    width: parent.width + margin * 2 + beside * 2
     height: parent.height + margin * 2 + above
     fragmentShader: Qt.resolvedUrl("glass.frag.qsb")
 }

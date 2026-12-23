@@ -810,7 +810,7 @@ mod tests {
             let high = draw(&|part| if (0.3..0.7).contains(&part) { 20.0 } else { 0.0 }, 0.0);
             // From the middle of the slab: outwards, towards the edge of the screen, and along it
             let (mx, my) = ((r.x + r.w / 2.0) as i32 + 20, (r.y + r.h / 2.0) as i32 + 20);
-            let (ox, oy) = match position {
+            let (ox, oy): (i32, i32) = match position {
                 "left" => (1, 0),
                 "right" => (-1, 0),
                 _ => (0, -1),

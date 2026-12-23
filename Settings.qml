@@ -38,7 +38,8 @@ PanelWindow {
             text: c(0.4, dark ? 0.93 : 0.12),
             muted: c(0.22, dark ? light + 0.45 : light - 0.4),
             line: c(0.3, dark ? light + 0.18 : light - 0.16),
-            accent: c(0.9, dark ? 0.76 : 0.38)
+            accent: c(0.9, dark ? 0.76 : 0.38),
+            accent2: String(Qt.hsla((hue + 0.89) % 1, 0.9, dark ? 0.72 : 0.42, 1))
         };
     }
 
@@ -238,6 +239,19 @@ PanelWindow {
                 }
 
                 Toggle {
+                    label: "Tell about songs, calls and downloads"
+                    on: panel.config.live
+                    onToggled: panel.shell.set("live", !on)
+                }
+
+                Toggle {
+                    enabled: panel.config.live
+                    label: "And about the volume"
+                    on: panel.config.liveVolume
+                    onToggled: panel.shell.set("liveVolume", !on)
+                }
+
+                Toggle {
                     label: "Take colors from the music"
                     on: panel.config.musicColors
                     onToggled: panel.shell.set("musicColors", !on)
@@ -316,8 +330,9 @@ PanelWindow {
                     onMoved: to => panel.config.opacity = Math.round((1 - to) * 100) / 100
                 }
 
-                Row {
-                    spacing: 10
+                Flow {
+                    width: parent.width
+                    spacing: 9
 
                     Button {
                         width: 108
@@ -334,11 +349,15 @@ PanelWindow {
 
                             required property var modelData
 
-                            anchors.verticalCenter: parent.verticalCenter
                             width: 28
                             height: 28
                             radius: 14
-                            color: modelData.swatch ?? modelData.accent
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+
+                                GradientStop { position: 0.25; color: swatch.modelData.swatch ?? swatch.modelData.accent }
+                                GradientStop { position: 0.95; color: swatch.modelData.swatch ?? swatch.modelData.accent2 }
+                            }
                             border.width: panel.config.colors.surface === modelData.surface ? 3 : 1
                             border.color: panel.config.colors.surface === modelData.surface ? panel.theme.accent : panel.theme.muted
                             scale: swatchMouse.containsMouse ? 1.12 : 1

@@ -338,7 +338,8 @@ impl Dock {
         let playing = self.playing();
         match &item.kind {
             Kind::Start => start(c, at, t.accent),
-            Kind::Search | Kind::Web(_) => magnifier(c, at, t.muted),
+            Kind::Search => magnifier(c, at, Colour::hex(0x8580f0)),
+            Kind::Web(_) => magnifier(c, at, t.muted),
             Kind::Timer(_) | Kind::Countdown => {
                 let (left, all) = self.countdown.map_or((1.0, 1.0), |c| (c.left(), c.length as f32));
                 let part = if item.kind == Kind::Countdown { left / all } else { 1.0 };
