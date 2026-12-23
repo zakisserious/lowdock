@@ -3,7 +3,7 @@
 The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
 nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.7.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.6.1/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that. The first time, it asks
 whether to start when you sign in; **Start with Windows** in the settings changes that later. If you move the program or
 replace it, open it once from its new place and Windows will start it from there.
