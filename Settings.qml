@@ -576,6 +576,7 @@ PanelWindow {
                 Toggle {
                     visible: panel.config.lyrics
                     label: "Keep lyrics on the dock"
+                    cost: 2
                     on: panel.config.lyricsDrop
                     onToggled: panel.shell.set("lyricsDrop", !on)
                 }
