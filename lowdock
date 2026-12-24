@@ -238,7 +238,7 @@ case ${1:-help} in
     app) app "${2:-}" ;;
     export) export_settings "${2:-}" ;;
     import) import_settings "${2:-}" ;;
-    newest) newest ;;
+    newest) newest "${2:-}" ;;
     update)
         update
         exit # as this file may have just been replaced

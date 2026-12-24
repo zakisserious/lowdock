@@ -26,6 +26,7 @@ ShellRoot {
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
     readonly property string version: "1.8.0"
+    readonly property alias updater: updates
     property bool settingsOpen: false
     property bool startOpen: false
     property bool startThere: false // also while it goes back into its button
@@ -344,7 +345,7 @@ ShellRoot {
         if (id === "&start")
             return Qt.resolvedUrl("start.svg").toString();
         if (id === "&media")
-            return player?.trackArtUrl || Quickshell.iconPath(DesktopEntries.heuristicLookup(player?.desktopEntry || player?.identity || "")?.icon ?? "multimedia-player", "audio-x-generic");
+            return player?.trackArtUrl || Quickshell.iconPath(entryOfPlayer(player)?.icon ?? "multimedia-player", "audio-x-generic");
         if (id[0] === "=")
             return Quickshell.iconPath("accessories-calculator", "application-x-executable");
         if (id[0] === "?")
@@ -591,8 +592,18 @@ ShellRoot {
     }
     onPlayerChanged: if (player?.isPlaying) lastPlayer = player
 
+    // A browser started by another app can say it is that app, so its own name counts for more
+    function entryOfPlayer(p: var): DesktopEntry {
+        const find = name => name ? DesktopEntries.heuristicLookup(name) : null;
+        const name = (p?.identity ?? "").toLowerCase();
+        const said = find(p?.desktopEntry);
+        if (said?.name.toLowerCase() === name)
+            return said;
+        return DesktopEntries.applications.values.find(e => name && e.name.toLowerCase() === name) ?? said ?? find(name);
+    }
+
     function appOfPlayer(p: var): string {
-        return DesktopEntries.heuristicLookup(p?.desktopEntry || p?.identity || "")?.id ?? "";
+        return entryOfPlayer(p)?.id ?? "";
     }
 
     // What an app plays, or has paused. A browser can have more than one.
@@ -1451,12 +1462,24 @@ ShellRoot {
 
         property string newest: ""
         property bool working: false
+        property bool asked: false // with the button in the settings, which also works when it isn't told by itself
+        property bool failed: false
+        readonly property bool checking: asking.running && asked
+        readonly property string says: newer ? `Version ${newest} is out` : checking ? "Checking\u2026" : !asked ? "" : failed ? "Couldn't reach GitHub" : "This is the newest version"
         readonly property bool newer: {
             const a = newest.split(".").map(Number), b = root.version.split(".").map(Number);
             const i = a.findIndex((n, i) => n !== b[i]);
-            return config.updates && /^\d+\.\d+\.\d+$/.test(newest) && i >= 0 && a[i] > b[i];
+            return (config.updates || asked) && /^\d+\.\d+\.\d+$/.test(newest) && i >= 0 && a[i] > b[i];
         }
         readonly property var rows: !newer ? [] : [working ? { text: "Updating lowdock\u2026", run: () => {} } : { text: `Update to lowdock ${newest}`, run: () => go() }, {}]
+
+        function check(): void {
+            if (asking.running)
+                return;
+            asked = true;
+            asking.now = "now";
+            asking.running = true;
+        }
 
         // The package asks for the password, so that happens in a terminal. A clone needs neither
         function go(): void {
@@ -1484,6 +1507,9 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
         running: config.updates
         onTriggered: {
             first = false;
+            if (asking.running)
+                return;
+            asking.now = "";
             asking.running = true;
         }
     }
@@ -1491,10 +1517,15 @@ else exec "$2" -e sh -c '"$1" update; printf "\nPress Enter to close this. "; re
     Process {
         id: asking
 
-        command: ["sh", "-c", 'c=$1/lowdock; [ -x "$c" ] || c=lowdock; exec "$c" newest', "sh", Quickshell.shellDir]
+        property string now // or else it is asked at most once a day
+
+        command: ["sh", "-c", 'c=$1/lowdock; [ -x "$c" ] || c=lowdock; exec "$c" newest $2', "sh", Quickshell.shellDir, now]
 
         stdout: StdioCollector {
-            onStreamFinished: updates.newest = text.trim()
+            onStreamFinished: {
+                updates.failed = !text.trim();
+                updates.newest = text.trim() || updates.newest;
+            }
         }
     }
 

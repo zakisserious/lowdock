@@ -768,6 +768,36 @@ PanelWindow {
 
                 title: "This computer"
 
+                Item {
+                    readonly property var updater: panel.shell.updater
+
+                    width: parent.width
+                    height: 34
+
+                    Label {
+                        text: `lowdock ${panel.shell.version}`
+                    }
+
+                    Label {
+                        y: 17
+                        color: panel.quiet
+                        font.pixelSize: 11
+                        text: parent.updater.says || "Is there a newer version?"
+                    }
+
+                    Button {
+                        anchors.right: parent.right
+                        text: parent.updater.working ? "Updating\u2026" : parent.updater.newer ? `Update to ${parent.updater.newest}` : "Check for updates"
+                        chosen: parent.updater.newer
+                        onClicked: {
+                            if (parent.updater.newer && !parent.updater.working)
+                                parent.updater.go();
+                            else if (!parent.updater.newer)
+                                parent.updater.check();
+                        }
+                    }
+                }
+
                 // What the dock uses now. Only looked at while this can be seen.
                 Item {
                     id: usage
