@@ -33,7 +33,7 @@ pub struct Taskbar {
     icons: Option<std::thread::JoinHandle<()>>,
     watch: Option<HWINEVENTHOOK>,
     /// The copy that gives everything back if this one can't, and whether it was told of room for the dock
-    guard: Option<std::process::Child>,
+    guard: Option<HANDLE>,
     room: bool,
     /// Windows' taskbar, and the program it is of
     shell: (HWND, u32),
@@ -156,9 +156,12 @@ impl Taskbar {
     }
 }
 
-fn end(mut copy: std::process::Child) {
-    let _ = copy.kill();
-    let _ = copy.wait();
+fn end(copy: HANDLE) {
+    unsafe {
+        let _ = TerminateProcess(copy, 0);
+        WaitForSingleObject(copy, 2000);
+        let _ = CloseHandle(copy);
+    }
 }
 
 /// Windows' taskbar and the program it is of, if there is one
@@ -261,10 +264,20 @@ fn restore(before: u32, icons: icons::Icons, mine: impl Fn() -> bool + Copy + Se
 /// Set for that copy when room is made for the dock
 const ROOM: &str = "LOWDOCK_ROOM";
 
-/// Another copy of this program that waits for this one to end, however that happens
-fn watch(before: u32, room: bool) -> Option<std::process::Child> {
+/// Another copy of this program that waits for this one to end, however that happens. One in between starts it
+/// and is gone again, as ending a program along with all it has started would otherwise end both.
+fn watch(before: u32, room: bool) -> Option<HANDLE> {
     let exe = std::env::current_exe().ok()?;
-    std::process::Command::new(exe).args(["--watch", &std::process::id().to_string(), &before.to_string()]).env(ROOM, if room { "1" } else { "0" }).spawn().ok()
+    let args = [&std::process::id().to_string(), &before.to_string()];
+    let between = std::process::Command::new(exe).arg("--start-watch").args(args).env(ROOM, if room { "1" } else { "0" }).status().ok()?;
+    let pid = between.code().filter(|c| *c != 0)? as u32;
+    unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid).ok() }
+}
+
+/// What the one in between does. It ends with the number of the one it started, or 0.
+pub fn start_watcher(pid: &str, before: &str) -> i32 {
+    let copy = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(["--watch", pid, before]).spawn());
+    copy.map_or(0, |c| c.id() as i32)
 }
 
 /// What that copy does

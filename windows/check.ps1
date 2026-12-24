@@ -196,6 +196,10 @@ $more | Stop-Process -ErrorAction SilentlyContinue
 # On the left, always out
 Stop-Process $dock; Wait-A 2
 Expect "the taskbar is back after a crash" (Taskbar-Shown)
+# Ended along with all it has started, as Task Manager can
+$dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 4
+$away = -not (Taskbar-Shown); taskkill /F /T /PID $dock.Id | Out-Null; Wait-A 3
+Expect "and after all of it was ended at once" ($away -and (Taskbar-Shown))
 
 # A maximised window fills the screen now that the taskbar is away, and isn't a fullscreen one
 function Dock-At($x, $y) { $d = [W]::FindWindow("lowdock", "lowdock"); [W]::IsWindowVisible($d) -and [W]::Under($x, $y) -eq $d }
@@ -392,7 +396,8 @@ $s = 1
 $play = Start-Process $shell -ArgumentList "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", "$env:TEMP\player.ps1" -PassThru
 Wait-A 5; "player: $(Get-Content $said)"
 $dock = Start-Process target/release/lowdock.exe -PassThru; Wait-A 5
-function Said { "$(Get-Content $said -ErrorAction SilentlyContinue)" }
+# It is empty for a moment each time it is written
+function Said { foreach ($k in 1..20) { $now = "$(Get-Content $said -ErrorAction SilentlyContinue)"; if ($now) { return $now }; Start-Sleep -Milliseconds 30 } }
 function Open-Preview { $p = Spot 0; At $p[0] $p[1]; Wait-A 1.5; $script:px = [Math]::Max(188, $p[0]) + 116; $script:py = [int]((Box).Y + 4 - 0.6 * (Box).Icon - 28 - 6); At $px ($py - 70) }
 function Press-It($along, $name) { At ($px + $along) $py; Picture "m-$name"; [W]::Click($false); Wait-A 1.5; $now = Said; Write-Host "media: $name, $now"; $now }
 Open-Preview; Picture "m-preview"

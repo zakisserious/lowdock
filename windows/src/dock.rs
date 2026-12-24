@@ -4183,6 +4183,11 @@ pub fn run() -> Result<()> {
     // For the copy that watches too, as it asks where screens and icons are
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     if let [_, watch, pid, before] = &args[..]
+        && watch == "--start-watch"
+    {
+        std::process::exit(taskbar::start_watcher(pid, before));
+    }
+    if let [_, watch, pid, before] = &args[..]
         && watch == "--watch"
     {
         if let (Ok(pid), Ok(before)) = (pid.parse(), before.parse()) {
