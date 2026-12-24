@@ -266,7 +266,7 @@ town. Every value is checked; a file that doesn't pass changes nothing. Import k
 | `opacity` | From 0 to 1. `null` matches Caelestia, or is solid without it. With glass, how strongly it is tinted |
 | `glass` | The liquid glass look |
 | `effects` | `"auto"`, `"full"`, or `"light"` for a slow computer: no glass or glow, and fewer and shorter movements. Auto is light without a graphics card, on a small computer, on battery saver, or once the dock was drawn too slowly |
-| `updates` | Ask GitHub once a day whether there is a newer version, and say so in the menu |
+| `updates` | Ask GitHub once a day whether there is a newer version, and say so in the menu. **Check for updates** in the settings, under More, asks right away |
 
 ## Colours
 
