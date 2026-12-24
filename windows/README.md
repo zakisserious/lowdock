@@ -3,7 +3,7 @@
 The same dock as on Linux, written from scratch in Rust, as Quickshell doesn't run on Windows. One small program,
 nothing to install.
 
-**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.7.0/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
+**[Download lowdock.exe](https://github.com/zakisserious/lowdock/releases/download/windows-v0.7.1/lowdock.exe)**, put it somewhere it can stay and run it. It isn't signed, so Windows
 may warn about an unknown app; **More info**, then **Run anyway** gets past that. The first time, it asks
 whether to start when you sign in; **Start with Windows** in the settings changes that later. If you move the program or
 replace it, open it once from its new place and Windows will start it from there.
@@ -195,15 +195,18 @@ pointer is.
 Version 0.6.1 on a PC with two screens: about 17 MB of memory, a little more while the Start menu is open, and 2 more for the
 small helper that brings the taskbar back after a crash. At rest it takes 0.2 to 0.3% of one core.
 
-What came after that has only been measured under Wine on Linux so far, where the dock has about 27 MB of its own:
+Version 0.7.1 on GitHub's Windows computers, with one screen: about 13 MB of memory, up to 20 with the Start menu open.
 
 | | Of one core |
 |---|---|
-| At rest | 0.4% |
-| A pet that walks | about 2% |
-| Rain or snow on the dock | about 1% |
-| Lyrics on the dock | about 9% |
-| Dancing to the music, with the icons | about 15% |
+| At rest | 0.2 to 0.6% |
+| Dancing to the music, with the icons | 8 to 10% |
+| The same with light effects | 5 to 8% |
+| A pet that walks (measured under Wine) | about 2% |
+| Rain or snow on the dock (under Wine) | about 1% |
+| Lyrics on the dock (under Wine) | about 9% |
+
+Large, scaled and extra screens take more, as there is more to draw.
 
 The settings mark these, and say what the dock uses right now under **More**.
 
