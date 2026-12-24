@@ -45,6 +45,7 @@ pub enum Do {
     PcSettings,
     /// To a line of the list in the Start menu
     Letter(usize),
+    CheckUpdates,
     /// The page of a newer version
     Update,
     Flip(fn(&mut config::Config) -> &mut bool),
@@ -1674,6 +1675,12 @@ impl Dock {
             }
             5 => {
                 heading!("This computer");
+                self.say(c, &format!("lowdock {}", env!("CARGO_PKG_VERSION")), x, y + 8.0 * s, 13.0, 400, t.text, 220.0 * s, Side::Left);
+                self.say(c, &self.updates.says(), x, y + 25.0 * s, 11.0, 400, t.muted, w - 210.0 * s, Side::Left);
+                let newer = self.updates.label();
+                let to = if newer.is_some() { Do::Update } else { Do::CheckUpdates };
+                button!(Rect::new(x + w - 200.0 * s, y, 200.0 * s, 28.0 * s), newer.as_deref().unwrap_or("Check for updates"), newer.is_some(), to);
+                y += 44.0 * s;
                 self.say(c, "The dock uses now", x, y + 12.0 * s, 13.0, 400, t.text, 160.0 * s, Side::Left);
                 let ink = self.words.get(&self.usage.1, 13.0 * s, 400);
                 c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.muted);

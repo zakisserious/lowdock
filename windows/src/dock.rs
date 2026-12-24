@@ -3278,6 +3278,8 @@ impl Dock {
                 self.slide_to(k);
             }
             Do::Flip(f) => self.flip(f),
+            Do::CheckUpdates => self.updates.check(),
+            Do::Update => self.updates.go(),
             Do::Login => {
                 self.at_login = !self.at_login;
                 desktop::start_at_login(self.at_login);
@@ -4089,6 +4091,11 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                 6 => d.pretend(l.0),
                 // An update has come to nothing. With one that works the dock is restarted.
                 5 => d.updates.state = crate::updates::State::Failed,
+                // Whether there is a newer version is known now
+                7 => {
+                    d.updates.answered(l.0 != 0);
+                    d.draw_panel();
+                }
                 // A website's icon has come
                 4 => {
                     d.icons.clear();
@@ -4201,7 +4208,7 @@ pub fn run() -> Result<()> {
                 let _ = unsafe { OleInitialize(None) };
                 crate::apps::save_icons(args.get(2).and_then(|n| n.parse().ok()).unwrap_or(42).clamp(16, 256));
             }
-            "newest" => crate::updates::ask(),
+            "newest" => tell(TOLD, 7, crate::updates::ask() as isize),
             "site" => {
                 let _ = unsafe { OleInitialize(None) };
                 if args.get(2).is_some_and(|a| crate::sites::fetch(a)) {

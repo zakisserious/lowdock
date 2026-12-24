@@ -19,6 +19,8 @@ use windows::Win32::{
 type Version = [u32; 3];
 
 const DAY: Duration = Duration::from_secs(24 * 3600);
+/// When it is no use to wait for an answer any longer
+const LONG: Duration = Duration::from_secs(60);
 const MOST: usize = 2 << 20;
 
 #[derive(Default)]
@@ -26,6 +28,17 @@ pub struct Updates {
     newer: Option<Version>,
     looked: Option<Instant>,
     pub state: State,
+    check: Check,
+}
+
+/// What came of the button in the settings
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Check {
+    #[default]
+    None,
+    Asking(Instant),
+    Done,
+    Failed,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -65,7 +78,7 @@ impl Updates {
 
     /// Looks at what was found, every few minutes, and has it asked again when that is a day old
     pub fn look(&mut self, wanted: bool) {
-        if !wanted {
+        if !wanted && self.check == Check::None {
             *self = Self::default();
             return;
         }
@@ -77,14 +90,45 @@ impl Updates {
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::fs::remove_file(beside(&exe, ".old"));
         }
-        let found = std::fs::read_to_string(file()).ok().and_then(|s| version(&s));
-        self.newer = found.filter(|v| Some(*v) > version(env!("CARGO_PKG_VERSION")));
+        let found = self.read();
         let age = std::fs::metadata(file()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
         // Not while everything else is starting too
-        if !first && age.is_none_or(|a| a > DAY) {
+        if wanted && !first && age.is_none_or(|a| a > DAY) {
             // Whether or not it works, not again until tomorrow
             let _ = std::fs::write(file(), found.map(write).unwrap_or_default());
             run("newest");
+        }
+    }
+
+    fn read(&mut self) -> Option<Version> {
+        let found = std::fs::read_to_string(file()).ok().and_then(|s| version(&s));
+        self.newer = found.filter(|v| Some(*v) > version(env!("CARGO_PKG_VERSION")));
+        found
+    }
+
+    /// Asks right away, for the button in the settings, which also works when it isn't told by itself
+    pub fn check(&mut self) {
+        if !matches!(self.check, Check::Asking(t) if t.elapsed() < LONG) {
+            self.check = if run("newest") { Check::Asking(Instant::now()) } else { Check::Failed };
+        }
+    }
+
+    /// The copy that asked is done
+    pub fn answered(&mut self, well: bool) {
+        self.read();
+        if let Check::Asking(_) = self.check {
+            self.check = if well { Check::Done } else { Check::Failed };
+        }
+    }
+
+    /// For the settings
+    pub fn says(&self) -> String {
+        match (self.version(), self.check) {
+            (Some(v), _) => format!("Version {v} is out"),
+            (_, Check::None) => "Is there a newer version?".into(),
+            (_, Check::Asking(t)) if t.elapsed() < LONG => "Checking\u{2026}".into(),
+            (_, Check::Done) => "This is the newest version".into(),
+            _ => "Couldn't reach GitHub".into(),
         }
     }
 
@@ -119,11 +163,9 @@ fn run(what: &str) -> bool {
     c.creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0).spawn().is_ok()
 }
 
-/// What that copy does
-pub fn ask() {
-    if let Some(v) = list().and_then(|json| newest(&json)) {
-        let _ = std::fs::write(file(), write(v));
-    }
+/// What that copy does, and whether it worked
+pub fn ask() -> bool {
+    list().and_then(|json| newest(&json)).is_some_and(|v| std::fs::write(file(), write(v)).is_ok())
 }
 
 /// The list of versions, as GitHub has it

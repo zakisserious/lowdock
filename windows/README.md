@@ -90,6 +90,7 @@ kept in `%APPDATA%\lowdock\dock.json` under the same names as on Linux.
 Once a day, lowdock asks GitHub which version is the newest, and says so in the Start menu and in the menu of a divider.
 Click **Update to lowdock** there and it gets the new version, checks that it is the file that was published, takes its
 place and starts again with your settings. It does so only when you click, and sends nothing but its own name.
+**Check for updates** in the settings, under More, asks right away.
 **Say when there is a newer version** in the settings (`updates` in `dock.json`) turns that off.
 
 ### The floating player
