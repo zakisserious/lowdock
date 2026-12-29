@@ -607,9 +607,13 @@ PanelWindow {
         onTriggered: win.chosen = false
     }
 
+    // The player is held, to be pulled off the dock
+    readonly property bool playerHeld: mediaCard.pressed || face.held || win.current && root.floater.pulling
+
+    // Not while the player is held: Hyprland lets go of the mouse button when the dock asks for the keyboard
     Timer {
         interval: win.listening ? 1 : 150
-        running: win.listening !== (win.current && config.typeOver && win.hovering && !win.chosen && win.out && !win.keys && !win.popupOpen && (win.listening || !win.holding) && !fileDrop.containsDrag && !win.panelOpen)
+        running: !win.playerHeld && win.listening !== (win.current && config.typeOver && win.hovering && !win.chosen && win.out && !win.keys && !win.popupOpen && (win.listening || !win.holding) && !fileDrop.containsDrag && !win.panelOpen)
         onTriggered: win.listening = !win.listening
     }
 
@@ -835,8 +839,9 @@ PanelWindow {
     visible: !remaking && (win.out && !away || slide > 0)
     color: "transparent"
     // Room for a tall menu, or wide previews on the side
-    implicitHeight: Math.min(760, (screen?.height ?? 1080) - 40)
-    implicitWidth: Math.min(760, (screen?.width ?? 1920) - 40)
+    // Up to the other side of the screen, as the player can only be pulled as far as this window goes
+    implicitHeight: (screen?.height ?? 1080) - scene.reserved[1] - scene.reserved[3]
+    implicitWidth: (screen?.width ?? 1920) - scene.reserved[0] - scene.reserved[2]
     anchors.left: config.position !== "right"
     anchors.right: config.position !== "left"
     anchors.top: sideways
@@ -869,7 +874,7 @@ PanelWindow {
 
     mask: Region {
         readonly property real tall: win.margin + win.pillHeight + (win.engaged ? win.overflow : 0)
-        readonly property rect area: win.toWindow(win.holding || win.catching || win.current && root.floater.pulling ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad - win.wingLeft, win.depth - tall, win.rowWidth + win.pad * 2 + win.wingLeft + win.wingRight, tall))
+        readonly property rect area: win.toWindow(win.holding || win.catching || win.playerHeld ? Qt.rect(0, 0, win.length, win.depth) : Qt.rect(win.rowLeft - win.pad - win.wingLeft, win.depth - tall, win.rowWidth + win.pad * 2 + win.wingLeft + win.wingRight, tall))
 
         x: area.x
         y: area.y
