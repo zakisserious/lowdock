@@ -440,7 +440,7 @@ pub struct Dock {
     /// An app's volume slider being dragged: which program, its track, and the last value sent
     volume_drag: Option<(String, Rect, f32)>,
     /// Where the player beside the dock was pressed, which may become pulling it off
-    player_press: Option<(f32, f32)>,
+    pub player_press: Option<(f32, f32)>,
     /// How far the song is dragged to: the place of its line, and 0 to 1
     pub seeking: Option<(Rect, f32)>,
     /// Where the card of that player was drawn
@@ -1872,13 +1872,7 @@ impl Dock {
         let r = self.resting();
         let found = self.screens.iter().copied().find(|(s, w, scale)| {
             let half = (r.w * scale / self.scale / 2.0) as i32;
-            let (mx, my) = ((w.left + w.right) / 2, (w.top + w.bottom) / 2);
-            let on = p.x >= s.left && p.x < s.right && p.y >= s.top && p.y < s.bottom;
-            on && match self.config.position.as_str() {
-                "left" => p.x <= s.left + 1 && (p.y - my).abs() < half,
-                "right" => p.x >= s.right - 2 && (p.y - my).abs() < half,
-                _ => p.y >= s.bottom - 2 && (p.x - mx).abs() < half,
-            }
+            at_edge(p, s, w, half, &self.config.position, self.config.replace_taskbar)
         });
         let Some(found) = found.filter(|f| !self.open || f.0 != self.screen || self.at_edge.is_some()) else {
             self.at_edge = None;
@@ -1891,6 +1885,30 @@ impl Dock {
                 self.come_to(found.0);
             }
             self.show();
+            let half = (self.resting().w / 2.0) as i32;
+            if !at_edge(p, &found.0, &found.1, half, &self.config.position, false) {
+                self.peek = Some(Instant::now()); // it takes a moment to get to it from there
+            }
+        }
+    }
+
+    /// Out for a while, for someone who looks for it
+    fn come_out(&mut self) {
+        self.wake();
+        self.peek = Some(Instant::now() + Duration::from_secs(3)); // that much longer than a glance
+        self.show();
+    }
+
+    /// Where it has gone, once it is set up and about to hide for the first time
+    fn say_where(&mut self) {
+        if self.config.auto_hide {
+            self.come_out();
+            let edge = match self.config.position.as_str() {
+                "left" => "left",
+                "right" => "right",
+                _ => "bottom",
+            };
+            self.tell(crate::live::Notice::Note(crate::live::Sign::Hint, "The dock hides".into(), format!("Touch the {edge} edge")), 5500);
         }
     }
 
@@ -2046,6 +2064,7 @@ impl Dock {
         self.last_frame = Instant::now();
         // It may have been busy when they left
         self.files_over &= crate::drop::OVER.load(Ordering::Relaxed);
+        self.notice_let_go();
         self.follow_pointer();
         self.take_pictures();
         if self.open {
@@ -2187,7 +2206,7 @@ impl Dock {
                 self.effects.pace.took(since.elapsed(), Instant::now());
                 aside::tell_slow("drawing", since);
             }
-        } else if self.dirty {
+        } else if self.dirty && !self.open {
             self.dirty = false;
             self.behind = None;
             self.kept.take();
@@ -2998,6 +3017,7 @@ impl Dock {
                 }
                 self.config.asked_login = true;
                 self.changed();
+                self.say_where();
             }
             Act::Never(p) => {
                 let gone: Vec<String> = self.pins.iter().filter(|a| a.program == p).map(|a| a.path.clone()).collect();
@@ -4031,6 +4051,35 @@ pub fn present(hwnd: HWND, sheet: &Sheet, at: POINT, part: Option<[usize; 4]>) {
     }
 }
 
+/// Whether the pointer is at the edge the dock comes out of. In place of the taskbar that is all of the bottom one,
+/// as it is with Windows' own; elsewhere there are scroll bars, and it is only as long as the dock.
+fn at_edge(p: POINT, s: &RECT, w: &RECT, half: i32, position: &str, whole: bool) -> bool {
+    let (mx, my) = ((w.left + w.right) / 2, (w.top + w.bottom) / 2);
+    let on = p.x >= s.left && p.x < s.right && p.y >= s.top && p.y < s.bottom;
+    on && match position {
+        "left" => p.x <= s.left + 1 && (p.y - my).abs() < half,
+        "right" => p.x >= s.right - 2 && (p.y - my).abs() < half,
+        _ => p.y >= s.bottom - 2 && (whole || (p.x - mx).abs() < half),
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    use super::*;
+
+    #[test]
+    fn comes_out_along_the_whole_bottom() {
+        let s = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let at = |x, y, position, whole| at_edge(POINT { x, y }, &s, &s, 150, position, whole);
+        assert!(at(960, 1079, "bottom", false) && at(960, 1079, "bottom", true));
+        assert!(at(20, 1079, "bottom", true) && at(1900, 1079, "bottom", true));
+        assert!(!at(20, 1079, "bottom", false)); // the taskbar is there
+        assert!(!at(20, 1000, "bottom", true) && !at(-5, 1079, "bottom", true));
+        assert!(at(0, 540, "left", true) && !at(0, 20, "left", true));
+        assert!(at(1919, 540, "right", true) && !at(1919, 20, "right", true));
+    }
+}
+
 pub fn with<R>(f: impl FnOnce(&mut Dock) -> R) -> Option<R> {
     // Windows calls back in while the dock is busy with something it asked for; those can wait
     DOCK.with(|d| d.try_borrow_mut().ok().and_then(|mut d| d.as_mut().map(f)))
@@ -4245,6 +4294,8 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
                     d.updates.answered(l.0 != 0);
                     d.draw_panel();
                 }
+                // Opened again while it runs. Up to 0.8.0 that only looked for icons, which does no harm.
+                4 if l.0 == 1 => d.come_out(),
                 // A website's icon has come
                 4 => {
                     d.icons.clear();
@@ -4426,12 +4477,18 @@ pub fn run() -> Result<()> {
         OleInitialize(None)?;
         // One that was just stopped takes a moment to give everything back
         let since = Instant::now();
+        let mut asked = args.len() > 1; // only for someone who opens it
         let _one = loop {
             let one = CreateMutexW(None, true, w!("lowdock"))?;
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 break one;
             }
             let _ = CloseHandle(one);
+            if !std::mem::replace(&mut asked, true)
+                && let Ok(h) = FindWindowW(w!("lowdock"), None)
+            {
+                let _ = PostMessageW(Some(h), TOLD, WPARAM(4), LPARAM(1));
+            }
             if since.elapsed() > Duration::from_secs(5) {
                 return Ok(());
             }

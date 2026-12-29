@@ -333,6 +333,7 @@ impl Dock {
                     match sign {
                         Sign::Download => self.glyph(c, '\u{e896}', at, mid, 19.0, ink),
                         Sign::Timer => self.glyph(c, '\u{e916}', at, mid, 19.0, ink),
+                        Sign::Hint => self.glyph(c, '\u{e946}', at, mid, 19.0, ink),
                         Sign::Headphones => self.glyph(c, '\u{e7f6}', at, mid, 19.0, ink),
                         Sign::Battery(full, charging) => battery(c, at, mid, s, if charging { ink } else { t.badge.alpha(k) }, full, charging),
                     }

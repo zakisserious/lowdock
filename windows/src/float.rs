@@ -78,6 +78,10 @@ pub struct Float {
     grab: (f32, f32),
     /// The pointer went down, on the screen, and whether this can be a drag
     press: Option<(i32, i32, bool)>,
+    /// Since when no button is down although something is still held
+    lost: Option<Instant>,
+    /// Since when it goes into the dock
+    sinking: Option<Instant>,
     /// Since the player went away, to keep its place for a moment
     between: Option<Instant>,
     /// A player has been seen here
@@ -294,6 +298,7 @@ impl Dock {
     }
 
     fn start_morph(&mut self, goal: Goal, seed: Rect, out: bool, joined: bool) {
+        self.float.sinking = None;
         self.float.morph = self.morphs().then(|| Morph::new(goal, seed, out, joined, self.scale));
         self.float.host = self.hwnd;
         self.float.in_dock = self.float.morph.is_some() && joined;
@@ -392,7 +397,11 @@ impl Dock {
             let (x, y) = m.own().unwrap_or((at.0 as f32, at.1 as f32));
             m.body(&Rect::new(x, y, w, h), hold)
         };
-        let mut gone = false;
+        // However it is held up, the dock mustn't wait for it for good
+        let mut gone = sinks && self.float.sinking.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3);
+        if !sinks {
+            self.float.sinking = None;
+        }
         for e in m.go(&dock, &place(&m, self.float.at), step.min(0.05), s) {
             match e {
                 Event::Ripple(p) => self.ripple(p),
@@ -410,6 +419,8 @@ impl Dock {
             }
         }
         if gone {
+            self.float.sinking = None;
+            self.float.pulling = false;
             self.dirty = true;
             self.float.in_dock = false;
             self.destroy_float_window();
@@ -564,10 +575,39 @@ impl Dock {
         area.holds(p.x as f32 - self.at.x as f32, p.y as f32 - self.at.y as f32)
     }
 
+    /// Windows doesn't always say that the button was let go of: another window can take the pointer meanwhile. Then the
+    /// player would be held for good, and the dock, which waits for that to end, never come out again.
+    pub fn notice_let_go(&mut self) {
+        let holds = self.float.pulling || self.float.press.is_some() || self.seeking.is_some() || self.player_press.is_some();
+        // Either, as they can be swapped
+        let down = [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+        if !holds || down {
+            self.float.lost = None;
+            return;
+        }
+        // Mostly it only hasn't been told yet
+        if self.float.lost.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(150) {
+            return;
+        }
+        self.float.lost = None;
+        self.float.press = None;
+        self.player_press = None;
+        self.stop_seeking();
+        if self.float.pulling {
+            // Where it was last, and not where the pointer has gone since
+            let (at, grab) = (self.float.at, self.float.grab);
+            self.put_float(POINT { x: at.0 + grab.0 as i32, y: at.1 + grab.1 as i32 });
+        }
+    }
+
     /// Lets go of the player where it is. Over the dock it goes away, or it stays where it was put.
     pub fn let_go_float(&mut self) {
         let mut p = POINT::default();
         let _ = unsafe { GetCursorPos(&mut p) };
+        self.put_float(p);
+    }
+
+    fn put_float(&mut self, p: POINT) {
         if self.float.pulling {
             self.carry_float(p, self.float.grab);
         }
@@ -686,7 +726,8 @@ impl Dock {
         }
         if let Some((sx, sy, allow)) = self.float.press {
             let far = ((p.x - sx) as f32).hypot((p.y - sy) as f32) > DRAG * self.scale;
-            if allow && far && !self.float.pulling {
+            let sinks = self.float.morph.as_ref().is_some_and(|m| m.goal == Goal::Sink);
+            if allow && far && !self.float.pulling && !sinks {
                 self.float.pulling = true;
                 self.float.from_dock = false;
                 self.float.returning = false;

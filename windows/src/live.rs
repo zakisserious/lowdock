@@ -25,6 +25,8 @@ pub enum Sign {
     Download,
     Timer,
     Headphones,
+    /// Something to know about the dock
+    Hint,
     /// How full, and whether it is being charged
     Battery(u8, bool),
 }
