@@ -102,7 +102,7 @@ impl Spring {
     }
 
     /// Says whether it moved. `near` is what can't be seen
-    fn go(&mut self, to: f32, pull: f32, drag: f32, near: f32, time: f32) -> bool {
+    pub fn go(&mut self, to: f32, pull: f32, drag: f32, near: f32, time: f32) -> bool {
         if *self == Self::still(to) {
             return false;
         }

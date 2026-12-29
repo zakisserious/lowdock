@@ -58,6 +58,8 @@ pub struct Float {
     pub from_dock: bool,
     /// The pointer has it over the dock, where it would go back
     pub returning: bool,
+    /// How much smaller it is drawn, as it would go into the dock: 0 to 1
+    pub shrunk: f32,
     /// Where the pointer was on the body when it was taken hold of
     grab: (f32, f32),
     /// The pointer went down, on the screen, and whether this can be a drag
@@ -364,7 +366,7 @@ impl Dock {
     }
 
     /// Each frame: keeps the words, the place and the window, and draws only when something on it changed.
-    pub fn follow_float(&mut self, _step: f32) {
+    pub fn follow_float(&mut self, step: f32) {
         let now = Instant::now();
         if !self.config.floater.open && !self.float.pulling {
             if self.float.hwnd.is_some() {
@@ -421,6 +423,12 @@ impl Dock {
             }
         } else if self.float.moving {
             self.float.moving = false;
+            self.float.dirty = true;
+        }
+        let to = self.float.returning as u8 as f32;
+        if self.float.shrunk != to {
+            let v = self.float.shrunk;
+            self.float.shrunk = if !self.animates() || (to - v).abs() < 0.01 { to } else { v + (to - v) * (1.0 - (-18.0 * step).exp()) };
             self.float.dirty = true;
         }
         let show = words.is_some();
@@ -545,6 +553,14 @@ impl Dock {
         let ink = if over_close { on_badge } else { t.text.alpha(opacity) };
         cross(&mut c, close, 3.5 * s, 1.5 * s, ink);
         hits.push((close, Do::Dismiss));
+        if self.float.shrunk > 0.0 {
+            let k = 1.0 - 0.3 * self.float.shrunk;
+            let all = Rect::new(0.0, 0.0, win_w as f32, win_h as f32);
+            let (_, _, whole) = c.copy(&all);
+            c.wipe(&all);
+            let (w, h) = (all.w * k, all.h * k);
+            c.picture(&whole, Rect::new((all.w - w) / 2.0, (all.h - h) / 2.0, w, h), k);
+        }
         c.touchable(body);
         let used = c.used;
         sheet.used = used;

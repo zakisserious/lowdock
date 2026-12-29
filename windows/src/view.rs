@@ -378,8 +378,21 @@ impl Dock {
         }
 
         self.hits.clear();
+        let was = std::mem::take(&mut self.spots);
         for (i, item) in self.items.clone().iter().enumerate() {
             self.draw_item(c, i, item, &g, foot, hot, &t);
+        }
+        self.compare_icons(was);
+        if let Some((item, at, since)) = self.popping.take() {
+            let part = since.elapsed().as_secs_f32() / 0.22;
+            if part < 1.0 {
+                let left = 1.0 - part;
+                let size = at.w * (0.9 + 0.5 * (1.0 - left.powi(3)));
+                if let Some(p) = self.picture_of(&item) {
+                    c.picture(&p, Rect::new(at.x + (at.w - size) / 2.0, at.y + (at.h - size) / 2.0, size, size), 0.8 * left * left);
+                }
+                self.popping = Some((item, at, since));
+            }
         }
         self.draw_wings(c, &pill, &t);
         self.draw_pet(c, &pill);
@@ -401,7 +414,36 @@ impl Dock {
         if self.keys && !popup {
             self.draw_field(c, foot, &t);
         }
-        if popup {
+        let now = std::time::Instant::now();
+        let (what, along) = match &self.popup {
+            Popup::None => ("", 0.0),
+            Popup::Start(_) => ("start", 0.0),
+            Popup::Preview { along, .. } => ("preview", *along),
+            Popup::Menu { along, .. } => ("menu", *along),
+            Popup::Stack { along, .. } => ("stack", *along),
+            Popup::Group { along, .. } => ("group", *along),
+            Popup::Tool { along, .. } => ("tool", *along),
+            #[allow(unreachable_patterns)]
+            _ => ("other", 0.0),
+        };
+        self.coming.set(what, along, what == "preview", now);
+        if popup && self.animates() {
+            let at = self.coming.along(now);
+            // Windows draws the pictures in the previews itself, on top, so those only slide
+            let (k, far) = if what == "preview" { (1.0, 0.0) } else { self.coming.shown(now) };
+            if let Popup::Preview { along, .. } = &mut self.popup {
+                *along = at;
+            }
+            let before = (k < 1.0).then(|| c.copy(&Rect::new(0.0, 0.0, c.w as f32, c.h as f32)).2);
+            self.draw_popup(c, foot, &t);
+            if let Popup::Preview { along: a, .. } = &mut self.popup {
+                *a = along;
+            }
+            if let Some(before) = before {
+                let (x, y) = self.down();
+                crate::lively::come(c, &before, k, (x * far * s, y * far * s));
+            }
+        } else if popup {
             self.draw_popup(c, foot, &t);
         }
         self.kept.get_mut().retain(|k| k.used);
@@ -486,13 +528,18 @@ impl Dock {
             c.round(ring, 14.0 * s, t.text.alpha(0.16));
             c.outline(ring, 14.0 * s, 1.5 * s, t.accent.alpha(0.9));
         }
+        self.spots.push((item.clone(), at));
         let playing = self.playing();
         let base = ((icon * self.config.scale()).ceil() as usize).max(1);
         let lit = hot == Some(i);
         let open = matches!(self.popup, Popup::Start(_));
         match &item.kind {
             Kind::Start => {
-                let p = self.own.borrow_mut().start(&self.config.start_icon, base, t, lit, open);
+                let turn = self.turn.at;
+                let still = turn == open as u8 as f32;
+                let mut own = self.own.borrow_mut();
+                let p = if still { own.start(&self.config.start_icon, base, t, lit, open) } else { own.turning(&self.config.start_icon, base, t, lit, turn) };
+                drop(own);
                 c.picture(&p, at, 1.0);
             }
             Kind::Search => {

@@ -93,6 +93,19 @@ impl Cache {
         self.shape(Kind::Start("dock", lit, open), size, t)
     }
 
+    /// The Start button on its way between closed, 0, and open, 1. Not kept, as each is only there for a moment.
+    pub fn turning(&mut self, shape: &str, size: usize, t: &Theme, lit: bool, open: f32) -> Rc<Picture> {
+        let shape = shape.trim();
+        let known = SHAPES.into_iter().find(|s| *s == shape);
+        if known.is_none() && !shape.is_empty() && let Some(p) = self.image(shape) {
+            return p;
+        }
+        let size = size.max(1);
+        let mut p = Picture::new(size, size);
+        draw_start(&mut Canvas::new(size, size, &mut p.px, UNUSED), known.unwrap_or("dock"), size, t, lit, open);
+        Rc::new(p)
+    }
+
     pub fn search(&mut self, size: usize, t: &Theme, lit: bool) -> Rc<Picture> {
         self.shape(Kind::Search(lit), size, t)
     }
@@ -115,7 +128,7 @@ impl Cache {
         {
             let mut c = Canvas::new(size, size, &mut p.px, UNUSED);
             match kind {
-                Kind::Start(name, lit, open) => draw_start(&mut c, name, size, t, lit, open),
+                Kind::Start(name, lit, open) => draw_start(&mut c, name, size, t, lit, open as u8 as f32),
                 Kind::Search(lit) => draw_search(&mut c, size, t, lit),
                 Kind::Folder => draw_own(&mut c, size, t, Own::Folder),
                 Kind::Bin(full) => draw_own(&mut c, size, t, if full { Own::BinFull } else { Own::Bin }),
@@ -147,7 +160,12 @@ fn load(path: &str) -> Option<Picture> {
     desktop::decode(&fs::read(path).ok()?)
 }
 
-fn draw_start(c: &mut Canvas, name: &str, size: usize, t: &Theme, lit: bool, open: bool) {
+/// From how it is closed to how it is open. The spring that opens it swings a little past both.
+fn turned(closed: f32, opened: f32, open: f32) -> f32 {
+    closed + (opened - closed) * open
+}
+
+fn draw_start(c: &mut Canvas, name: &str, size: usize, t: &Theme, lit: bool, open: f32) {
     match name {
         "orb" => draw_orb(c, size, t, lit, open),
         "dots" => draw_dots(c, size, t, lit, open),
@@ -182,9 +200,9 @@ fn draw_search(c: &mut Canvas, size: usize, t: &Theme, lit: bool) {
     c.line(p1, p2, w * 0.135, tone(t, 0.8));
 }
 
-fn draw_dots(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
+fn draw_dots(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: f32) {
     let u = size as f32;
-    let gap = u * (if open { 0.13 } else if lit { 0.11 } else { 0.09 });
+    let gap = u * (turned(if lit { 0.11 } else { 0.09 }, 0.13, open));
     let d = u * 0.18;
     let total = 3.0 * d + 2.0 * gap;
     let from = (u - total) / 2.0;
@@ -196,7 +214,7 @@ fn draw_dots(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
     }
 }
 
-fn draw_dock(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
+fn draw_dock(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: f32) {
     let u = size as f32;
     let tw = u * 0.86;
     let ox = (u - tw) / 2.0;
@@ -206,10 +224,10 @@ fn draw_dock(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
     let m = (tw * 0.03).max(1.0);
     let inner = Rect::new(ox + m, ox + m, tw - 2.0 * m, tw - 2.0 * m);
     c.outline(inner, (rad - m).max(0.0), m.max(1.0), Colour(1.0, 1.0, 1.0, 0.28));
-    let iw = tw * (if open { 0.74 } else { 0.66 });
+    let iw = tw * (turned(0.66, 0.74, open));
     let ih = tw * 0.27;
     let ix = ox + (tw - iw) / 2.0;
-    let iy = ox + tw * (if open { 0.35 } else if lit { 0.5 } else { 0.56 });
+    let iy = ox + tw * (turned(if lit { 0.5 } else { 0.56 }, 0.35, open));
     c.round(Rect::new(ix, iy, iw, ih), ih * 0.42, ink(t));
     let each = tw * 0.13;
     let gap = each * 0.42;
@@ -221,7 +239,7 @@ fn draw_dock(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
     }
 }
 
-fn draw_orb(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
+fn draw_orb(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: f32) {
     let u = size as f32;
     let w = u * 0.84;
     let ox = (u - w) / 2.0;
@@ -244,19 +262,19 @@ fn draw_orb(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool) {
         Some(Colour(1.0, 1.0, 1.0, 0.5 * (1.0 - k) * a))
     });
 
-    let side = w * (if open { 0.56 } else if lit { 0.42 } else { 0.36 });
+    let side = w * (turned(if lit { 0.42 } else { 0.36 }, 0.56, open));
     let ring = Rect::new(ox + (w - side) / 2.0, ox + (w - side) / 2.0, side, side);
     c.outline(ring, side / 2.0, w * 0.09, ink(t));
 }
 
-fn draw_petals(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool, tiles: bool) {
+fn draw_petals(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: f32, tiles: bool) {
     let u = size as f32;
     let side = u * 0.76;
-    let gap = side * (if open { 0.03 } else if lit { 0.055 } else { 0.085 });
+    let gap = side * (turned(if lit { 0.055 } else { 0.085 }, 0.03, open));
     let petal = (side - gap) / 2.0;
     let origin = (u - side) / 2.0;
-    let angle = if open { (if tiles { 90.0f32 } else { 45.0 }).to_radians() } else { 0.0 };
-    let scale = if open { 0.94 } else { 1.0 };
+    let angle = (if tiles { 90.0f32 } else { 45.0 } * open).to_radians();
+    let scale = turned(1.0, 0.94, open);
     let (sin, cos) = (angle.sin(), angle.cos());
     let (gx, gy) = (u / 2.0, u / 2.0);
     let parts = [0.0, 0.45, 0.55, 1.0];
@@ -267,7 +285,7 @@ fn draw_petals(c: &mut Canvas, size: usize, t: &Theme, lit: bool, open: bool, ti
         let py = origin + (if low { petal + gap } else { 0.0 });
         let rect = Rect::new(px, py, petal, petal);
         let outer = petal * (if tiles { 0.3 } else { 0.56 });
-        let inner = petal * (if tiles { 0.23 } else if open { 0.5 } else { 0.2 });
+        let inner = petal * (if tiles { 0.23 } else { turned(0.2, 0.5, open) });
         let radii = match (east, low) {
             (false, false) => [outer, inner * 1.3, inner, inner * 1.3],
             (true, false) => [inner * 1.3, outer, inner * 1.3, inner],

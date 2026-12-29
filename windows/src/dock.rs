@@ -347,6 +347,12 @@ pub struct Dock {
     pub float: crate::float::Float,
     /// The icon that was clicked last, and when
     pub sprung: Option<(String, Instant)>,
+    pub coming: crate::lively::Rising,
+    /// The Start button: 0 closed, 1 open
+    pub turn: crate::live::Spring,
+    /// The icons as last drawn, and one that was taken away since: where it was, and since when
+    pub spots: Vec<(Item, Rect)>,
+    pub popping: Option<(Item, Rect, Instant)>,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -751,7 +757,7 @@ impl Dock {
         let seen = self.open || !self.effects.light && self.mirrors.iter().any(|m| m.shown);
         let on = self.config.dance && seen && !self.filled && (self.playing().is_some_and(|p| p.playing) || crate::wave::pretend());
         if on != self.music.is_some() {
-            if on && self.dance.amount <= 0.0 {
+            if on && (self.dance.amount <= 0.0 || self.dance.poked) {
                 self.dance = Default::default();
             }
             self.music = on.then(|| crate::wave::Wave::of(None));
@@ -771,7 +777,7 @@ impl Dock {
         let high = self.leap();
         if self.dance.moved(high) {
             self.dirty |= self.slide > 0.0;
-            if !self.effects.light {
+            if !self.effects.light && !self.dance.poked {
                 // The other screens every second time, as nobody looks closely there, and the last time
                 self.mirrors_turn = !self.mirrors_turn || self.dance.amount <= 0.0;
                 if self.mirrors_turn {
@@ -2033,7 +2039,13 @@ impl Dock {
         let sky_part = self.follow_sky(self.last_frame);
         let part = [pet_part, sky_part].into_iter().flatten().reduce(crate::canvas::both);
         self.follow_float(step);
-        self.dirty |= self.squash_now();
+        self.dirty |= self.squash_now() | self.coming.moving(Instant::now()) | self.popping.is_some();
+        let to = matches!(self.popup, Popup::Start(_)) as u8 as f32;
+        if self.animates() {
+            self.dirty |= self.turn.go(to, 260.0, 17.0, 0.004, step);
+        } else {
+            self.turn = crate::live::Spring::still(to);
+        }
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
         let (mag, slide) = (toward(self.mag, on as u8 as f32, 18.0), toward(self.slide, self.open as u8 as f32, 14.0));
@@ -2257,6 +2269,35 @@ impl Dock {
         self.launching = Some((path.into(), Instant::now()));
     }
 
+    /// The edge ripples from an icon
+    fn poke(&mut self, i: usize) {
+        let g = self.geometry();
+        let Some(at) = g.centres.get(i) else { return };
+        let (left, right) = self.wings();
+        self.dance.poke((at + self.pad() + left) / (g.width + self.pad() * 2.0 + left + right));
+    }
+
+    /// After drawing: pops the icon that is no longer there, and ripples where one came
+    pub fn compare_icons(&mut self, was: Vec<(Item, Rect)>) {
+        // Not while searching, or for one that is dragged out and not yet let go
+        if !self.animates() || !self.open || self.keys || !self.query.is_empty() || self.drag.is_some() || was.is_empty() {
+            return;
+        }
+        let real = |i: &Item| !matches!(i.kind, Kind::Divider);
+        let mut gone = was.iter().filter(|w| real(&w.0) && !self.spots.iter().any(|n| n.0.key() == w.0.key()));
+        let mut come = (0..self.items.len()).filter(|&i| real(&self.items[i]) && !was.iter().any(|w| w.0.key() == self.items[i].key()));
+        match (gone.next(), gone.next(), come.next(), come.next()) {
+            (Some(g), None, None, _) => self.popping = Some((g.0.clone(), g.1, Instant::now())),
+            (None, _, Some(i), None) => self.poke(i),
+            _ => {}
+        }
+    }
+
+    /// Whether the small movements are wanted
+    pub fn animates(&self) -> bool {
+        self.config.lively && !self.effects.light
+    }
+
     /// How flat the icon that was clicked is
     pub fn squash(&self, item: &Item) -> f32 {
         let Some((_, at)) = self.sprung.as_ref().filter(|s| s.0 == item.key()) else { return 0.0 };
@@ -2285,6 +2326,7 @@ impl Dock {
         let Some(item) = self.items.get(i).cloned() else { return };
         if self.config.lively && !self.effects.light && item.kind != Kind::Divider {
             self.sprung = Some((item.key(), Instant::now()));
+            self.poke(i);
         }
         if self.adding {
             self.add(&item);
@@ -4368,6 +4410,10 @@ pub fn run() -> Result<()> {
             usage: (None, "\u{2026}".into()),
             float: Default::default(),
             sprung: None,
+            coming: Default::default(),
+            turn: Default::default(),
+            spots: Vec::new(),
+            popping: None,
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),

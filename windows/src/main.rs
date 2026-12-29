@@ -23,6 +23,7 @@ mod effects;
 #[cfg(windows)]
 mod icons;
 mod links;
+mod lively;
 mod live;
 mod lyrics;
 #[cfg(windows)]

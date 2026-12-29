@@ -25,13 +25,15 @@ pub struct Dance {
     pub glow: f32,
     /// How much of it shows: it comes up and settles gently
     pub amount: f32,
+    /// Only a ripple from a click, without music
+    pub poked: bool,
     /// As last drawn: how high it was, and the glow
     drawn: ([f32; PLACES], f32),
 }
 
 impl Default for Dance {
     fn default() -> Self {
-        Self { levels: [0.0; PLACES], speeds: [0.0; PLACES], heard: [0.0; PARTS], low: [0.0; PARTS], high: [0.3; PARTS], bass: 0.0, since: 0.0, glow: 0.0, amount: 0.0, drawn: ([0.0; PLACES], 0.0) }
+        Self { levels: [0.0; PLACES], speeds: [0.0; PLACES], heard: [0.0; PARTS], low: [0.0; PARTS], high: [0.3; PARTS], bass: 0.0, since: 0.0, glow: 0.0, amount: 0.0, poked: false, drawn: ([0.0; PLACES], 0.0) }
     }
 }
 
@@ -56,6 +58,18 @@ impl Dance {
             }
         }
         self.bass += (deep - self.bass) * 0.25;
+    }
+
+    /// The edge is pushed in at a part of the way along, and ripples from there
+    pub fn poke(&mut self, part: f32) {
+        if self.amount <= 0.0 {
+            *self = Self { amount: 1.0, poked: true, ..Default::default() };
+        }
+        let at = part * (PLACES + 1) as f32 - 1.0;
+        for (i, v) in self.speeds.iter_mut().enumerate() {
+            let far = i as f32 - at;
+            *v += 13.0 * (-(far / 3.0).powi(2)).exp() - 30.0 * (-(far / 1.4).powi(2)).exp();
+        }
     }
 
     pub fn go(&mut self, time: f32) {
@@ -168,5 +182,19 @@ mod tests {
             d.go(1.0 / 60.0);
         }
         assert!(d.at(0.5).abs() < 0.02 && d.glow < 0.01, "{}", d.at(0.5));
+    }
+}
+
+#[cfg(test)]
+mod poking {
+    use super::*;
+
+    #[test]
+    fn a_click_ripples_where_it_was() {
+        let mut d = Dance::default();
+        d.poke(0.25);
+        assert!(d.poked && d.amount == 1.0);
+        d.go(0.02);
+        assert!(d.at(0.25) < -0.02 && d.at(0.9).abs() < 0.02);
     }
 }
