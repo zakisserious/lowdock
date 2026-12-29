@@ -8,7 +8,9 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 **Dancing to your music**
 
-![The dock's upper edge and its icons moving in waves with a song](assets/dancing.gif)
+![The dock's upper edge and its icons moving in waves with a song](https://raw.githubusercontent.com/zakisserious/lowdock/media/features/dancing.gif)
+
+[See every feature](#every-feature-moving), or the [whole film](https://github.com/zakisserious/lowdock/releases/download/v1.8.2/lowdock-all-features.mp4) (under 3 minutes, no sound).
 
 **On Hyprland**
 
@@ -40,6 +42,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 - **Sound you can see.** Small bars move on the app that is making noise. Mute just that app from its menu, or turn it down
   there. Scrolling on it with Ctrl held does the same.
 - **A dock that dances.** Switch it on in the settings, and its upper edge moves with the music. So do the icons, if you like.
+  Install `cava` for this: with it, low and high notes move apart. Without it the dock only knows how loud it is, and moves little.
 - **A pet.** A cat, dog, bunny, penguin, duck or slime walks along the dock, sits, naps, runs to your pointer and dances to
   your music. Click it, it likes that. Smooth or made of pixels.
 - **Weather on the glass.** Rain, snow or sunlight on the dock when it is like that outside, if you use the weather tool.
@@ -75,6 +78,56 @@ It stays out until a window is in its way, then hides until you rest the pointer
   fetched or changed until you choose it.
 
 ![The six pets, dancing](assets/pets.webp)
+
+## Every feature, moving
+
+Filmed on Hyprland with 1.8.2. The windows and files in it are made up, and so is the rain.
+
+<table>
+<tr>
+<td width="50%"><b>Icons that grow, with their names</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/icons.gif" alt="Icons that grow, with their names"></td>
+<td width="50%"><b>Live window previews</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/previews.gif" alt="Live window previews"></td>
+</tr>
+<tr>
+<td width="50%"><b>Hides for windows, and comes back at the edge</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/hides.gif" alt="Hides for windows, and comes back at the edge"></td>
+<td width="50%"><b>Type to search, convert, count and set a timer</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/search.gif" alt="Type to search, convert, count and set a timer"></td>
+</tr>
+<tr>
+<td width="50%"><b>The Start menu</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/start.gif" alt="The Start menu"></td>
+<td width="50%"><b>Right-click menus</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/menu.gif" alt="Right-click menus"></td>
+</tr>
+<tr>
+<td width="50%"><b>Drag to reorder, pull a divider to resize</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/move.gif" alt="Drag to reorder, pull a divider to resize"></td>
+<td width="50%"><b>Folders, and folders of apps</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/folders.gif" alt="Folders, and folders of apps"></td>
+</tr>
+<tr>
+<td width="50%"><b>Lyrics, and dancing to the music</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/lyrics.gif" alt="Lyrics, and dancing to the music"></td>
+<td width="50%"><b>A player you can pull off the dock</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/player.gif" alt="A player you can pull off the dock"></td>
+</tr>
+<tr>
+<td width="50%"><b>Says what plays, in the colors of its cover</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/song.gif" alt="Says what plays, in the colors of its cover"></td>
+<td width="50%"><b>Liquid glass</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/glass.gif" alt="Liquid glass"></td>
+</tr>
+<tr>
+<td width="50%"><b>Six pets</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/pets.gif" alt="Six pets"></td>
+<td width="50%"><b>The weather, with rain on the glass</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/weather.gif" alt="The weather, with rain on the glass"></td>
+</tr>
+<tr>
+<td width="50%"><b>And snow</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/snow.gif" alt="And snow"></td>
+<td width="50%"><b>What you copied, system stats and a shelf for files</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/tools.gif" alt="What you copied, system stats and a shelf for files"></td>
+</tr>
+<tr>
+<td width="50%"><b>A clock with a calendar</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/clock.gif" alt="A clock with a calendar"></td>
+<td width="50%"><b>Bottom, left or right</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/sides.gif" alt="Bottom, left or right"></td>
+</tr>
+<tr>
+<td width="50%"><b>All of it from the keyboard</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/keyboard.gif" alt="All of it from the keyboard"></td>
+<td width="50%"><b>Unread badges and download progress</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/badges.gif" alt="Unread badges and download progress"></td>
+</tr>
+<tr>
+<td colspan="2"><b>Everything in the settings</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/settings.gif" alt="Everything in the settings"></td>
+</tr>
+</table>
 
 ![The Start menu on Hyprland, finding an app in it, then working out 10 km in miles by typing over the dock](assets/hyprland-start.gif)
 ![What's playing, and which app is making sound](assets/playing.png)

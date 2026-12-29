@@ -10,7 +10,7 @@ Image {
 
     width: size
     height: size
-    asynchronous: true
+    // Not asynchronous: KDE's icon loader crashes when two threads use it at once
     sourceSize: Qt.size(dots, dots)
     source: !app ? "" : app[0] === "!" ? Quickshell.iconPath(menu.finder.actionIcon(app), "preferences-system") : menu.shell.iconOf(app)
     fillMode: Image.PreserveAspectFit

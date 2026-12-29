@@ -2497,7 +2497,7 @@ component StackItem: Rectangle {
         y: 8
         width: 56
         height: 56
-        asynchronous: true
+        asynchronous: item.picture // not for icons: see StartIcon
         sourceSize: Qt.size(112, 112)
         source: item.picture ? root.fileUrl(item.filePath) : Quickshell.iconPath(item.fileIsDir ? "folder" : root.fileIcon(item.fileName), "text-x-generic")
         fillMode: Image.PreserveAspectFit
