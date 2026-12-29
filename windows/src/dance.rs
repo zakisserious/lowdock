@@ -38,14 +38,21 @@ impl Default for Dance {
 }
 
 impl Dance {
-    /// Called about 60 times a second
-    pub fn hear(&mut self, bars: &[f32; BARS]) {
+    #[cfg(test)]
+    pub fn on() -> Self {
+        Self { amount: 1.0, ..Default::default() }
+    }
+
+    /// `time` is since the last, in seconds, so that it is the same at 30 times a second as at 60
+    pub fn hear(&mut self, bars: &[f32; BARS], time: f32) {
+        let frames = time * 60.0;
+        let part = |of_one: f32| 1.0 - (1.0 - of_one).powf(frames);
         for i in 0..PARTS {
             let each = BARS / PARTS;
             let now = bars[i * each..(i + 1) * each].iter().sum::<f32>() / each as f32;
             let (low, high) = (&mut self.low[i], &mut self.high[i]);
-            *low += (now - *low) * if now < *low { 0.15 } else { 0.004 };
-            *high += (now - *high) * if now > *high { 0.3 } else { 0.004 };
+            *low += (now - *low) * part(if now < *low { 0.15 } else { 0.004 });
+            *high += (now - *high) * part(if now > *high { 0.3 } else { 0.004 });
             self.heard[i] = ((now - *low) / (*high - *low).max(0.2)).clamp(0.0, 1.0).powf(1.2);
         }
         // A beat is when the low notes jump
@@ -57,7 +64,7 @@ impl Dance {
                 *v += 15.0 * (-((i as f32 - MIDDLE) / 1.6).powi(2)).exp();
             }
         }
-        self.bass += (deep - self.bass) * 0.25;
+        self.bass += (deep - self.bass) * part(0.25);
     }
 
     /// The edge is pushed in at a part of the way along, and ripples from there
@@ -123,7 +130,7 @@ mod tests {
     fn after(seconds: f32, sound: impl Fn(f32) -> [f32; BARS]) -> Dance {
         let mut d = Dance { amount: 1.0, ..Default::default() };
         for i in 0..(seconds * 60.0) as usize {
-            d.hear(&sound(i as f32 / 60.0));
+            d.hear(&sound(i as f32 / 60.0), 1.0 / 60.0);
             d.go(1.0 / 60.0);
         }
         d
@@ -168,7 +175,7 @@ mod tests {
     fn it_stays_in_bounds_however_wild_and_slow() {
         let mut d = Dance { amount: 1.0, ..Default::default() };
         for i in 0..2000 {
-            d.hear(&std::array::from_fn(|k| ((i * 7 + k * 13) % 11 / 10) as f32));
+            d.hear(&std::array::from_fn(|k| ((i * 7 + k * 13) % 11 / 10) as f32), 1.0 / 60.0);
             d.go(if i % 5 == 0 { 0.1 } else { 0.016 });
             assert!((0..=50).all(|k| (-0.13..=MOST + 0.01).contains(&d.at(k as f32 / 50.0))));
         }
@@ -178,7 +185,7 @@ mod tests {
     fn it_settles_when_it_gets_quiet() {
         let mut d = after(4.1, drum);
         for _ in 0..180 {
-            d.hear(&[0.0; BARS]);
+            d.hear(&[0.0; BARS], 1.0 / 60.0);
             d.go(1.0 / 60.0);
         }
         assert!(d.at(0.5).abs() < 0.02 && d.glow < 0.01, "{}", d.at(0.5));

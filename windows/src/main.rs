@@ -31,6 +31,8 @@ mod marks;
 #[cfg(windows)]
 mod media;
 mod mirror;
+#[cfg(any(windows, test))]
+mod morph;
 #[cfg(windows)]
 mod pictures;
 #[cfg(windows)]

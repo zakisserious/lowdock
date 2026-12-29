@@ -243,7 +243,7 @@ impl Dock {
         (self.bars_at, self.sheet) = (Some(at), Some(sheet));
     }
 
-    fn paint_bars(&self, c: &mut Canvas, r: &Rect, bars: &[f32; crate::wave::BARS], ink: Colour) {
+    pub fn paint_bars(&self, c: &mut Canvas, r: &Rect, bars: &[f32; crate::wave::BARS], ink: Colour) {
         let n = bars.len() as f32;
         let each = r.w / n;
         let wide = (each * 0.62).max(1.5);
@@ -265,7 +265,11 @@ impl Dock {
         if can && self.over(&b) {
             c.round(b, 9.0 * s, t.text.alpha(0.14));
         }
-        let ink = t.text.alpha(if can { 1.0 } else { 0.35 });
+        self.mark(c, b, k, playing, t.text.alpha(if can { 1.0 } else { 0.35 }));
+    }
+
+    fn mark(&self, c: &mut Canvas, b: Rect, k: usize, playing: bool, ink: Colour) {
+        let s = self.scale;
         let (mx, my) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
         match k {
             0 => {
@@ -369,6 +373,7 @@ impl Dock {
             if let Some(d) = drop {
                 self.pour(c, r, d, &t, solid, wave);
             }
+            self.pour_float(c, r, &t, solid, wave);
         }
         if !self.effects.light {
             c.lamp(r, 22.0 * s, lamp, self.mag, t.accent, self.sideways(), s);
@@ -397,6 +402,7 @@ impl Dock {
         self.draw_wings(c, &pill, &t);
         self.draw_pet(c, &pill);
         self.draw_drop(c, &t);
+        self.draw_float_here(c, &t);
 
         let popup = !matches!(self.popup, Popup::None);
         if !popup
@@ -475,6 +481,9 @@ impl Dock {
             line: t.text.alpha(0.13),
             wave,
             scale: s,
+            neck: &[],
+            into: None,
+            lit: None,
         };
         c.pour(&p);
         if rests {
@@ -575,18 +584,23 @@ impl Dock {
             Kind::Tool(tool) => self.tool_icon(c, at, *tool, &t),
             Kind::Media => {
                 let r = at.grown(-size * 0.06);
+                // While the drop has it, there is only a place for it here
+                let here = self.cover_here();
+                if here < 1.0 {
+                    c.round(r, r.w * 0.22, t.text.alpha(0.07 * (1.0 - here)));
+                }
                 match playing.as_ref().and_then(|p| p.art.clone()) {
-                    Some(p) => c.framed(&p, r, r.w * 0.22, if playing.as_ref().is_some_and(|p| p.playing) { 1.0 } else { 0.6 }),
+                    Some(p) => c.framed(&p, r, r.w * 0.22, here * if playing.as_ref().is_some_and(|p| p.playing) { 1.0 } else { 0.6 }),
                     None => {
-                        c.round(r, r.w * 0.22, t.raised);
+                        c.round(r, r.w * 0.22, t.raised.alpha(here));
                         let ink = self.words.get("\u{266a}", icon * 0.6, 400);
-                        c.ink(&ink, at.x + (size - ink.w as f32) / 2.0, at.y + (size - ink.h as f32) / 2.0, t.muted);
+                        c.ink(&ink, at.x + (size - ink.w as f32) / 2.0, at.y + (size - ink.h as f32) / 2.0, t.muted.alpha(here));
                     }
                 }
                 if let Some(p) = playing.filter(|p| p.length > 0.0) {
                     let r = Rect::new(at.x + size * 0.08, at.y + size - 7.0 * s, size * 0.84, 6.0 * s);
-                    c.round(r, 3.0 * s, t.surface.alpha(0.85));
-                    c.round(Rect::new(r.x + s, r.y + s, ((r.w - 2.0 * s) * p.now() / p.length).max(4.0 * s), 4.0 * s), 2.0 * s, t.accent);
+                    c.round(r, 3.0 * s, t.surface.alpha(0.85 * here));
+                    c.round(Rect::new(r.x + s, r.y + s, ((r.w - 2.0 * s) * p.now() / p.length).max(4.0 * s), 4.0 * s), 2.0 * s, t.accent.alpha(here));
                 }
             }
             Kind::Group(_) => {
@@ -1358,7 +1372,8 @@ impl Dock {
             self.say(c, line(Some(next)), r.x + 14.0 * s, r.y + 63.0 * s, 12.0, 400, t.muted, most, Side::Left);
             c.round(Rect::new(r.x + 14.0 * s, r.y + 82.0 * s, r.w - 28.0 * s, s.max(1.0)), 0.0, t.text.alpha(0.08));
         }
-        self.draw_player(c, r.x + 6.0 * s, r.y + 6.0 * s + more, t, hits, 0.0, true);
+        self.card_at = (r.x + 6.0 * s, r.y + 6.0 * s + more);
+        self.draw_player(c, self.card_at.0, self.card_at.1, t, hits, 0.0, true);
         if let Some(program) = program {
             let row = Rect::new(r.x + 8.0 * s, r.y + r.h - 36.0 * s, r.w - 16.0 * s, 28.0 * s);
             self.volume_row(c, row, &program, t, hits);
@@ -1392,20 +1407,31 @@ impl Dock {
         let s = self.scale;
         let Some(p) = self.playing() else { return };
         let art = Rect::new(x + 8.0 * s, y + 8.0 * s, 88.0 * s, 88.0 * s);
+        c.shadow(art, 12.0 * s, 9.0 * s);
         match &p.art {
-            Some(a) => c.framed(a, art, 10.0 * s, 1.0),
+            Some(a) => c.framed(a, art, 12.0 * s, 1.0),
             None => {
-                c.round(art, 10.0 * s, t.surface);
+                c.round(art, 12.0 * s, t.surface);
                 self.say(c, "\u{266a}", art.x + art.w / 2.0, art.y + art.h / 2.0, 34.0, 400, t.muted, art.w, Side::Middle);
             }
         }
         hits.push((art, Do::Player));
         let (tx, most) = (x + 108.0 * s, (212.0 - beside) * s);
+        // To be read on any colour
+        let quiet = t.text.alpha(0.66);
         self.say(c, &p.title, tx, y + 18.0 * s, 14.0, 600, t.text, most, Side::Left);
-        self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, t.muted, 212.0 * s, Side::Left);
+        self.say(c, &p.artist, tx, y + 36.0 * s, 12.0, 400, quiet, 212.0 * s, Side::Left);
         for (k, what) in [Do::Previous, Do::Toggle, Do::Next].into_iter().enumerate() {
             let b = Rect::new(x + (100.0 + k as f32 * 36.0) * s, y + 46.0 * s, 34.0 * s, 28.0 * s);
-            self.control(c, b, k, p.playing, p.can[k], t);
+            if k == 1 && p.can[k] {
+                // The one that is used most
+                let r = if self.over(&b) { 15.5 } else { 14.0 } * s;
+                c.round(Rect::new(b.x + b.w / 2.0 - r, b.y + b.h / 2.0 - r, r * 2.0, r * 2.0), r, t.accent);
+                let on = if t.accent.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
+                self.mark(c, b, k, p.playing, on);
+            } else {
+                self.control(c, b, k, p.playing, p.can[k], t);
+            }
             if p.can[k] {
                 hits.push((b, what));
             }
@@ -1415,13 +1441,19 @@ impl Dock {
         }
         if p.length > 0.0 {
             let bar = Rect::new(tx, y + 79.0 * s, 210.0 * s, 4.0 * s);
+            // While it is dragged, where it would go to
+            let done = self.seeking.map_or((p.now() / p.length).clamp(0.0, 1.0), |k| k.1);
             c.round(bar, 2.0 * s, t.text.alpha(0.2));
-            c.round(Rect::new(bar.x, bar.y, bar.w * (p.now() / p.length).clamp(0.0, 1.0), bar.h), 2.0 * s, t.accent);
+            c.round(Rect::new(bar.x, bar.y, bar.w * done, bar.h), 2.0 * s, t.accent);
+            if p.can[3] && (self.seeking.is_some() || self.over(&bar.grown(8.0 * s))) {
+                let r = 5.0 * s;
+                c.round(Rect::new(bar.x + bar.w * done - r, bar.y + bar.h / 2.0 - r, r * 2.0, r * 2.0), r, t.text);
+            }
             let time = |v: f32| format!("{}:{:02}", v as u32 / 60, v as u32 % 60);
-            self.say(c, &time(p.now()), bar.x, bar.y + 13.0 * s, 10.0, 400, t.muted, 60.0 * s, Side::Left);
+            self.say(c, &time(if self.seeking.is_some() { p.length * done } else { p.now() }), bar.x, bar.y + 13.0 * s, 10.0, 400, quiet, 60.0 * s, Side::Left);
             let end = time(p.length);
             let ink = self.words.get(&end, 10.0 * s, 400);
-            c.ink(&ink, bar.x + bar.w - ink.w as f32, bar.y + 13.0 * s - ink.h as f32 / 2.0, t.muted);
+            c.ink(&ink, bar.x + bar.w - ink.w as f32, bar.y + 13.0 * s - ink.h as f32 / 2.0, quiet);
             if p.can[3] {
                 hits.push((bar.grown(8.0 * s), Do::Seek));
             }

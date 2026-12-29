@@ -16,7 +16,7 @@ pub struct Told {
     pub blob: Blob,
     /// Where it is in the window, as last drawn
     pub rect: Option<Rect>,
-    hits: Hits,
+    pub hits: Hits,
     pub over: bool,
     /// It isn't where it should be yet
     pub moving: bool,
@@ -99,6 +99,8 @@ impl Told {
     pub fn took_player(&mut self) {
         self.live.open = false;
         self.press = None;
+        self.blob = Blob::default();
+        self.rect = None;
     }
 
     /// What on it changes by itself, as in Dock::marks
@@ -215,7 +217,7 @@ impl Dock {
         if let Some((loud, muted)) = scrolled {
             self.tell(Notice::Volume(loud, muted), 1500);
         }
-        let free = self.open && !self.popup_open() && !self.keys && !self.files_over && self.drag.is_none() && self.resize.is_none() && self.panel.is_none() && !self.float.pulling;
+        let free = self.open && !self.popup_open() && !self.keys && !self.files_over && self.drag.is_none() && self.resize.is_none() && self.panel.is_none() && !self.float.pulling && self.float.morph.is_none();
         if (self.told.live.open || self.told.live.notice == Some(Notice::Song)) && self.playing().is_none() {
             self.told.live.open = false;
             if self.told.live.notice == Some(Notice::Song) {

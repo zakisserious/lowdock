@@ -95,10 +95,13 @@ place and starts again with your settings. It does so only when you click, and s
 
 ### The floating player
 
-Drag the player that comes out of the dock, or its cover, away from the dock and it becomes a small window of its own,
-drawn with the same glass, that stays on top where you leave it. Drop it back on the dock or click its cross to put it
-away. Where it was is kept in `%APPDATA%\lowdock\dock.json` under `floater` (`open`, `x` and `y`), so it comes back there
-after a restart. With **Show lyrics** on, the line that is sung shows below the controls, lit word by word.
+Point at the song on the dock and drag the player that comes up away from it, or drag the cover itself, and it becomes a
+small window of its own that stays on top where you leave it, lit like the dock and with the colours of the cover. The cover
+comes out of the dock as a drop, on a neck that thins and snaps, and then opens into the player. Near the dock it closes into
+a drop again, which the dock swallows. **Pop Out Player** in the song's
+menu does the same. Drop it back on the dock or click its cross to put it away. Where it was is kept in
+`%APPDATA%\lowdock\dock.json` under `floater` (`open`, `x` and `y`), so it comes back there after a restart. With
+**Show lyrics** on, the line that is sung shows below the controls, lit word by word.
 
 ### Lyrics
 

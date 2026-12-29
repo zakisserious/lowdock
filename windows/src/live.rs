@@ -93,7 +93,7 @@ impl Live {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Spring {
     pub at: f32,
-    speed: f32,
+    pub speed: f32,
 }
 
 impl Spring {

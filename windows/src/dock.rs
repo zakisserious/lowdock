@@ -175,6 +175,7 @@ impl Row {
             Act::Media(1) => if self.text == "Pause" { '\u{e769}' } else { '\u{e768}' },
             Act::Media(_) => '\u{e893}',
             Act::Player => '\u{e8d6}',
+            Act::PopOut(out) => if *out { '\u{e73f}' } else { '\u{e8a7}' },
             Act::Copy(_) => '\u{e8c8}',
             Act::MoveMenu(_) => '\u{e7c2}',
             Act::Minute => '\u{e916}',
@@ -238,6 +239,8 @@ enum Act {
     Search,
     Media(u8),
     Player,
+    /// Off the dock, or back onto it if it is out already
+    PopOut(bool),
     Activate(usize),
     Copy(String),
     MoveMenu(Vec<Window>),
@@ -436,6 +439,14 @@ pub struct Dock {
     shelf_press: Option<(usize, f32, f32)>,
     /// An app's volume slider being dragged: which program, its track, and the last value sent
     volume_drag: Option<(String, Rect, f32)>,
+    /// Where the player beside the dock was pressed, which may become pulling it off
+    player_press: Option<(f32, f32)>,
+    /// How far the song is dragged to: the place of its line, and 0 to 1
+    pub seeking: Option<(Rect, f32)>,
+    /// Where the card of that player was drawn
+    pub card_at: (f32, f32),
+    /// The whole of what that was on, in the window, for as long as it is pulled
+    pub float_from: Option<Rect>,
     handled: bool,
     pub drag: Option<String>,
     /// The app or folder that the dragged one would join
@@ -628,7 +639,7 @@ impl Dock {
     }
 
     pub fn hot(&self) -> Option<usize> {
-        if !self.engaged() || self.drag.is_some() {
+        if !self.engaged() || self.drag.is_some() || self.float.pulling {
             return None;
         }
         self.slot_at(self.cursor).filter(|i| self.items[*i].kind != Kind::Divider)
@@ -771,7 +782,7 @@ impl Dock {
             self.dance.amount = to;
         }
         let now = self.music.as_ref().map_or([0.0; crate::wave::BARS], |w| *w.now.lock().unwrap());
-        self.dance.hear(&now);
+        self.dance.hear(&now, step.max(0.001));
         self.dance.go(step.max(0.001));
         // Also the last time, to draw it flat
         let high = self.leap();
@@ -1401,6 +1412,7 @@ impl Dock {
             self.popup_rect = None;
             self.shelf_press = None;
             self.volume_drag = None;
+            self.player_press = None;
             self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
@@ -1603,7 +1615,7 @@ impl Dock {
         if self.open && !covered {
             self.stay_on_top();
         }
-        let using = self.hovering || self.told.over || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering || self.volume_drag.is_some();
+        let using = self.hovering || self.told.over || self.over_popup || self.files_over || self.keys || self.drag.is_some() || self.resize.is_some() || self.at_edge.is_some() || self.panel.is_some() || self.status.hovering || self.volume_drag.is_some() || self.holds_player();
         // The dock opened this one, so the pointer needn't be near
         let using = using || !covered && self.asking_login();
         let peeking = self.peek.is_some_and(|p| p.elapsed() < Duration::from_millis(2600));
@@ -1728,6 +1740,20 @@ impl Dock {
                 self.dirty = true;
             }
         }
+        // Not when that is on the player in its own window, which has its own places
+        if !self.float.pressed() {
+            self.seek_along(self.pointer.0);
+        }
+        if let Some((px, py)) = self.player_press
+            && (self.pointer.0 - px).hypot(self.pointer.1 - py) > 16.0 * self.scale
+        {
+            // The hold is where the card was, not where the pointer has got to
+            let grab = crate::float::on_body((px - self.card_at.0, py - self.card_at.1), self.scale);
+            self.float_from = self.popup_rect;
+            self.close_popup();
+            self.pull_float(p, grab);
+            self.float_from = None;
+        }
         if let Some((i, px, py)) = self.shelf_press {
             if (self.pointer.0 - px).hypot(self.pointer.1 - py) > 10.0 * self.scale {
                 self.shelf_press = None;
@@ -1758,7 +1784,10 @@ impl Dock {
             self.drag_float_to(p);
         }
 
-        self.reach_edge(p);
+        // Not to another screen with the player in hand, as the button is held on this one
+        if !self.float.pulling {
+            self.reach_edge(p);
+        }
         self.start_moved(moved);
         let mut area = self.stretched();
         if self.hovering {
@@ -1767,9 +1796,10 @@ impl Dock {
         }
         area.h += self.margin(); // down to the edge
         let mine = self.hovering || self.at_edge.is_some() || self.files_over || unsafe { WindowFromPoint(p) } == self.hwnd;
-        let over_popup = self.open && self.popup_rect.is_some_and(|r| r.grown(2.0).holds(self.pointer.0, self.pointer.1));
+        let held = self.player_press.is_some() || self.seeking.is_some();
+        let over_popup = self.open && self.popup_rect.is_some_and(|r| held && self.over_popup || r.grown(2.0).holds(self.pointer.0, self.pointer.1));
         let holding = self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some();
-        let over_drop = self.open && !over_popup && !holding && self.told.holds(self.pointer);
+        let over_drop = self.open && !over_popup && !holding && (held && self.told.over || self.told.holds(self.pointer));
         if over_drop != self.told.over || over_drop && self.told.on(was) != self.told.on(self.pointer) {
             self.told.over = over_drop;
             self.dirty = true;
@@ -1811,7 +1841,15 @@ impl Dock {
         } else if let Some((i, px, py, at)) = self.press {
             let far = (self.pointer.0 - px).hypot(self.pointer.1 - py) > 10.0 * self.scale;
             let item = i.and_then(|i| self.items.get(i)).cloned();
-            if far && self.drag.is_none() && !still {
+            if far && !still && item.as_ref().is_some_and(|i| i.kind == Kind::Media) && self.query.is_empty() {
+                // The cover on the dock comes off as the whole player
+                if (self.pointer.0 - px).hypot(self.pointer.1 - py) > 16.0 * self.scale {
+                    self.press = None;
+                    self.handled = false;
+                    self.close_popup();
+                    self.pull_float(p, crate::float::on_body((crate::float::COVER * self.scale, crate::float::COVER * self.scale), self.scale));
+                }
+            } else if far && self.drag.is_none() && !still {
                 if let Some(item) = item.filter(|i| i.kind == Kind::App && self.query.is_empty()) {
                     self.close_popup();
                     self.drag = Some(item.app.path.clone());
@@ -1936,8 +1974,41 @@ impl Dock {
 
     // ---- Previews ----
 
+    /// Whether a button is held on the player, or it is being pulled off the dock
+    pub fn holds_player(&self) -> bool {
+        self.player_press.is_some() || self.seeking.is_some() || self.float.pulling || self.float.morph.is_some()
+    }
+
+    /// The line of the song at the pointer is taken hold of, if it is that
+    pub fn start_seeking(&mut self, hit: Option<(Rect, Do)>, x: f32) -> bool {
+        let Some((r, Do::Seek)) = hit else { return false };
+        self.seeking = Some((r.grown(-8.0 * self.scale), -1.0));
+        self.seek_along(x);
+        true
+    }
+
+    pub fn seek_along(&mut self, x: f32) {
+        if let Some((bar, at)) = &mut self.seeking {
+            let new = ((x - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0);
+            if new != *at {
+                *at = new;
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Lets go of it, and says whether it was held
+    pub fn stop_seeking(&mut self) -> bool {
+        let Some((_, at)) = self.seeking.take() else { return false };
+        if let Some(p) = self.playing() {
+            self.media.ask(media::Ask::Seek(p.length * at));
+        }
+        self.dirty = true;
+        true
+    }
+
     fn follow_previews(&mut self) {
-        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.volume_drag.is_some() || !self.open {
+        if matches!(self.popup, Popup::Menu { .. } | Popup::Stack { .. } | Popup::Start(_) | Popup::Group { .. } | Popup::Tool { .. }) || self.keys || self.files_over || self.press.is_some() || self.drag.is_some() || self.resize.is_some() || self.volume_drag.is_some() || self.holds_player() || !self.open {
             self.preview_since = None;
             if self.drag.is_some() || self.files_over {
                 self.close_popup();
@@ -2073,7 +2144,7 @@ impl Dock {
                     self.dirty = true;
                 }
             }
-            let bigger = !self.behind_all && (self.popup_open() || self.keys || self.told.blob.out() && !self.told.deep);
+            let bigger = !self.behind_all && (self.popup_open() || self.keys || (self.told.blob.out() || self.float.morph.is_some()) && !self.told.deep);
             if self.settling.is_some_and(|t| t.elapsed() > Duration::from_millis(450)) {
                 // Windows are where they belong before they look it, as they get there bit by bit
                 self.settling = None;
@@ -2125,12 +2196,15 @@ impl Dock {
             }
             self.draw_status();
         }
+        self.empty_float();
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving;
+        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving || self.float.morph.is_some() || self.wave.as_ref().is_some_and(|w| w.0 == "&float");
         // Nothing to follow closely while it only sits there
-        let next = if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
+        let next = if self.float.morph.is_some() {
+            15 // for as long as it takes, also lightly
+        } else if !still || busy || self.music.is_some() || self.dance.amount > 0.0 || self.dirty || self.panel.is_some() {
             self.effects.between(still && !busy && self.panel.is_none())
         } else if self.asleep {
             // Often enough to hold the pointer at the edge for the dock
@@ -2152,7 +2226,7 @@ impl Dock {
     fn strip(&self) -> Rect {
         let r = self.resting();
         // Clear of where it dances, or it would see itself
-        let over = 26.0 * self.scale + if self.config.dance { self.leap() * crate::dance::MOST } else { 0.0 } + if self.told.blob.out() { (if self.sideways() { 400.0 } else { 170.0 }) * self.scale } else { 0.0 };
+        let over = 26.0 * self.scale + if self.config.dance { self.leap() * crate::dance::MOST } else { 0.0 } + if self.float.morph.is_some() { 420.0 * self.scale } else if self.told.blob.out() { (if self.sideways() { 400.0 } else { 170.0 }) * self.scale } else { 0.0 };
         let r = self.to_window(Rect::new(r.x, r.y - over, r.w, 2.0));
         Rect::new((r.x + self.at.x as f32).floor(), (r.y + self.at.y as f32).floor(), r.w.max(2.0).floor(), r.h.max(2.0).floor())
     }
@@ -2197,11 +2271,12 @@ impl Dock {
         let all = self.popup_open() || self.keys;
         // The strip the dock and names are in, or all of it for popups
         // And as far as the drop comes out
-        let out = self.told.blob.out();
+        let pulled = self.float.morph.is_some();
+        let out = self.told.blob.out() || pulled;
         let r = if all {
             Rect::new(0.0, 0.0, w, h)
         } else {
-            let deep = (self.pill_height() + self.margin() + self.icon() * (self.config.scale() - 1.0) + 60.0 * self.scale + if self.sideways() { 260.0 * self.scale } else { 0.0 } + if out { 170.0 * self.scale } else { 0.0 }).min(self.depth());
+            let deep = (self.pill_height() + self.margin() + self.icon() * (self.config.scale() - 1.0) + 60.0 * self.scale + if self.sideways() { 260.0 * self.scale } else { 0.0 } + if pulled { 320.0 * self.scale } else if out { 170.0 * self.scale } else { 0.0 }).min(self.depth());
             let r = self.to_window(Rect::new(0.0, self.depth() - deep, self.length(), deep));
             Rect::new(r.x.floor(), r.y.floor(), r.w.floor(), r.h.floor())
         };
@@ -2718,7 +2793,7 @@ impl Dock {
                     m.push(gap());
                     m.push(Row { volume: Some(program), ..row("Volume", Act::Nothing) });
                 }
-                m.extend([gap(), row("Go to Player", Act::Player), row("Remove from Dock", Act::Flip(|c| &mut c.media))]);
+                m.extend([gap(), row("Go to Player", Act::Player), row(if self.config.floater.open { "Put Player Back" } else { "Pop Out Player" }, Act::PopOut(self.config.floater.open)), row("Remove from Dock", Act::Flip(|c| &mut c.media))]);
                 m
             }
             Kind::Countdown => vec![row("Stop the Timer", Act::Activate(i.unwrap_or(0))), row("One More Minute", Act::Minute)],
@@ -2943,6 +3018,7 @@ impl Dock {
             Act::Search => self.start_keys(),
             Act::Media(k) => self.media.ask([media::Ask::Previous, media::Ask::Toggle, media::Ask::Next].into_iter().nth(k as usize).unwrap_or(media::Ask::Toggle)),
             Act::Player => self.go_to_player(),
+            Act::PopOut(_) => self.toggle_float(),
             Act::Minute => {
                 if let Some(c) = &mut self.countdown {
                     let left = c.left() as u32 + 60;
@@ -3101,17 +3177,29 @@ impl Dock {
             Popup::Preview { key, .. } if self.config.visualizer && self.bars_at.is_some() => key.clone(),
             // Or the player on the drop
             _ if self.config.visualizer && self.bars_at.is_some() && self.told.has_player() => "&media".into(),
+            // Or the one in its own window, but not under a game
+            _ if self.config.visualizer && self.float.bars_at.is_some() && !self.float.in_dock && !self.filled => "&float".into(),
             _ => {
                 self.wave = None;
                 self.bars = Default::default();
                 return;
             }
         };
+        if key == "&float" && self.music.is_some() {
+            // It is listened to already, for the dance
+            self.wave = None;
+            let now = self.music.as_ref().map(|w| *w.now.lock().unwrap());
+            if let Some(now) = now.filter(|n| *n != self.bars) {
+                self.bars = now;
+                self.move_float_bars();
+            }
+            return;
+        }
         if self.wave.as_ref().is_none_or(|w| w.0 != key) {
-            let w = if key == "&media" {
-                self.playing().and_then(|p| self.windows.iter().find(|w| media::plays(&p.app.to_lowercase(), &w.program)))
-            } else {
+            let w = if key != "&media" && key != "&float" {
                 self.items.iter().find(|i| i.key() == key).and_then(|i| i.windows.first())
+            } else {
+                self.playing().and_then(|p| self.windows.iter().find(|w| media::plays(&p.app.to_lowercase(), &w.program)))
             };
             let pid = w.and_then(|w| {
                 let mut pid = 0;
@@ -3128,6 +3216,9 @@ impl Dock {
         }
         self.bars = now;
         self.move_bars();
+        if !self.filled {
+            self.move_float_bars();
+        }
     }
 
     fn go_to_player(&mut self) {
@@ -3795,7 +3886,8 @@ impl Dock {
         self.handled = false;
         self.shelf_press = None;
         if self.told.over {
-            if self.told.blob.kind == crate::live::Kind::Player {
+            let hit = self.told.on(self.pointer).map(|i| self.told.hits[i].clone());
+            if !self.start_seeking(hit, self.pointer.0) && self.told.blob.kind == crate::live::Kind::Player {
                 self.told.press = Some(self.pointer);
             }
             return;
@@ -3817,6 +3909,11 @@ impl Dock {
                     && self.tools.shelf.kind(i) != crate::shelf::Kind::Gone
                 {
                     self.shelf_press = Some((i, self.pointer.0, self.pointer.1));
+                } else if matches!(&self.popup, Popup::Preview { key, .. } if key == "&media") {
+                    let hit = self.hits.iter().rev().find(|h| h.0.holds(x, y)).cloned();
+                    if !self.start_seeking(hit, x) {
+                        self.player_press = Some((x, y));
+                    }
                 }
             }
             return;
@@ -3826,7 +3923,8 @@ impl Dock {
             return;
         }
         let at = self.laid(self.pointer);
-        let on = self.slot_at(at.0 - self.row_left());
+        // The shadow of what is above the dock is no part of it
+        let on = self.slot_at(at.0 - self.row_left()).filter(|_| self.hovering);
         if on.is_some_and(|i| self.items[i].kind == Kind::Divider) {
             self.resize = Some((at.1, self.config.icon_size));
         } else {
@@ -3842,6 +3940,11 @@ impl Dock {
             return;
         }
         self.told.press = None;
+        self.player_press = None;
+        if self.stop_seeking() {
+            self.handled = false;
+            return;
+        }
         if self.resize.take().is_some() {
             self.icons.clear();
             self.place(None);
@@ -4048,6 +4151,10 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             // It may have come here faster than the dock looks where it is
             with(Dock::follow_pointer);
             with(Dock::pressed);
+        }
+        WM_MOUSEMOVE => {
+            // Pulled off the dock it keeps up with the pointer, and not with the next drawing
+            with(Dock::pull_along);
         }
         WM_LBUTTONUP => {
             let _ = unsafe { ReleaseCapture() };
@@ -4483,6 +4590,10 @@ pub fn run() -> Result<()> {
             press: None,
             shelf_press: None,
             volume_drag: None,
+            player_press: None,
+            seeking: None,
+            card_at: (0.0, 0.0),
+            float_from: None,
             handled: false,
             drag: None,
             drag_onto: None,

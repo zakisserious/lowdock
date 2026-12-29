@@ -292,6 +292,48 @@ impl Wave<'_> {
     }
 }
 
+/// How a dock without glass is lit, for all that is made of the same
+#[derive(Clone, Copy)]
+pub struct Lit {
+    pub line: Colour,
+    /// The rim from one end to the other. The alpha of the first is how strong it is
+    pub rim: Colour,
+    pub rim2: Colour,
+    pub scale: f32,
+}
+
+impl Lit {
+    /// `d` outside its edge, `level` from -1 at its top to 1 at its foot, `along` it from 0 to 1, and facing `up` by
+    /// that much. Premultiplied, 0 to 255
+    #[inline]
+    fn shade(&self, fill: Colour, inside: f32, d: f32, level: f32, along: f32, up: f32) -> [f32; 4] {
+        let (s, line, rim, rim2) = (self.scale, self.line, self.rim, self.rim2);
+        let pale = (0.2126 * fill.0 + 0.7152 * fill.1 + 0.0722 * fill.2).clamp(0.0, 1.0);
+        let fa = fill.3.clamp(0.0, 1.0);
+        let edge_c = [rim.0 + (rim2.0 - rim.0) * along, rim.1 + (rim2.1 - rim.1) * along, rim.2 + (rim2.2 - rim.2) * along];
+        let light_k = level * 0.5 + 0.5;
+        let delta = (0.045 + (-0.035 - 0.045) * light_k) * (1.0 - 0.2 * pale);
+        let hint = 0.09 * (1.0 - 0.6 * level);
+        let body = [
+            ((fill.0 + delta) * (1.0 - hint) + edge_c[0] * hint).clamp(0.0, 1.0),
+            ((fill.1 + delta) * (1.0 - hint) + edge_c[1] * hint).clamp(0.0, 1.0),
+            ((fill.2 + delta) * (1.0 - hint) + edge_c[2] * hint).clamp(0.0, 1.0),
+        ];
+        let mut rgb = [body[0] * fa * inside, body[1] * fa * inside, body[2] * fa * inside];
+        let mut a = fa * inside;
+        let border = inside * smooth(-1.5 * s, -0.5 * s, d);
+        lay_rgb(&mut rgb, &mut a, [line.0, line.1, line.2], line.3 * border);
+        let ring = (border * rim.3 * (0.55 - 0.25 * level)).clamp(0.0, 1.0);
+        lay_rgb(&mut rgb, &mut a, edge_c, ring);
+        if up > 0.0 {
+            let band = smooth(-2.6 * s, -1.6 * s, d) * smooth(-0.6 * s, -1.4 * s, d);
+            let shine = (inside * band * up * (0.14 + 0.61 * pale) * fa).clamp(0.0, 1.0);
+            lay_rgb(&mut rgb, &mut a, [1.0, 1.0, 1.0], shine);
+        }
+        [rgb[2] * 255.0, rgb[1] * 255.0, rgb[0] * 255.0, a * 255.0]
+    }
+}
+
 pub const UNUSED: [usize; 4] = [usize::MAX, usize::MAX, 0, 0];
 
 /// What holds both
@@ -938,8 +980,7 @@ impl<'a> Canvas<'a> {
         let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let sideways = position != "bottom";
         let (half_along, half_deep) = if sideways { (r.h / 2.0, r.w / 2.0) } else { (r.w / 2.0, r.h / 2.0) };
-        let pale = (0.2126 * fill.0 + 0.7152 * fill.1 + 0.0722 * fill.2).clamp(0.0, 1.0);
-        let fa = fill.3.clamp(0.0, 1.0);
+        let lit = Lit { line, rim, rim2, scale: s };
         let shade = |x: f32, y: f32, d: f32, nx: f32, ny: f32| -> Option<[f32; 4]> {
             let inside = smooth(0.5, -0.5, d);
             if inside <= 0.0 {
@@ -953,28 +994,7 @@ impl<'a> Canvas<'a> {
             };
             let level = (ly / half_deep.max(0.001)).clamp(-1.0, 1.0);
             let edge_k = smooth(-0.9, 0.9, lx / half_along.max(0.001));
-            let edge_c = [rim.0 + (rim2.0 - rim.0) * edge_k, rim.1 + (rim2.1 - rim.1) * edge_k, rim.2 + (rim2.2 - rim.2) * edge_k];
-            let light_k = level * 0.5 + 0.5;
-            let delta = (0.045 + (-0.035 - 0.045) * light_k) * (1.0 - 0.2 * pale);
-            let hint = 0.09 * (1.0 - 0.6 * level);
-            let body = [
-                ((fill.0 + delta) * (1.0 - hint) + edge_c[0] * hint).clamp(0.0, 1.0),
-                ((fill.1 + delta) * (1.0 - hint) + edge_c[1] * hint).clamp(0.0, 1.0),
-                ((fill.2 + delta) * (1.0 - hint) + edge_c[2] * hint).clamp(0.0, 1.0),
-            ];
-            let mut rgb = [body[0] * fa * inside, body[1] * fa * inside, body[2] * fa * inside];
-            let mut a = fa * inside;
-            let border = inside * smooth(-1.5 * s, -0.5 * s, d);
-            lay_rgb(&mut rgb, &mut a, [line.0, line.1, line.2], line.3 * border);
-            let ring = (border * rim.3 * (0.55 - 0.25 * level)).clamp(0.0, 1.0);
-            lay_rgb(&mut rgb, &mut a, edge_c, ring);
-            let up = (-lny).max(0.0);
-            if up > 0.0 {
-                let band = smooth(-2.6 * s, -1.6 * s, d) * smooth(-0.6 * s, -1.4 * s, d);
-                let shine = (inside * band * up * (0.14 + 0.61 * pale) * fa).clamp(0.0, 1.0);
-                lay_rgb(&mut rgb, &mut a, [1.0, 1.0, 1.0], shine);
-            }
-            Some([rgb[2] * 255.0, rgb[1] * 255.0, rgb[0] * 255.0, a * 255.0])
+            Some(lit.shade(fill, inside, d, level, edge_k, -lny))
         };
         let (x0, y0, x1, y1) = self.area(&r);
         for y in y0..y1 {

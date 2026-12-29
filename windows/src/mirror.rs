@@ -334,7 +334,7 @@ impl Dock {
 
     /// The dock takes the place of a mirror that the pointer gets near
     pub fn follow_to_mirror(&mut self, p: POINT) {
-        if self.mirrors.is_empty() || self.keys || self.drag.is_some() || self.resize.is_some() || self.press.is_some() || self.panel.is_some() {
+        if self.mirrors.is_empty() || self.keys || self.drag.is_some() || self.resize.is_some() || self.press.is_some() || self.panel.is_some() || self.holds_player() {
             return;
         }
         let (x, y) = (p.x as f32, p.y as f32);
@@ -343,6 +343,11 @@ impl Dock {
         if let Some(to) = to.map(|m| m.screen) {
             self.come_to(to);
         }
+    }
+
+    /// Whether the dock on another screen is there
+    pub fn over_mirror(&self, p: POINT) -> bool {
+        self.mirrors.iter().any(|m| m.shown && m.zones[0].holds(p.x as f32, p.y as f32))
     }
 
     /// Moves the dock to another screen, and leaves a mirror where it was

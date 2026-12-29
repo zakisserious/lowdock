@@ -39,21 +39,68 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// From low to high, each 0 to 1. Ears tell pitches and loudness apart by how many times more, not by how much more.
-fn bars(sound: &[f32]) -> [f32; BARS] {
+/// How much there is of each part of the sound, from low to high, as it is and not in decibels: those make a drum
+/// hardly any higher than what plays along with it. What was heard last counts most, so that a beat shows at once.
+fn parts(sound: &[f32]) -> [f32; BARS] {
     let n = sound.len();
-    let mut re: Vec<f32> = sound.iter().enumerate().map(|(i, v)| v * (0.5 - 0.5 * (2.0 * PI * i as f32 / n as f32).cos())).collect();
+    let mut re: Vec<f32> = sound.iter().enumerate().map(|(i, v)| v * (0.5 - 0.5 * (2.0 * PI * (i as f32 / n as f32).powi(2)).cos())).collect();
     let mut im = vec![0.0; n];
     fft(&mut re, &mut im);
-    let edge = |i: usize| 45.0 * (12000.0f32 / 45.0).powf(i as f32 / BARS as f32) * n as f32 / RATE;
+    let hz = |i: usize| 45.0 * (12000.0f32 / 45.0).powf(i as f32 / BARS as f32);
     std::array::from_fn(|b| {
-        let from = edge(b).round().max(1.0) as usize;
-        let to = (edge(b + 1).round() as usize).max(from + 1).min(n / 2);
+        let from = (hz(b) * n as f32 / RATE).round().max(1.0) as usize;
+        let to = ((hz(b + 1) * n as f32 / RATE).round() as usize).max(from + 1).min(n / 2);
         let most = (from..to).map(|k| re[k].hypot(im[k])).fold(0.0, f32::max) * 4.0 / n as f32;
         // High notes are quieter in nearly all music
-        let db = 20.0 * most.max(1e-6).log10() + b as f32 * 1.1;
-        ((db + 60.0) / 64.0).clamp(0.0, 1.0)
+        most * (hz(b) / 45.0).powf(0.6)
     })
+}
+
+/// Makes bars of that the way cava does (github.com/karlstav/cava, MIT): how loud the music is set doesn't matter, as
+/// it gets used to that, and what goes up at once comes down faster and faster.
+struct Ear {
+    sense: f32,
+    /// Still finding out how loud it is
+    new: bool,
+    peak: [f32; BARS],
+    fall: [f32; BARS],
+    before: [f32; BARS],
+    kept: [f32; BARS],
+}
+
+impl Ear {
+    fn new() -> Self {
+        Self { sense: 1.0, new: true, peak: [0.0; BARS], fall: [0.0; BARS], before: [0.0; BARS], kept: [0.0; BARS] }
+    }
+
+    /// `time` is since the last, in seconds
+    fn hear(&mut self, parts: &[f32; BARS], time: f32) -> [f32; BARS] {
+        /// How much of the last one stays. Little, or it would come after the beat
+        const STAYS: f32 = 0.35;
+        let frames = (time * 60.0).clamp(0.2, 6.0);
+        let stays = STAYS.powf(frames);
+        let mut over = false;
+        let out = std::array::from_fn(|i| {
+            let mut v = parts[i] * self.sense;
+            if v < self.before[i] {
+                self.fall[i] += 0.028 * frames;
+                v = v.max(self.peak[i] * (1.0 - self.fall[i].powi(2) * 1.54 / STAYS)).max(0.0);
+            } else {
+                (self.peak[i], self.fall[i]) = (v, 0.0);
+            }
+            self.before[i] = v;
+            self.kept[i] = self.kept[i] * stays + v * (1.0 - stays);
+            over |= self.kept[i] > 1.0;
+            self.kept[i].min(1.0)
+        });
+        if over {
+            self.sense *= 0.98f32.powf(frames);
+            self.new = false;
+        } else if parts.iter().any(|p| *p > 0.0005) {
+            self.sense = (self.sense * if self.new { 1.1f32 } else { 1.001 }.powf(frames)).min(400.0);
+        }
+        out
+    }
 }
 
 #[cfg(windows)]
@@ -84,7 +131,7 @@ mod listen {
             atomic::{AtomicBool, Ordering},
             mpsc::{Sender, channel},
         },
-        time::Duration,
+        time::{Duration, Instant},
     };
     use windows::{
         Win32::{
@@ -93,6 +140,9 @@ mod listen {
         },
         core::*,
     };
+
+    /// Windows' timers go in steps of 15.6 ms
+    const EVERY: Duration = Duration::from_millis(15);
 
     /// Listens for as long as there is one
     pub struct Wave {
@@ -158,21 +208,20 @@ mod listen {
 
     fn follow(pid: Option<u32>, stop: &AtomicBool, out: &Mutex<[f32; BARS]>) -> Result<()> {
         if pretend() {
-            let (mut sound, mut at) = (vec![0.0; SIZE], 0);
+            let (mut sound, mut ear, since) = (vec![0.0; SIZE], Ear::new(), Instant::now());
             while !stop.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(30));
-                at += (RATE * 0.03) as usize;
-                tune(at, &mut sound);
-                *out.lock().unwrap() = bars(&sound);
+                std::thread::sleep(EVERY);
+                tune((since.elapsed().as_secs_f32() * RATE) as usize, &mut sound);
+                *out.lock().unwrap() = ear.hear(&parts(&sound), EVERY.as_secs_f32());
             }
             return Ok(());
         }
         let one = pid.ok_or_else(Error::empty).and_then(of_process).and_then(begin);
         let (client, sound) = one.or_else(|_| of_everything().and_then(begin))?;
         let mut last = [0.0f32; SIZE];
-        let mut shown = [0.0f32; BARS];
+        let (mut ear, mut then, mut quiet_for) = (Ear::new(), Instant::now(), 0);
         while !stop.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(30));
+            std::thread::sleep(EVERY);
             let mut heard = 0;
             unsafe {
                 while sound.GetNextPacketSize()? > 0 {
@@ -191,11 +240,15 @@ mod listen {
                 }
             }
             // Nothing at all comes while nothing plays
-            let new = if heard > 0 { bars(&last) } else { [0.0; BARS] };
-            for (s, n) in shown.iter_mut().zip(new) {
-                *s = if n > *s { *s + (n - *s) * 0.75 } else { (*s - 0.055).max(n) };
+            if heard > 0 {
+                quiet_for = 0;
+            } else {
+                quiet_for += 1;
             }
-            *out.lock().unwrap() = shown;
+            // It comes in lots, and now and then one is a little late
+            let new = if quiet_for < 4 { parts(&last) } else { [0.0; BARS] };
+            let time = std::mem::replace(&mut then, Instant::now()).elapsed().as_secs_f32();
+            *out.lock().unwrap() = ear.hear(&new, time);
         }
         let _ = unsafe { client.Stop() };
         Ok(())
@@ -231,17 +284,77 @@ mod tests {
 
     #[test]
     fn low_is_left_and_high_is_right() {
-        let at: Vec<usize> = [60.0, 250.0, 1000.0, 4000.0, 10000.0].map(|hz| highest(bars(&tone(hz, 0.3)))).to_vec();
+        let at: Vec<usize> = [60.0, 250.0, 1000.0, 4000.0, 10000.0].map(|hz| highest(parts(&tone(hz, 0.3)))).to_vec();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
         assert!(at[0] <= 1 && at[4] >= BARS - 2, "{at:?}");
     }
 
     #[test]
     fn louder_is_higher_and_silence_is_flat() {
-        let of = |loud| bars(&tone(1000.0, loud)).into_iter().fold(0.0, f32::max);
+        let of = |loud| parts(&tone(1000.0, loud)).into_iter().fold(0.0, f32::max);
         assert!(of(0.02) < of(0.2) && of(0.2) < of(0.9), "{} {} {}", of(0.02), of(0.2), of(0.9));
-        assert_eq!(bars(&vec![0.0; SIZE]), [0.0; BARS]);
-        assert!(bars(&vec![1.0; SIZE]).iter().all(|v| (0.0..=1.0).contains(v)));
+        assert_eq!(parts(&vec![0.0; SIZE]), [0.0; BARS]);
+    }
+
+    /// A song: a drum twice a second over a bass that goes on, with notes and a hiss, as loud as songs are made
+    fn song(at: usize, loud: f32) -> Vec<f32> {
+        let mut noise = 7u32;
+        (at..at + SIZE)
+            .map(|i| {
+                let t = i as f32 / RATE;
+                let beat = (t * 2.0).fract() / 2.0;
+                noise = noise.wrapping_mul(1664525).wrapping_add(1013904223);
+                let hiss = (noise >> 16) as f32 / 65536.0 - 0.5;
+                let note = |hz: f32, loud: f32| (2.0 * PI * hz * t).sin() * loud;
+                // As loud as it goes, the way songs are made: all of it pressed against the top
+                let bass = [49.0, 49.0, 58.0, 65.0][(t * 2.0) as usize % 4];
+                let sum = note(55.0, 0.9 * (-beat * 16.0).exp()) + note(bass, 0.45) + note(bass * 2.0, 0.3) + note(330.0, 0.2) + note(440.0, 0.2) + note(660.0, 0.15) + hiss * 0.5 * (-(t * 4.0).fract() * 5.0).exp();
+                loud * (sum * 1.6).tanh() * 0.9
+            })
+            .collect()
+    }
+
+    /// How high the middle of the dock gets on a beat, how low it is before one, and after how many milliseconds a
+    /// beat is halfway up
+    fn dances(loud: f32, draws: f32) -> (f32, f32, f32) {
+        let (mut ear, mut dance) = (Ear::new(), crate::dance::Dance::on());
+        let (mut now, mut heard, mut drawn) = ([0.0; BARS], 0.0, 0.0);
+        let mut seen = Vec::new();
+        for ms in 0..12000 {
+            let t = ms as f32 / 1000.0;
+            if t - heard >= 0.0156 {
+                now = ear.hear(&parts(&song((t * RATE) as usize, loud)), t - heard);
+                heard = t;
+            }
+            if t - drawn >= draws {
+                dance.hear(&now, t - drawn);
+                dance.go(t - drawn);
+                drawn = t;
+            }
+            seen.push(dance.at(0.5));
+        }
+        // The sound that is heard at `t` begins there, and the last of it is only just now
+        let early = SIZE as f32 / RATE * 1000.0;
+        let (mut high, mut low, mut late) = (0.0, 0.0, 0.0);
+        for beat in 16..23 {
+            let from = (beat as f32 * 500.0 - early) as usize;
+            let (l, h) = (seen[from], seen[from..from + 250].iter().copied().fold(0.0, f32::max));
+            late += seen[from..].iter().position(|v| *v > (l + h) / 2.0).unwrap() as f32 / 7.0;
+            (high, low) = (high + h / 7.0, low + l / 7.0);
+        }
+        (high, low, late)
+    }
+
+    #[test]
+    fn the_dock_jumps_on_every_beat_however_loud_it_is() {
+        for loud in [1.0, 0.05] {
+            for draws in [0.0156, 0.0312] {
+                let (high, low, late) = dances(loud, draws);
+                println!("dances: loud {loud}, every {draws}: up to {high:.2} from {low:.2}, halfway after {late:.0} ms");
+                assert!(high > 0.9 && low < high * 0.3 && late < 75.0, "loud {loud}: {high} {low} {late}");
+                
+            }
+        }
     }
 
     /// Plays a quiet tone from another program, and hears that and not this one: HEAR=pid, or everything

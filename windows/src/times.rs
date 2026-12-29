@@ -118,7 +118,7 @@ fn say_times() {
                 let mut parts = Vec::new();
                 let all = frame(120, &mut |c, n| {
                     let beat = 1.0 - (n % 30) as f32 / 30.0;
-                    dance.hear(&std::array::from_fn::<f32, BARS, _>(|i| if i < 4 { 0.3 + 0.5 * beat } else { 0.3 + 0.2 * ((n + i * 5) as f32 / 9.0).sin().abs() }));
+                    dance.hear(&std::array::from_fn::<f32, BARS, _>(|i| if i < 4 { 0.3 + 0.5 * beat } else { 0.3 + 0.2 * ((n + i * 5) as f32 / 9.0).sin().abs() }), 1.0 / 60.0);
                     dance.go(0.016);
                     let since = Instant::now();
                     let leap = icon * 0.8;

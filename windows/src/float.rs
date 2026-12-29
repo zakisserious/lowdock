@@ -2,10 +2,12 @@
 //! on top where it is put and is remembered in dock.json. Dragging it onto the dock, or its cross, puts it away.
 
 use crate::{
-    canvas::{Canvas, Colour, Picture, Rect, UNUSED},
+    canvas::{Canvas, Colour, Lit, Picture, Rect, UNUSED},
+    canvas::pour::Pour,
     config::Theme,
     desktop::Sheet,
-    dock::{present, sung::Sung, Dock},
+    dock::{present, sung::Sung, Dock, Kind},
+    morph::{self, Event, Goal, Morph},
     view::{cross, Do},
 };
 use std::{
@@ -27,6 +29,8 @@ const WIDE: f32 = 338.0;
 const TALL: f32 = 108.0;
 const TALL_WORDS: f32 = 146.0;
 const PAD: f32 = 22.0;
+/// The middle of the cover on the card, from its left and from its top
+pub const COVER: f32 = 52.0;
 /// From the body to the card inside it
 const CARD: f32 = 4.0;
 /// Room kept at the right of the title for the cross
@@ -58,6 +62,16 @@ pub struct Float {
     pub from_dock: bool,
     /// The pointer has it over the dock, where it would go back
     pub returning: bool,
+    /// It comes off the dock or goes back, or still wobbles from that
+    pub morph: Option<Morph>,
+    /// The dock's window it does that with
+    host: HWND,
+    /// Where the player was taken hold of, 0 to 1 along and down
+    hold: (f32, f32),
+    /// The dock draws the player now, as one liquid with itself, and not this window
+    pub in_dock: bool,
+    /// This window is empty, as the dock draws it
+    empty: bool,
     /// How much smaller it is drawn, as it would go into the dock: 0 to 1
     pub shrunk: f32,
     /// Where the pointer was on the body when it was taken hold of
@@ -77,6 +91,33 @@ pub struct Float {
     pub moving: bool,
     /// The cover behind the glass, and what it was made from
     behind: Option<(u64, Picture, Picture)>,
+    /// The colours of the cover, softly, for a player without glass
+    wash: Option<(u64, Picture)>,
+    /// Its bars: where they are, and what is under them
+    pub bars_at: Option<(Rect, (usize, usize, Picture), Colour)>,
+}
+
+/// Where a place of the card is on the body around it
+pub fn on_body((x, y): (f32, f32), scale: f32) -> (f32, f32) {
+    (x + CARD * scale, y + 2.0 * scale)
+}
+
+fn smooth(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Only `k` is left of what was drawn since `was` was copied
+fn faint(c: &mut Canvas, (x, y, was): &(usize, usize, Picture), k: f32) {
+    let k = (k.clamp(0.0, 1.0) * 256.0) as i32;
+    for row in 0..was.h {
+        let from = (y + row) * c.w + x;
+        for (now, was) in c.px[from..from + was.w].iter_mut().zip(&was.px[row * was.w..]) {
+            for (n, w) in now.iter_mut().zip(was) {
+                *n = (*w as i32 + (((*n as i32 - *w as i32) * k) >> 8)) as u8;
+            }
+        }
+    }
 }
 
 fn keep(v: f32, most: f32) -> f32 {
@@ -100,6 +141,37 @@ fn backdrop(t: &Theme, art: &Option<Arc<Picture>>, w: usize, h: usize, scale: f3
     let sharp = p.halved();
     let soft = sharp.blurred((4.0 * scale).round().max(1.0) as usize);
     (sharp, soft)
+}
+
+/// What the cover shines with, on something as wide and as high as the player. Only its colours, as text is on it
+fn wash(t: &Theme, art: &Option<Arc<Picture>>) -> Picture {
+    const W: usize = 68;
+    const H: usize = 22;
+    let mut p = Picture::new(W, H);
+    match art {
+        Some(a) => Canvas::new(W, H, &mut p.px, UNUSED).framed(a, Rect::new(0.0, 0.0, W as f32, H as f32), 0.0, 1.0),
+        None => p = backdrop(t, art, W * 2, H * 2, 1.0).0,
+    }
+    // So softly that nothing of the picture is left
+    let mut p = p.blurred(16);
+    let base = [t.raised.2, t.raised.1, t.raised.0];
+    for (i, px) in p.px.iter_mut().enumerate() {
+        let c = [0, 1, 2].map(|k| px[k] as f32 / 255.0);
+        let grey = c[2] * 0.2126 + c[1] * 0.7152 + c[0] * 0.0722;
+        // Strongest beside the cover, and gone before the far end
+        let along = (i % W) as f32 / W as f32;
+        let a = 0.9 - 0.5 * along;
+        let own: [f32; 3] = std::array::from_fn(|k| (base[k] + (c[k] - grey) * 0.62 + (grey - 0.5) * 0.08).clamp(0.0, 1.0));
+        *px = [own[0] * a, own[1] * a, own[2] * a, a].map(|v| (v * 255.0).round() as u8);
+    }
+    p
+}
+
+impl Float {
+    /// A button is held on its own window
+    pub fn pressed(&self) -> bool {
+        self.press.is_some()
+    }
 }
 
 impl Dock {
@@ -138,7 +210,7 @@ impl Dock {
         let screen = if placed {
             self.float_screen(want)
         } else {
-            self.screens.first().copied()
+            self.screens.iter().find(|s| s.0 == self.screen).or(self.screens.first()).copied()
         };
         let Some((s, _, _)) = screen else { return };
         let (x, y) = if placed {
@@ -186,6 +258,7 @@ impl Dock {
         }
         self.float.sheet = None;
         self.float.shown = false;
+        self.float.empty = false;
         self.float.hits.clear();
         self.float.pointer = (-1.0, -1.0);
         self.float.behind = None;
@@ -198,6 +271,7 @@ impl Dock {
     /// Starts pulling the player out of the dock, with `p` the pointer on the screen and `grab` where on the
     /// body it took hold
     pub fn pull_float(&mut self, p: POINT, grab: (f32, f32)) {
+        let from = self.card_or_cover(p);
         self.told.took_player();
         self.config.floater.open = true;
         self.float.pulling = true;
@@ -208,6 +282,246 @@ impl Dock {
         self.float.press = None;
         self.float.dirty = true;
         self.carry_float(p, grab);
+        let (w, h) = self.float_body_size(self.float_words());
+        self.float.hold = ((grab.0 / w).clamp(0.0, 1.0), (grab.1 / h).clamp(0.0, 1.0));
+        self.start_morph(Goal::Stay, from, false, true);
+    }
+
+    /// Whether it becomes one liquid with the dock. Also when effects are light because somebody chose that, as it only
+    /// takes a moment, but not on a computer that struggles or has its animations off.
+    fn morphs(&self) -> bool {
+        self.config.lively && self.open && (!self.effects.light || self.effects.why == Some("that is the setting"))
+    }
+
+    fn start_morph(&mut self, goal: Goal, seed: Rect, out: bool, joined: bool) {
+        self.float.morph = self.morphs().then(|| Morph::new(goal, seed, out, joined, self.scale));
+        self.float.host = self.hwnd;
+        self.float.in_dock = self.float.morph.is_some() && joined;
+        if !self.behind_all {
+            self.told.deep = false; // the glass has to reach further up
+        }
+        self.dirty = true;
+    }
+
+    fn on_screen(&self, r: Rect) -> Rect {
+        Rect::new(r.x + self.at.x as f32, r.y + self.at.y as f32, r.w, r.h)
+    }
+
+    /// How much of the cover is on the dock, and not on the drop
+    pub fn cover_here(&self) -> f32 {
+        self.float.morph.as_ref().filter(|_| self.float.in_dock && self.float.host == self.hwnd).map_or(1.0, |m| m.grown.at.clamp(0.0, 1.0))
+    }
+
+    /// The dock's slab on the screen
+    fn slab_there(&self) -> Rect {
+        self.on_screen(self.pill_of(&self.geometry()).1)
+    }
+
+    /// The cover on the dock, or else its middle
+    fn cover_there(&self) -> Rect {
+        let s = self.scale;
+        let found = self.spots.iter().find(|i| i.0.kind == Kind::Media).map(|i| self.on_screen(i.1.grown(-i.1.w * 0.06)));
+        found.unwrap_or_else(|| {
+            let r = self.slab_there();
+            Rect::new(r.x + r.w / 2.0 - 14.0 * s, r.y + r.h / 2.0 - 14.0 * s, 28.0 * s, 28.0 * s)
+        })
+    }
+
+    /// What it is pulled out of: the player beside the dock if the pointer has that, or the cover
+    fn card_or_cover(&self, p: POINT) -> Rect {
+        let there = |r: Rect| self.on_screen(r);
+        let near = |r: &Rect| r.grown(90.0 * self.scale).holds(p.x as f32, p.y as f32);
+        let player = self.told.has_player().then_some(self.told.rect).flatten();
+        player.or(self.float_from).map(there).filter(near).unwrap_or_else(|| self.cover_there())
+    }
+
+    /// The player as it is on the screen now
+    fn body_there(&self) -> Rect {
+        let (w, h) = self.float_body_size(self.float_words());
+        let full = Rect::new(self.float.at.0 as f32, self.float.at.1 as f32, w, h);
+        self.float.morph.as_ref().map_or(full, |m| m.body(&full, if m.own().is_some() { (0.5, 0.5) } else { self.float.hold }))
+    }
+
+    /// Where the whole player would be if it opened around the middle of this
+    fn around(&self, body: &Rect) -> (f32, f32) {
+        let (w, h) = self.float_body_size(self.float_words());
+        (body.x + (body.w - w) / 2.0, body.y + (body.h - h) / 2.0)
+    }
+
+    /// How it is lit without glass, as the dock
+    fn light_of(&self, t: &Theme) -> Lit {
+        Lit { line: t.text.alpha(0.13), rim: t.accent.alpha(0.5), rim2: t.accent2, scale: self.scale }
+    }
+
+    fn ripple(&mut self, p: (f32, f32)) {
+        let r = self.slab_there();
+        let part = if self.sideways() { (p.1 - r.y) / r.h.max(1.0) } else { (p.0 - r.x) / r.w.max(1.0) };
+        self.dance.poke(part.clamp(0.05, 0.95));
+    }
+
+    /// Moves the liquid on, and says who draws the player
+    fn follow_morph(&mut self, step: f32) {
+        let Some(mut m) = self.float.morph.take() else {
+            self.float.in_dock = false;
+            return;
+        };
+        let sinks = m.goal == Goal::Sink;
+        if self.float.host != self.hwnd || !self.open {
+            // That dock is gone
+            self.float.in_dock = false;
+            self.float.dirty = true;
+            if sinks {
+                self.destroy_float_window();
+            }
+            return;
+        }
+        let s = self.scale;
+        if sinks {
+            m.seed = self.cover_there();
+        } else if m.swell.at > 0.98 {
+            // Over the dock it is only the cover, as that is what it would be there
+            let k = 34.0 * s;
+            m.seed = Rect::new(0.0, 0.0, k, k);
+        }
+        m.small = self.float.pulling && self.float.returning;
+        m.held = self.float.pulling;
+        let dock = self.slab_there();
+        let (w, h) = self.float_body_size(self.float_words());
+        let hold = if m.own().is_some() { (0.5, 0.5) } else { self.float.hold };
+        let place = |m: &Morph, at: (i32, i32)| {
+            let (x, y) = m.own().unwrap_or((at.0 as f32, at.1 as f32));
+            m.body(&Rect::new(x, y, w, h), hold)
+        };
+        let mut gone = false;
+        for e in m.go(&dock, &place(&m, self.float.at), step.min(0.05), s) {
+            match e {
+                Event::Ripple(p) => self.ripple(p),
+                Event::Swallowed(p) => {
+                    self.ripple(p);
+                    gone = true;
+                }
+                Event::Arrived => {
+                    if let Goal::Stay = m.goal {
+                        self.config.floater.x = self.float.at.0 as f32;
+                        self.config.floater.y = self.float.at.1 as f32;
+                        self.config.save();
+                    }
+                }
+            }
+        }
+        if gone {
+            self.dirty = true;
+            self.float.in_dock = false;
+            self.destroy_float_window();
+            return;
+        }
+        if let Some((x, y)) = m.own() {
+            self.float.at = (x.round() as i32, y.round() as i32);
+        }
+        // The dock's window ends somewhere, and there it has to be a window of its own
+        let body = place(&m, self.float.at);
+        let window = self.on_screen(Rect::new(0.0, 0.0, self.size.0, self.size.1));
+        let fits = body.x - 24.0 * s >= window.x && body.y - 24.0 * s >= window.y && body.x + body.w + 24.0 * s <= window.x + window.w && body.y + body.h <= window.y + window.h;
+        let was = self.float.in_dock;
+        self.float.in_dock = fits && (m.hangs() || m.small || sinks || m.grown.at < 0.98);
+        self.dirty |= was || self.float.in_dock || m.hangs() || m.moves();
+        self.float.dirty |= was != self.float.in_dock || m.moves();
+        if !m.settled() {
+            self.float.morph = Some(m);
+        }
+    }
+
+    /// The liquid, and the player on it, in the dock's own window. Under the icons
+    pub fn pour_float(&self, c: &mut Canvas, slab: Rect, t: &Theme, solid: f32, wave: Option<&crate::canvas::Wave>) {
+        let Some(m) = self.float.morph.as_ref().filter(|_| self.hwnd == self.float.host) else { return };
+        let s = self.scale;
+        let (x, y) = (self.at.x as f32, self.at.y as f32);
+        let body = self.body_there();
+        let mut neck = m.neck(&self.slab_there(), &body, s, self.float.in_dock);
+        for cone in &mut neck {
+            (cone.from, cone.to) = ((cone.from.0 - x, cone.from.1 - y), (cone.to.0 - x, cone.to.1 - y));
+        }
+        if neck.is_empty() && !self.float.in_dock {
+            return;
+        }
+        // Once the player has its own window only what is left on the dock is drawn here
+        let drop = if self.float.in_dock { Rect::new(body.x - x, body.y - y, body.w, body.h) } else { Rect::new(neck[0].from.0 - 1.0, neck[0].from.1 - 1.0, 2.0, 2.0) };
+        let behind = self.behind.as_ref().filter(|_| self.glassy()).map(|b| (&b.0, &b.1, b.2));
+        c.pour(&Pour {
+            slab,
+            radius: 22.0 * s,
+            drop,
+            round: if self.float.in_dock { m.round(&drop, s) } else { 1.0 },
+            goo: if self.float.in_dock { Morph::goo(&self.slab_there(), &body) } else { 24.0 } * s,
+            behind,
+            tint: t.surface,
+            amount: self.config.alpha(),
+            solid,
+            line: t.text.alpha(0.13),
+            wave,
+            scale: s,
+            neck: &neck,
+            into: self.float.in_dock.then_some((t.raised, 0.78, 0.97, m.grown.at.max(if m.wide_seed() { 1.0 - m.swell.at } else { 0.0 }).clamp(0.0, 1.0))),
+            lit: Some(self.light_of(t)),
+        });
+    }
+
+    /// What is on it, over the icons
+    pub fn draw_float_here(&mut self, c: &mut Canvas, t: &Theme) {
+        if !self.float.in_dock || self.float.morph.is_none() || self.hwnd != self.float.host {
+            return;
+        }
+        let b = self.body_there();
+        let body = Rect::new(b.x - self.at.x as f32, b.y - self.at.y as f32, b.w, b.h);
+        let words = self.float_words();
+        // Drawn each time here, so there is nothing to keep
+        let kept = self.bars_at.take();
+        self.draw_card(c, body, t, words);
+        self.bars_at = kept;
+    }
+
+    /// After the dock was drawn with the player in it, so that there is no moment without one
+    pub fn empty_float(&mut self) {
+        if !self.float.in_dock || self.float.empty {
+            return;
+        }
+        let (Some(hwnd), Some(mut sheet)) = (self.float.hwnd, self.float.sheet.take()) else { return };
+        let (w, h, was) = (sheet.w, sheet.h, sheet.used);
+        sheet.used = Canvas::new(w, h, sheet.pixels(), was).used;
+        let pad = self.float_pad() as i32;
+        present(hwnd, &sheet, POINT { x: self.float.at.0 - pad, y: self.float.at.1 - pad }, None);
+        self.float.sheet = Some(sheet);
+        self.float.empty = true;
+        self.float.dirty = true;
+    }
+
+    /// The pointer moved with the button held on the dock
+    pub fn pull_along(&mut self) {
+        let mut p = POINT::default();
+        if self.float.pulling && self.float.from_dock && unsafe { GetCursorPos(&mut p) }.is_ok() {
+            self.drag_float_to(p);
+        }
+    }
+
+    /// From the song's menu: out where it was last, or away again
+    pub fn toggle_float(&mut self) {
+        if self.config.floater.open {
+            return self.close_float();
+        }
+        self.config.floater.open = true;
+        self.config.save();
+        self.place_float_from_config();
+        if self.morphs() && self.playing().is_some() {
+            let (x, y) = self.float.at;
+            let from = self.cover_there();
+            self.told.took_player();
+            let start = self.around(&from);
+            self.start_morph(Goal::Stay, from, false, true);
+            if let Some(m) = &mut self.float.morph {
+                m.send(Goal::Go((x as f32, y as f32)), start);
+            }
+            self.float.at = (start.0.round() as i32, start.1.round() as i32);
+        }
     }
 
     pub fn drag_float_to(&mut self, p: POINT) {
@@ -223,6 +537,9 @@ impl Dock {
         let (bw, bh) = self.float_body_size(self.float_words());
         let Some((s, _, _)) = self.float_screen(p) else { return };
         let (sw, sh) = (s.right as f32 - s.left as f32, s.bottom as f32 - s.top as f32);
+        // In the dock it is only as large as the cover, and stays under the pointer
+        let open = self.float.morph.as_ref().filter(|_| self.float.pulling).map_or(1.0, |m| if m.joined || m.small { 0.0 } else { m.grown.at.clamp(0.0, 1.0) });
+        let keep = |v: f32, most: f32| v + (keep(v, most) - v) * open;
         let x = s.left as f32 + keep(p.x as f32 - grab.0 - s.left as f32, sw - bw);
         let y = s.top as f32 + keep(p.y as f32 - grab.1 - s.top as f32, sh - bh);
         let (nx, ny) = (x.round() as i32, y.round() as i32);
@@ -233,7 +550,7 @@ impl Dock {
                 let _ = unsafe { SetWindowPos(hwnd, None, nx - pad, ny - pad, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
             }
         }
-        let over = self.float_over_dock(p);
+        let over = self.float_over_dock(p) || self.over_mirror(p);
         if over && !self.float.returning && !self.open {
             self.show();
         }
@@ -260,15 +577,20 @@ impl Dock {
         self.float.returning = false;
         self.float.press = None;
         self.float.moving = false;
-        if over {
+        // Still hanging on it, or as good as in it
+        if over || self.float.morph.as_ref().is_some_and(|m| m.joined && morph::apart(&self.slab_there(), &self.body_there()) < 12.0 * self.scale) {
             self.config.floater.open = false;
-            self.config.floater.x = self.float.at.0 as f32;
-            self.config.floater.y = self.float.at.1 as f32;
-            self.float.placed = false;
-            self.float.had = false;
-            self.destroy_float_window();
             self.config.save();
+            self.sink_float();
         } else {
+            // Back onto the screen, if it was let go of half off it
+            let (was, from) = (self.float.at, self.around(&self.body_there()));
+            self.carry_float(p, self.float.grab);
+            self.float.returning = false;
+            let to = self.float.at;
+            if let Some(m) = self.float.morph.as_mut().filter(|_| to != was) {
+                m.send(Goal::Go((to.0 as f32, to.1 as f32)), from);
+            }
             self.config.floater.open = true;
             self.config.floater.x = self.float.at.0 as f32;
             self.config.floater.y = self.float.at.1 as f32;
@@ -277,19 +599,44 @@ impl Dock {
         }
     }
 
+    /// Back into the dock, as far as that is there to see
+    fn sink_float(&mut self) {
+        self.float.had = false;
+        let body = self.body_there();
+        let slab = self.slab_there();
+        // From another screen it only goes
+        let near = self.screen.left as f32 <= body.x + body.w && body.x <= self.screen.right as f32;
+        if !self.morphs() || !near || self.over_mirror(POINT { x: (body.x + body.w / 2.0) as i32, y: (body.y + body.h / 2.0) as i32 }) {
+            self.float.morph = None;
+            self.float.in_dock = false;
+            self.float.placed = false;
+            self.dirty = true;
+            return self.destroy_float_window();
+        }
+        if self.float.morph.is_none() {
+            let joined = morph::apart(&slab, &body) <= 0.0;
+            self.start_morph(Goal::Sink, self.cover_there(), true, joined);
+        }
+        let from = self.around(&body);
+        if let Some(m) = &mut self.float.morph {
+            m.send(Goal::Sink, from);
+        }
+        self.float.at = (from.0.round() as i32, from.1.round() as i32);
+    }
+
     fn close_float(&mut self) {
         self.config.floater.open = false;
-        self.config.floater.x = self.float.at.0 as f32;
-        self.config.floater.y = self.float.at.1 as f32;
+        if self.float.morph.is_none() {
+            self.config.floater.x = self.float.at.0 as f32;
+            self.config.floater.y = self.float.at.1 as f32;
+        }
         self.float.pulling = false;
         self.float.from_dock = false;
         self.float.returning = false;
         self.float.press = None;
         self.float.moving = false;
-        self.float.placed = false;
-        self.float.had = false;
-        self.destroy_float_window();
         self.config.save();
+        self.sink_float();
         self.dirty = true;
     }
 
@@ -316,7 +663,11 @@ impl Dock {
         }
         self.track_float_pointer(p);
         let (x, y) = self.float.pointer;
-        let allow = !self.float.hits.iter().rev().find(|h| h.0.holds(x, y)).is_some_and(|h| matches!(h.1, Do::Dismiss | Do::Seek));
+        let hit = self.float.hits.iter().rev().find(|h| h.0.holds(x, y)).cloned();
+        let allow = !hit.as_ref().is_some_and(|h| matches!(h.1, Do::Dismiss | Do::Seek));
+        if self.start_seeking(hit, x) {
+            self.follow_float(0.0);
+        }
         self.float.press = Some((p.x, p.y, allow));
         self.float.grab = (p.x as f32 - self.float.at.0 as f32, p.y as f32 - self.float.at.1 as f32);
     }
@@ -325,13 +676,22 @@ impl Dock {
         if self.float.hwnd.is_none() {
             return;
         }
+        let lit = |d: &Self| d.float.hits.iter().rposition(|h| h.0.holds(d.float.pointer.0, d.float.pointer.1));
+        let was = (lit(self), self.float.pointer.0 >= 0.0, self.seeking);
         self.track_float_pointer(p);
+        self.seek_along(self.float.pointer.0);
+        // At once, as the dock itself may be at rest and look only now and then
+        if self.float.press.is_none_or(|p| !p.2) && was != (lit(self), self.float.pointer.0 >= 0.0, self.seeking) {
+            self.follow_float(0.0);
+        }
         if let Some((sx, sy, allow)) = self.float.press {
             let far = ((p.x - sx) as f32).hypot((p.y - sy) as f32) > DRAG * self.scale;
             if allow && far && !self.float.pulling {
                 self.float.pulling = true;
                 self.float.from_dock = false;
                 self.float.returning = false;
+                let (w, h) = self.float.size;
+                self.float.hold = ((self.float.grab.0 / w.max(1.0)).clamp(0.0, 1.0), (self.float.grab.1 / h.max(1.0)).clamp(0.0, 1.0));
             }
             if self.float.pulling && !self.float.from_dock {
                 self.drag_float_to(p);
@@ -350,6 +710,10 @@ impl Dock {
             return;
         }
         let Some((sx, sy, _)) = self.float.press.take() else { return };
+        if self.stop_seeking() {
+            self.follow_float(0.0);
+            return;
+        }
         if ((p.x - sx) as f32).hypot((p.y - sy) as f32) > DRAG * self.scale {
             return;
         }
@@ -363,12 +727,23 @@ impl Dock {
         self.click_on((rect, what));
         self.pointer = old;
         self.float.dirty = true;
+        self.follow_float(0.0);
     }
 
     /// Each frame: keeps the words, the place and the window, and draws only when something on it changed.
     pub fn follow_float(&mut self, step: f32) {
         let now = Instant::now();
-        if !self.config.floater.open && !self.float.pulling {
+        // Taken hold of, it can reach the dock
+        if self.float.pulling && self.float.morph.is_none() && self.morphs() {
+            let (body, dock) = (self.body_there(), self.slab_there());
+            if morph::apart(&dock, &body) < 70.0 * self.scale {
+                self.start_morph(Goal::Stay, Rect::new(0.0, 0.0, 34.0 * self.scale, 34.0 * self.scale), true, false);
+            }
+        }
+        if step > 0.0 {
+            self.follow_morph(step);
+        }
+        if !self.config.floater.open && !self.float.pulling && self.float.morph.is_none() {
             if self.float.hwnd.is_some() {
                 self.destroy_float_window();
             }
@@ -389,6 +764,7 @@ impl Dock {
             if self.float.hwnd.is_some() {
                 self.destroy_float_window();
             }
+            (self.float.morph, self.float.in_dock) = (None, false);
             self.float.moving = false;
             return;
         }
@@ -407,10 +783,11 @@ impl Dock {
             }
             self.float.sung.set(lines, *i, p.now() + 0.12, now);
         }
-        if !self.float.placed {
+        // On its way it has a place already, and the kept one is where it was before
+        if !self.float.placed && self.float.morph.is_none() {
             self.place_float_from_config();
         }
-        if self.float.hwnd.is_none() && !self.make_float_window() {
+        if self.float.in_dock || self.float.hwnd.is_none() && !self.make_float_window() {
             return;
         }
         if !self.effects.light {
@@ -425,7 +802,7 @@ impl Dock {
             self.float.moving = false;
             self.float.dirty = true;
         }
-        let to = self.float.returning as u8 as f32;
+        let to = (self.float.returning && self.float.morph.is_none()) as u8 as f32;
         if self.float.shrunk != to {
             let v = self.float.shrunk;
             self.float.shrunk = if !self.animates() || (to - v).abs() < 0.01 { to } else { v + (to - v) * (1.0 - (-18.0 * step).exp()) };
@@ -452,6 +829,7 @@ impl Dock {
             colour(&mut h, c);
         }
         words.hash(&mut h);
+        self.seeking.map(|k| k.1.to_bits()).hash(&mut h);
         match self.playing() {
             Some(p) => {
                 1u8.hash(&mut h);
@@ -514,8 +892,8 @@ impl Dock {
         let Some(mut sheet) = self.float.sheet.take() else { return };
         let was = sheet.used;
         let mut c = Canvas::new(win_w, win_h, sheet.pixels(), was);
-        let body = Rect::new(pad, pad, bw, bh);
-        let body_hover = body.holds(self.float.pointer.0, self.float.pointer.1);
+        let there = self.body_there();
+        let body = Rect::new(there.x - self.float.at.0 as f32 + pad, there.y - self.float.at.1 as f32 + pad, there.w, there.h);
         if self.glassy() {
             if let Some((sharp, soft)) = self.float_backdrop(t, win_w, win_h) {
                 c.glass(body, 22.0 * s, sharp, soft, (0.0, 0.0), t.raised, 0.78, s);
@@ -523,36 +901,12 @@ impl Dock {
                 c.round(body, 22.0 * s, t.raised.alpha(0.97));
             }
         } else {
-            c.shadow(body, 22.0 * s, 18.0 * s);
-            c.round(body, 22.0 * s, t.raised.alpha(0.97));
-            c.outline(body, 22.0 * s, 1.0, t.line.alpha(0.6));
+            let (round, lit) = (self.float_round(&body), self.light_of(t));
+            c.shadow(body, round, 18.0 * s);
+            c.lit_slab(body, round, t.raised.alpha(0.97), lit.line, lit.rim, lit.rim2, "bottom", s);
         }
-        let close = Rect::new(body.x + body.w - (7.0 + 22.0) * s, body.y + 7.0 * s, 22.0 * s, 22.0 * s);
-        let over_close = close.holds(self.float.pointer.0, self.float.pointer.1);
-        let mut hits: Vec<(Rect, Do)> = Vec::new();
-        {
-            let old = std::mem::replace(&mut self.pointer, self.float.pointer);
-            self.draw_player(&mut c, body.x + CARD * s, body.y + 2.0 * s, t, &mut hits, BESIDE, false);
-            if words {
-                let r = Rect::new(body.x + CARD * s + 12.0 * s, body.y + 2.0 * s + 100.0 * s, (330.0 - 24.0) * s, 36.0 * s);
-                let mut sung = std::mem::take(&mut self.float.sung);
-                std::mem::swap(&mut self.sung, &mut sung);
-                self.draw_words(&mut c, r, false, false, 1.0, t);
-                std::mem::swap(&mut self.sung, &mut sung);
-                self.float.sung = sung;
-            }
-            self.pointer = old;
-        }
-        let opacity = if body_hover { 1.0 } else { 0.55 };
-        if over_close {
-            c.round(close, 11.0 * s, t.badge);
-        } else {
-            c.round(close, 11.0 * s, t.text.alpha(0.1 * opacity));
-        }
-        let on_badge = if t.badge.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
-        let ink = if over_close { on_badge } else { t.text.alpha(opacity) };
-        cross(&mut c, close, 3.5 * s, 1.5 * s, ink);
-        hits.push((close, Do::Dismiss));
+        let kept = self.bars_at.take();
+        let hits = self.draw_card(&mut c, body, t, words);
         if self.float.shrunk > 0.0 {
             let k = 1.0 - 0.3 * self.float.shrunk;
             let all = Rect::new(0.0, 0.0, win_w as f32, win_h as f32);
@@ -565,6 +919,9 @@ impl Dock {
         let used = c.used;
         sheet.used = used;
         self.float.hits = hits;
+        self.float.bars_at = self.bars_at.take();
+        self.bars_at = kept;
+        self.float.empty = false;
         let at = POINT { x: self.float.at.0 - pad as i32, y: self.float.at.1 - pad as i32 };
         present(hwnd, &sheet, at, None);
         self.float.sheet = Some(sheet);
@@ -576,6 +933,113 @@ impl Dock {
             }
         }
         self.float.size = (bw, bh);
+    }
+
+    fn float_round(&self, body: &Rect) -> f32 {
+        self.float.morph.as_ref().map_or(22.0 * self.scale, |m| m.round(body, self.scale))
+    }
+
+    /// The colours of the cover on it, which are made once for each
+    fn float_wash(&mut self, t: &Theme) {
+        let art = self.playing().and_then(|p| p.art);
+        let mut h = DefaultHasher::new();
+        art.as_ref().map(|a| Arc::as_ptr(a) as usize).hash(&mut h);
+        [t.raised, t.accent, t.accent2].iter().for_each(|c| (c.0.to_bits(), c.1.to_bits(), c.2.to_bits()).hash(&mut h));
+        let key = h.finish();
+        if self.float.wash.as_ref().is_none_or(|w| w.0 != key) {
+            self.float.wash = Some((key, wash(t, &art)));
+        }
+    }
+
+    /// What is on the player, wherever its body is. On the drop that is only the cover. As that opens, the cover goes to
+    /// its place, and the rest comes in after it.
+    fn draw_card(&mut self, c: &mut Canvas, body: Rect, t: &Theme, words: bool) -> Vec<(Rect, Do)> {
+        let s = self.scale;
+        let (fw, fh) = self.float_body_size(words);
+        let round = self.float_round(&body);
+        let (open, left) = self.float.morph.as_ref().map_or((1.0, 0.0), |m| (m.grown.at.clamp(0.0, 1.0), if m.wide_seed() { smooth(0.4, 0.0, m.swell.at) } else { 0.0 }));
+        if !self.glassy() && open > 0.0 {
+            self.float_wash(t);
+            if let Some((_, p)) = &self.float.wash {
+                let e = 1.5 * s;
+                c.framed(p, body.grown(-e), (round - e).max(0.0), open);
+            }
+        }
+        if open >= 1.0 {
+            // In the middle of it, as it wobbles around that
+            return self.draw_card_on(c, Rect::new(body.x + (body.w - fw) / 2.0, body.y + (body.h - fh) / 2.0, fw, fh), t, words);
+        }
+        let Some((at, radius)) = self.float.morph.as_ref().map(|m| m.cover(&body, s)) else { return Vec::new() };
+        let ink = smooth(0.45, 0.92, open).max(left);
+        let mut hits = Vec::new();
+        if ink > 0.0 {
+            let (clip, was) = (c.clip, c.copy(&body));
+            c.set_clip(&body);
+            // Beside the cover, from where that is now, or as it was on the player beside the dock
+            let (x, y) = if left > 0.0 { (body.x + 2.0 * s, body.y + 4.0 * s) } else { (at.x + at.w - 100.0 * s - 16.0 * s * (1.0 - ink), body.y + (body.h - fh) / 2.0) };
+            hits = self.draw_card_on(c, Rect::new(x, y, fw, fh), t, words);
+            c.clip = clip;
+            // Nothing of its own cover
+            faint(c, &was, ink);
+            let old = Rect::new(x + 12.0 * s, y + 10.0 * s, 88.0 * s, 88.0 * s).grown(11.0 * s);
+            let (ox, oy, was) = was;
+            let part = Rect::new((old.x - ox as f32).max(0.0), (old.y - oy as f32).max(0.0), old.w, old.h);
+            let mut px = was;
+            let (w, h) = (px.w, px.h);
+            let (px0, py0, back) = Canvas::new(w, h, &mut px.px, UNUSED).copy(&part);
+            c.paste(&(ox + px0, oy + py0, back));
+        }
+        c.shadow(at, radius, 9.0 * s * open.max(left));
+        match self.playing().and_then(|p| p.art) {
+            Some(a) => c.framed(&a, at, radius, 1.0),
+            None => {
+                c.round(at, radius, t.surface);
+                self.say(c, "\u{266a}", at.x + at.w / 2.0, at.y + at.h / 2.0, at.w / s * 0.386, 400, t.muted, at.w, crate::view::Side::Middle);
+            }
+        }
+        hits
+    }
+
+    /// Only the bars, over what was behind them
+    pub fn move_float_bars(&mut self) {
+        let (Some(hwnd), Some(at), Some(mut sheet)) = (self.float.hwnd, self.float.bars_at.take(), self.float.sheet.take()) else { return };
+        let (w, h, was) = (sheet.w, sheet.h, sheet.used);
+        let mut c = Canvas::new(w, h, sheet.pixels(), UNUSED);
+        c.paste(&at.1);
+        self.paint_bars(&mut c, &at.0, &self.bars, at.2);
+        let part = c.used;
+        sheet.used = was;
+        present(hwnd, &sheet, self.float_window_pos(), Some(part));
+        (self.float.bars_at, self.float.sheet) = (Some(at), Some(sheet));
+    }
+
+    fn draw_card_on(&mut self, c: &mut Canvas, body: Rect, t: &Theme, words: bool) -> Vec<(Rect, Do)> {
+        let s = self.scale;
+        let body_hover = body.holds(self.float.pointer.0, self.float.pointer.1);
+        let close = Rect::new(body.x + body.w - (7.0 + 22.0) * s, body.y + 7.0 * s, 22.0 * s, 22.0 * s);
+        let over_close = close.holds(self.float.pointer.0, self.float.pointer.1);
+        let mut hits: Vec<(Rect, Do)> = Vec::new();
+        {
+            let old = std::mem::replace(&mut self.pointer, self.float.pointer);
+            self.draw_player(c, body.x + CARD * s, body.y + 2.0 * s, t, &mut hits, BESIDE, true);
+            if words {
+                let r = Rect::new(body.x + CARD * s + 12.0 * s, body.y + 2.0 * s + 100.0 * s, (330.0 - 24.0) * s, 36.0 * s);
+                let mut sung = std::mem::take(&mut self.float.sung);
+                std::mem::swap(&mut self.sung, &mut sung);
+                self.draw_words(c, r, false, false, 1.0, t);
+                std::mem::swap(&mut self.sung, &mut sung);
+                self.float.sung = sung;
+            }
+            self.pointer = old;
+        }
+        // Only there when it is wanted, as it may be on the screen all day
+        if body_hover {
+            c.round(close, 11.0 * s, if over_close { t.badge } else { t.text.alpha(0.12) });
+            let on_badge = if t.badge.lightness() > 0.6 { Colour::hex(0x111114) } else { Colour::hex(0xffffff) };
+            cross(c, close, 3.5 * s, 1.5 * s, if over_close { on_badge } else { t.text });
+        }
+        hits.push((close, Do::Dismiss));
+        hits
     }
 }
 
