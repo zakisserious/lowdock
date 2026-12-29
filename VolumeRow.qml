@@ -1,15 +1,15 @@
 import QtQuick
 
-// How loud one app is, to drag or scroll. Clicking the speaker mutes it.
+// How loud one app or window is, to drag or scroll. Clicking the speaker mutes it.
 Item {
     id: row
 
     required property var sounds
-    required property string app
+    required property var of // an app's id, or streams
     required property var theme
 
-    readonly property real value: sounds.loudness(app)
-    readonly property bool muted: sounds.muted(app)
+    readonly property real value: sounds.loudness(of)
+    readonly property bool muted: sounds.muted(of)
 
     Sign {
         x: 10
@@ -60,12 +60,12 @@ Item {
         property real wheeled: 0
 
         function follow(x: real): void {
-            row.sounds.setLoudness(row.app, (x - track.x) / track.width);
+            row.sounds.setLoudness(row.of, (x - track.x) / track.width);
         }
 
         anchors.fill: parent
         preventStealing: true
-        onPressed: mouse => mouse.x < track.x - 6 ? row.sounds.toggle(row.app) : follow(mouse.x)
+        onPressed: mouse => mouse.x < track.x - 6 ? row.sounds.toggle(row.of) : follow(mouse.x)
         onPositionChanged: mouse => {
             if (pressed && mouse.x >= track.x - 6)
                 follow(mouse.x);
@@ -74,7 +74,7 @@ Item {
             wheeled += wheel.angleDelta.y;
             if (Math.abs(wheeled) < 120)
                 return;
-            row.sounds.change(row.app, wheeled > 0 ? 0.05 : -0.05);
+            row.sounds.change(row.of, wheeled > 0 ? 0.05 : -0.05);
             wheeled = 0;
         }
     }

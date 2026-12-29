@@ -25,7 +25,7 @@ ShellRoot {
     readonly property bool shown: mainDock.out || others.instances.some(d => d.out)
     property var edgeScreen: null // screen whose reveal strip the pointer is on
     readonly property bool atEdge: edgeScreen !== null
-    readonly property string version: "1.8.3"
+    readonly property string version: "1.8.4"
     readonly property alias updater: updates
     property bool settingsOpen: false
     property bool startOpen: false
@@ -923,6 +923,11 @@ ShellRoot {
             windows[((windows.indexOf(activeWindow) + step) % windows.length + windows.length) % windows.length].activate();
     }
 
+    // In a menu: a slider for how loud an app is, and to mute it
+    function volumeRows(app: string): var {
+        return [{ text: "Volume", app, turn: by => sounds.change(app, by), run: () => { sounds.toggle(app); return true; } }, { text: "Mute", checked: sounds.muted(app), run: () => sounds.toggle(app) }];
+    }
+
     // With Ctrl held it is how loud that app is, and nothing else
     function turn(id: string, step: int): void {
         const app = id === "&media" ? appOfPlayer(player) : id;
@@ -1280,16 +1285,19 @@ ShellRoot {
                 { text: "Search", run: () => toggleKeys() },
                 { text: "Remove from Dock", run: () => set("search", false) }
             ];
-        if (id === "&media")
+        if (id === "&media") {
+            const app = appOfPlayer(player);
             return [
                 { text: player?.isPlaying ? "Pause" : "Play", run: () => player?.togglePlaying() },
                 { text: "Next", run: () => player?.next() },
                 { text: "Previous", run: () => player?.previous() },
                 {},
+                ...(sounds.byApp[app] ? [...volumeRows(app), {}] : []),
                 { text: floater.open ? "Put the Player Away" : "Float the Player", signs: ["window-new-symbolic", "window-restore-symbolic"], run: () => floater.toggle() },
                 { text: `Go to ${player?.identity ?? "Player"}`, run: () => raisePlayer() },
                 { text: "Remove from Dock", run: () => set("media", false) }
             ];
+        }
         if (id[0] === "=" || id[0] === "?")
             return [{ text: id[0] === "=" ? "Copy" : "Search", run: () => activate(id, false) }];
 
@@ -1344,7 +1352,7 @@ ShellRoot {
             rows.push({});
 
         if (sounds.byApp[id])
-            rows.push({ text: "Volume", app: id, turn: by => sounds.change(id, by), run: () => { sounds.toggle(id); return true; } }, { text: "Mute", checked: sounds.muted(id), run: () => sounds.toggle(id) }, {});
+            rows.push(...volumeRows(id), {});
 
         rows.push({ text: config.pinned.includes(id) ? "Remove from Dock" : "Keep in Dock", run: () => togglePin(id) });
         if (entry)

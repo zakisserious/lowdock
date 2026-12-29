@@ -69,7 +69,14 @@ Scope {
         id: file
 
         printErrors: false
-        onLoaded: if (lyrics.found === "asking") lyrics.use(text())
+        onLoaded: {
+            if (lyrics.found !== "asking")
+                return;
+            if (text().trim() === "[none]") // from before 1.8.4, which looked less well
+                lyrics.ask();
+            else
+                lyrics.use(text());
+        }
         onLoadFailed: if (lyrics.found === "asking") lyrics.ask()
     }
 
@@ -82,10 +89,12 @@ Scope {
             return;
         asker.about = key;
         const [title, artist, album, length] = song.split("\n");
+        // Searched for without what only this release calls it: "(feat. Somebody)", " - 2011 Remaster"
+        const plain = title.replace(/\s*[(\[](?:feat|ft|with|prod)\b[^)\]]*[)\]]/gi, "").replace(/\s+(?:-\s+|[(\[])[^()\[\]]*\b(?:remaster(?:ed)?|version|edit|mono|stereo|deluxe)\b[^()\[\]]*[)\]]?\s*$/i, "").trim() || title;
         const names = ["--data-urlencode", `track_name=${title}`, "--data-urlencode", `artist_name=${artist}`];
         const more = [...(album ? ["--data-urlencode", `album_name=${album}`] : []), ...(length > 0 ? ["--data-urlencode", `duration=${length}`] : [])];
         asker.length = Number(length);
-        asker.command = ["sh", "-c", asker.script, "sh", dir, String(more.length), ...more, ...names];
+        asker.command = ["sh", "-c", asker.script, "sh", dir, String(more.length), plain, ...more, ...names];
         asker.running = true;
     }
 
@@ -100,12 +109,12 @@ Scope {
         readonly property string script: `mkdir -p -- "$1" && cd -- "$1" || exit
 ls -t | tail -n +200 | while IFS= read -r f; do rm -f -- "$f"; done
 find . -name '*.lrc' -size -8c -mtime +30 -delete
-n=$2; shift 2
+n=$2 plain=$3; shift 3
 get() { curl -s --proto =https --max-time 12 --max-filesize 3M -A lowdock -w '\\n%{http_code}' -G "$@"; }
 out=$(get "$@" https://lrclib.net/api/get)
 case $out in
-*404) shift "$n"
-    out=$(get "$@" https://lrclib.net/api/search) ;;
+*404 | *'"syncedLyrics":null'*200) shift "$n"
+    out=$(get --data-urlencode "track_name=$plain" "$3" "$4" https://lrclib.net/api/search) ;;
 esac
 printf '%s' "$out"`
 
@@ -131,7 +140,7 @@ printf '%s' "$out"`
             found = "failed";
             return;
         }
-        file.setText(words || "[none]");
+        file.setText(words || "[no]");
         use(words);
     }
 

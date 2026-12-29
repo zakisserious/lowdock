@@ -1977,6 +1977,7 @@ PanelWindow {
                                 readonly property real cardWidth: Math.min(340, win.previewRoom / Math.max(1, windows.length) - 20)
                                 readonly property bool current: win.previewId === modelData
                                 readonly property var player: root.playerOf(modelData)
+                                readonly property var heard: sounds.byWindow(modelData, win.windowsByApp[modelData] ?? [])
 
                                 // A browser has no player for some seconds between two songs. What it played
                                 // keeps its place, or the preview would shrink away from under the pointer.
@@ -2047,13 +2048,44 @@ PanelWindow {
                                             values: group.windows
                                         }
 
-                                        PreviewCard {
-                                            app: group.modelData
-                                            enabled: group.current
-                                            live: group.visible
-                                            maxWidth: group.cardWidth
+                                        Column {
+                                            id: cell
+
+                                            required property var modelData
+                                            readonly property var streams: group.heard.of[group.windows.indexOf(modelData)] ?? []
+
+                                            PreviewCard {
+                                                id: card
+
+                                                modelData: cell.modelData
+                                                app: group.modelData
+                                                enabled: group.current
+                                                live: group.visible
+                                                maxWidth: group.cardWidth
+                                            }
+
+                                            VolumeRow {
+                                                visible: cell.streams.length > 0
+                                                enabled: group.current
+                                                width: card.width
+                                                height: 30
+                                                sounds: win.sounds
+                                                of: cell.streams
+                                                theme: win.theme
+                                            }
                                         }
                                     }
+                                }
+
+                                // What can't be told to be from one of the windows
+                                VolumeRow {
+                                    visible: group.heard.rest.length > 0
+                                    enabled: group.current
+                                    width: cards.width
+                                    height: 30
+                                    sounds: win.sounds
+                                    of: group.heard.rest
+                                    theme: win.theme
                                 }
 
                                 // What it plays, and the buttons for it. They are at the right, where they
@@ -2623,7 +2655,7 @@ component MenuRow: Rectangle {
 
         sourceComponent: VolumeRow {
             sounds: win.sounds
-            app: row.modelData.app
+            of: row.modelData.app
             theme: win.theme
         }
     }

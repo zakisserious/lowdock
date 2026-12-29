@@ -56,7 +56,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
   next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.
 - **A settings popup.** Sliders, switches and colours that change the dock as you move them. No files to edit.
-- **Window previews.** Rest on a running app to see its windows live, then click one to go to it, or middle click to close it.
+- **Window previews.** Rest on a running app to see its windows live, then click one to go to it, or middle click to close it. On Linux each window that plays something has its own volume slider there.
 - **Polite.** Reserves no screen space and only takes keyboard focus when you ask it to.
 - **USB drives.** A stick or memory card shows up while it's in. Click to open it, right click to eject it.
 - **Colors from the music.** If you like, the dock takes on the colors of the cover of what's playing.
