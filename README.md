@@ -85,47 +85,47 @@ Filmed on Hyprland with 1.8.2. The windows and files in it are made up, and so i
 
 <table>
 <tr>
-<td width="50%"><b>Icons that grow, with their names</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/icons.gif" alt="Icons that grow, with their names"></td>
-<td width="50%"><b>Live window previews</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/previews.gif" alt="Live window previews"></td>
+<td width="50%"><b>Icons that grow, with their names</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/icons.webp" alt="Icons that grow, with their names"></td>
+<td width="50%"><b>Live window previews</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/previews.webp" alt="Live window previews"></td>
 </tr>
 <tr>
-<td width="50%"><b>Hides for windows, and comes back at the edge</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/hides.gif" alt="Hides for windows, and comes back at the edge"></td>
-<td width="50%"><b>Type to search, convert, count and set a timer</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/search.gif" alt="Type to search, convert, count and set a timer"></td>
+<td width="50%"><b>Hides for windows, and comes back at the edge</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/hides.webp" alt="Hides for windows, and comes back at the edge"></td>
+<td width="50%"><b>Type to search, convert, count and set a timer</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/search.webp" alt="Type to search, convert, count and set a timer"></td>
 </tr>
 <tr>
-<td width="50%"><b>The Start menu</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/start.gif" alt="The Start menu"></td>
-<td width="50%"><b>Right-click menus</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/menu.gif" alt="Right-click menus"></td>
+<td width="50%"><b>The Start menu</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/start.webp" alt="The Start menu"></td>
+<td width="50%"><b>Right-click menus</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/menu.webp" alt="Right-click menus"></td>
 </tr>
 <tr>
-<td width="50%"><b>Drag to reorder, pull a divider to resize</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/move.gif" alt="Drag to reorder, pull a divider to resize"></td>
-<td width="50%"><b>Folders, and folders of apps</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/folders.gif" alt="Folders, and folders of apps"></td>
+<td width="50%"><b>Drag to reorder, pull a divider to resize</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/move.webp" alt="Drag to reorder, pull a divider to resize"></td>
+<td width="50%"><b>Folders, and folders of apps</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/folders.webp" alt="Folders, and folders of apps"></td>
 </tr>
 <tr>
-<td width="50%"><b>Lyrics, and dancing to the music</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/lyrics.gif" alt="Lyrics, and dancing to the music"></td>
-<td width="50%"><b>A player you can pull off the dock</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/player.gif" alt="A player you can pull off the dock"></td>
+<td width="50%"><b>Lyrics, and dancing to the music</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/lyrics.webp" alt="Lyrics, and dancing to the music"></td>
+<td width="50%"><b>A player you can pull off the dock</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/player.webp" alt="A player you can pull off the dock"></td>
 </tr>
 <tr>
-<td width="50%"><b>Says what plays, in the colors of its cover</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/song.gif" alt="Says what plays, in the colors of its cover"></td>
-<td width="50%"><b>Liquid glass</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/glass.gif" alt="Liquid glass"></td>
+<td width="50%"><b>Says what plays, in the colors of its cover</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/song.webp" alt="Says what plays, in the colors of its cover"></td>
+<td width="50%"><b>Liquid glass</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/glass.webp" alt="Liquid glass"></td>
 </tr>
 <tr>
-<td width="50%"><b>Six pets</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/pets.gif" alt="Six pets"></td>
-<td width="50%"><b>The weather, with rain on the glass</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/weather.gif" alt="The weather, with rain on the glass"></td>
+<td width="50%"><b>Six pets</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/pets.webp" alt="Six pets"></td>
+<td width="50%"><b>The weather, with rain on the glass</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/weather.webp" alt="The weather, with rain on the glass"></td>
 </tr>
 <tr>
-<td width="50%"><b>And snow</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/snow.gif" alt="And snow"></td>
-<td width="50%"><b>What you copied, system stats and a shelf for files</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/tools.gif" alt="What you copied, system stats and a shelf for files"></td>
+<td width="50%"><b>And snow</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/snow.webp" alt="And snow"></td>
+<td width="50%"><b>What you copied, system stats and a shelf for files</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/tools.webp" alt="What you copied, system stats and a shelf for files"></td>
 </tr>
 <tr>
-<td width="50%"><b>A clock with a calendar</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/clock.gif" alt="A clock with a calendar"></td>
-<td width="50%"><b>Bottom, left or right</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/sides.gif" alt="Bottom, left or right"></td>
+<td width="50%"><b>A clock with a calendar</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/clock.webp" alt="A clock with a calendar"></td>
+<td width="50%"><b>Bottom, left or right</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/sides.webp" alt="Bottom, left or right"></td>
 </tr>
 <tr>
-<td width="50%"><b>All of it from the keyboard</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/keyboard.gif" alt="All of it from the keyboard"></td>
-<td width="50%"><b>Unread badges and download progress</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/badges.gif" alt="Unread badges and download progress"></td>
+<td width="50%"><b>All of it from the keyboard</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/keyboard.webp" alt="All of it from the keyboard"></td>
+<td width="50%"><b>Unread badges and download progress</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/badges.webp" alt="Unread badges and download progress"></td>
 </tr>
 <tr>
-<td colspan="2"><b>Everything in the settings</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/settings.gif" alt="Everything in the settings"></td>
+<td colspan="2"><b>Everything in the settings</b><br><img src="https://raw.githubusercontent.com/zakisserious/lowdock/media/features/settings.webp" alt="Everything in the settings"></td>
 </tr>
 </table>
 
