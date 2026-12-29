@@ -8,7 +8,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 **Dancing to your music**
 
-![The dock's upper edge and its icons moving in waves with a song](https://raw.githubusercontent.com/zakisserious/lowdock/media/features/dancing.gif)
+![The dock's upper edge and its icons moving in waves with a song](assets/dancing.webp)
 
 [See every feature](#every-feature-moving), or the [whole film](https://github.com/zakisserious/lowdock/releases/download/v1.8.2/lowdock-all-features.mp4) (under 3 minutes, no sound).
 
