@@ -6,6 +6,10 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 ![The dock with a magnified icon, its glass bending the wallpaper](assets/dock.png)
 
+**Dancing to your music**
+
+![The dock's upper edge and its icons moving in waves with a song](assets/dancing.gif)
+
 **On Hyprland**
 
 ![The dock on Hyprland: a live window preview, pausing the song from it and going on to the next](assets/hyprland-previews.gif)
