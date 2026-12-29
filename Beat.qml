@@ -31,8 +31,11 @@ Scope {
     property real since: 0
 
     function hear(now: var): void {
-        low = low.map((v, i) => v + (now[i] - v) * (now[i] < v ? 0.15 : 0.004));
-        high = high.map((v, i) => v + (now[i] - v) * (now[i] > v ? 0.3 : 0.004));
+        // How much of the way to go each time, so that it dances the same at 30 times a second as at 60
+        const part = of => light ? 1 - (1 - of) ** 2 : of;
+        const [down, slow, up] = [part(0.15), part(0.004), part(0.3)];
+        low = low.map((v, i) => v + (now[i] - v) * (now[i] < v ? down : slow));
+        high = high.map((v, i) => v + (now[i] - v) * (now[i] > v ? up : slow));
         heard = now.map((v, i) => Math.pow(Math.max(0, Math.min(1, (v - low[i]) / Math.max(0.2, high[i] - low[i]))), 1.2));
 
         // A beat is when the low notes jump
@@ -42,7 +45,7 @@ Scope {
             glow = 1;
             speeds = speeds.map((v, i) => v + 15 * Math.exp(-(((i - (places - 1) / 2) / 1.6) ** 2)));
         }
-        bass += (deep - bass) * 0.25;
+        bass += (deep - bass) * part(0.25);
     }
 
     function move(time: real): void {

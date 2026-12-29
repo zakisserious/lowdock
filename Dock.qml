@@ -40,7 +40,7 @@ PanelWindow {
     readonly property bool settled: config.autoHide ? resting : out && !(root.fullscreenOn(screen) ?? true)
 
     readonly property bool givingBack: giveBack.running
-    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false) || root.floater.pulling || root.floater.returning || current && root.tools.dragging
+    readonly property bool pointed: hovering || popupHover.hovered || dropHover.hovered || (statusLoader.item?.hovered ?? false) || root.floater.pulling || root.floater.returning || pouring || current && root.tools.dragging
 
     function place(to: ShellScreen): void {
         screen = to;
@@ -377,10 +377,37 @@ PanelWindow {
     }
 
     // The player is dragged off the dock, from its preview or from the drop
-    function pull(at: point, from: point): void {
+    function pull(at: point, from: point, seed: rect): void {
         const p = scene.mapFromItem(null, at.x, at.y);
-        root.floater.pull(Qt.point(screen.x + p.x, screen.y + p.y), from);
+        root.floater.pull(Qt.point(screen.x + p.x, screen.y + p.y), from, win, seed);
     }
+
+    // And the other way round: from the screen to this layout
+    function fromScreen(r: rect): rect {
+        const x = r.x + scene.x, y = r.y + scene.y;
+        if (turn === 90)
+            return Qt.rect(y, depth - x - r.width, r.height, r.width);
+        if (turn === -90)
+            return Qt.rect(y, x, r.height, r.width);
+        return Qt.rect(x, y, r.width, r.height);
+    }
+
+    function onScreen(r: rect): rect {
+        const at = toWindow(r);
+        return Qt.rect(at.x - scene.x, at.y - scene.y, at.width, at.height);
+    }
+
+    // For the player, which comes out of the dock and goes back in: where that and the cover on it are
+    readonly property rect slabThere: onScreen(Qt.rect(pill.x, pill.y, pill.width, pill.height))
+    readonly property rect coverThere: {
+        const i = win.slots.indexOf("&media");
+        const size = (i < 0 ? 28 : win.icon * (win.geometry.scales[i] ?? 1)) * 0.88;
+        const x = i < 0 ? pill.x + pill.width / 2 : win.geometry.left + win.geometry.centres[i];
+        return onScreen(i < 0 ? Qt.rect(x - size / 2, pill.y + pill.height / 2 - size / 2, size, size) : Qt.rect(x - size / 2, pill.y + pill.height - 14 - size * 1.068, size, size));
+    }
+    readonly property bool pouring: root.floater.poured && root.floater.host === win
+    // How much of the cover is on the dock, and not on the drop
+    readonly property real coverHere: pouring && root.floater.morph.on ? Math.max(0, Math.min(1, root.floater.morph.grown)) : 1
 
     function pulled(): void {
         if (!root.floater.pulling)
@@ -388,6 +415,7 @@ PanelWindow {
         root.floater.letGo();
         previewId = "";
         drop.open = false;
+        drop.taken = false;
     }
 
     // When always shown, the dock reserves its own space inside the frame instead
@@ -608,7 +636,7 @@ PanelWindow {
     }
 
     // The player is held, to be pulled off the dock
-    readonly property bool playerHeld: mediaCard.pressed || face.held || win.current && root.floater.pulling
+    readonly property bool playerHeld: mediaCard.pressed || face.held || mouseArea.onCover || win.current && root.floater.pulling
 
     // Not while the player is held: Hyprland lets go of the mouse button when the dock asks for the keyboard
     Timer {
@@ -955,6 +983,8 @@ PanelWindow {
         MouseArea {
             id: mouseArea
 
+            property bool onCover: false // it may be pulled off the dock
+            property bool pulls: false
             property bool handled: false // this press became a drag, resize or menu, not a click
             property point last
 
@@ -976,6 +1006,7 @@ PanelWindow {
                 root.take(win, true);
                 handled = false;
                 win.pressedId = "";
+                onCover = pulls = false;
                 if (win.catching && (mouse.y < win.depth - win.margin - win.pillHeight - win.overflow || mouse.x < win.rowLeft - win.pad || mouse.x > win.rowLeft + win.rowWidth + win.pad)) {
                     handled = true;
                     root.hide();
@@ -988,11 +1019,12 @@ PanelWindow {
                     win.resizeFrom = { y: mouse.y, size: config.iconSize };
                 else if (id && !/^[@&=?!%^/]/.test(id))
                     win.pressedId = id;
+                onCover = id === "&media" && root.player !== null && mouse.y > height - win.margin - win.pillHeight - win.overflow;
                 win.pressedAt = mouse.x;
                 win.pressedY = mouse.y;
             }
             onPressAndHold: mouse => {
-                if (mouse.button !== Qt.LeftButton || win.popupOpen || win.dragId || win.hot < 0)
+                if (mouse.button !== Qt.LeftButton || win.popupOpen || win.dragId || win.hot < 0 || pulls)
                     return;
                 handled = true;
                 win.pressedId = "";
@@ -1003,6 +1035,15 @@ PanelWindow {
                     const size = win.resizeFrom.size + win.resizeFrom.y - mouse.y;
                     config.iconSize = Math.max(28, Math.min(96, size));
                     handled = true;
+                    return;
+                }
+                if (onCover && !pulls && Math.hypot(mouse.x - win.pressedAt, mouse.y - win.pressedY) > 10)
+                    pulls = handled = true;
+                if (pulls)
+                    win.hovering = false; // it is out of the dock
+                if (pulls) { // by its middle
+                    const size = root.floater.size;
+                    win.pull(mouseArea.mapToItem(null, mouse.x, mouse.y), Qt.point(size.width / 2 - 4, size.height / 2 - 2), win.coverThere);
                     return;
                 }
                 root.take(win, false);
@@ -1022,6 +1063,13 @@ PanelWindow {
                 }
             }
             onReleased: mouse => {
+                if (pulls) {
+                    onCover = pulls = false;
+                    win.hovering = false;
+                    win.pulled();
+                    return;
+                }
+                onCover = false;
                 win.listening = false; // not before, as a drag ends when the keyboard goes to another window
                 win.pressedId = "";
                 if (win.resizeFrom) {
@@ -1036,6 +1084,9 @@ PanelWindow {
                 win.hovering = mouse.y > height - win.margin - win.pillHeight - win.overflow && mouse.x > win.rowLeft - win.pad && mouse.x < win.rowLeft + win.rowWidth + win.pad;
             }
             onCanceled: {
+                if (pulls)
+                    win.pulled();
+                onCover = pulls = false;
                 win.pressedId = "";
                 win.resizeFrom = null;
                 root.endDrag(false);
@@ -1417,7 +1468,7 @@ PanelWindow {
                             anchors.margins: parent.width * 0.06
                             radius: width * 0.22
                             color: theme.raised
-                            opacity: root.player?.isPlaying ? 1 : 0.6
+                            opacity: win.coverHere * (root.player?.isPlaying ? 1 : 0.6)
 
                             Image {
                                 anchors.fill: parent
@@ -1446,6 +1497,7 @@ PanelWindow {
                         // How far a download, or the song, has got
                         Rectangle {
                             visible: slot.working
+                            opacity: slot.media ? win.coverHere : 1
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: parent.height - height - 1
                             width: parent.width * 0.84
@@ -1620,13 +1672,32 @@ PanelWindow {
                 }
             }
 
+            // The player, on its way out or back in
+            Loader {
+                active: win.pouring
+
+                sourceComponent: Liquid {
+                    morph: root.floater.morph
+                    theme: win.theme
+                    pill: pill
+                    laid: r => win.fromScreen(r)
+                    glass: win.glass
+                    backdrop: win.glass ? backdrop : null
+                    picture: scene
+                    watch: [dock.y, scene.x, scene.y, win.turn, win.width, win.height]
+                    waves: pill.waves
+                    fill: win.glass ? Qt.alpha(theme.surface, config.opacity ?? 0.3) : pill.fill
+                }
+            }
+
             // What the dock tells about, on a drop that comes out of it
             Item {
                 id: drop
 
                 property bool open: false // to the whole player
+                property bool taken: false // it was pulled off, and is the player's own drop now
                 readonly property string kind: open ? "player" : root.live.kind === "lyrics" && win.wingRoom >= 150 ? "" : root.live.kind
-                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting && !root.floater.pulling
+                readonly property bool shown: kind !== "" && win.out && !popup.visible && !field.visible && !win.dragId && !win.resizeFrom && !win.panelOpen && !win.aboveShooting && !root.floater.pulling && !win.pouring
                 property real rise: shown ? 1 : 0
                 property real across: face.wanted.width
                 property real tall: face.wanted.height
@@ -1660,7 +1731,7 @@ PanelWindow {
                 y: pill.y + pill.height / 2 - height / 2 - (pill.height / 2 + gap + waves + fullHeight / 2) * Math.max(0, rise)
                 onShownChanged: if (!shown && !root.floater.pulling) open = false
 
-                Behavior on rise { SpringAnimation { spring: 3.6; damping: 0.3; epsilon: 0.003 } }
+                Behavior on rise { enabled: !drop.taken; SpringAnimation { spring: 3.6; damping: 0.3; epsilon: 0.003 } }
                 Behavior on across { enabled: drop.visible; SpringAnimation { spring: 4; damping: 0.36; epsilon: 0.2 } }
                 Behavior on tall { enabled: drop.visible; SpringAnimation { spring: 4; damping: 0.36; epsilon: 0.2 } }
                 Behavior on gap { SpringAnimation { spring: 4; damping: 0.4; epsilon: 0.2 } }
@@ -1731,7 +1802,11 @@ PanelWindow {
                             else if (kind === "note")
                                 root.live.dismiss();
                         }
-                        onPulled: (at, from) => win.pull(at, from)
+                        onPulled: (at, from) => {
+                            const seed = win.onScreen(Qt.rect(drop.x, drop.y, drop.width, drop.height));
+                            drop.taken = root.floater.liquid;
+                            win.pull(at, from, seed);
+                        }
                         onDropped: win.pulled()
                     }
                 }
@@ -1819,6 +1894,33 @@ PanelWindow {
                 active: config.lively && !root.still.wanted
             }
 
+            // What is on the drop. Over everything, as it is what the pointer has
+            Loader {
+                id: pouredFace
+
+                readonly property rect at: win.pouring ? win.fromScreen(root.floater.morph.body) : Qt.rect(0, 0, 0, 0)
+
+                active: win.pouring
+                x: at.x + (at.width - width) / 2
+                y: at.y + (at.height - height) / 2
+                width: win.sideways ? at.height : at.width
+                height: win.sideways ? at.width : at.height
+                transform: [
+                    Scale { origin.x: pouredFace.width / 2; origin.y: pouredFace.height / 2; yScale: win.flipped ? -1 : 1 },
+                    Rotation { origin.x: pouredFace.width / 2; origin.y: pouredFace.height / 2; angle: -win.turn }
+                ]
+
+                sourceComponent: PlayerFace {
+                    enabled: false // the pointer is somebody else's
+                    player: root.player
+                    theme: win.theme
+                    lyrics: root.lyrics
+                    cover: root.floater.morph.cover
+                    round: root.floater.morph.round
+                    grown: Math.max(0, Math.min(1, root.floater.morph.grown))
+                }
+            }
+
             // Icon being dragged off the dock
             Item {
                 id: dragIcon
@@ -1873,7 +1975,7 @@ PanelWindow {
                 readonly property bool preview: !win.popupOpen && win.previewId !== ""
 
                 visible: (win.popupOpen || preview) && !win.aboveShooting
-                opacity: root.floater.pulling ? 0 : 1
+                opacity: root.floater.pulling || win.pouring ? 0 : 1
                 // Previews glide from app to app
                 property bool settled: false
 
@@ -1955,7 +2057,7 @@ PanelWindow {
                         node: current ? sounds.byApp[root.appOfPlayer(player)]?.[0] ?? null : null
                         lyrics: root.lyrics
                         movable: true
-                        onPulled: (at, from) => win.pull(at, from)
+                        onPulled: (at, from) => win.pull(at, from, win.onScreen(Qt.rect(popup.x, popup.y, popup.width, popup.height)))
                         onDropped: win.pulled()
                         onCurrentChanged: if (current) win.previewGroup = this
                         onRaised: root.raisePlayer()

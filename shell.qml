@@ -580,6 +580,10 @@ ShellRoot {
         lyrics: root.lyrics
     }
 
+    function soundOf(player: var): var {
+        return sounds.byApp[appOfPlayer(player)]?.[0] ?? null;
+    }
+
     function timeOf(seconds: int): string {
         return timers.say(seconds);
     }

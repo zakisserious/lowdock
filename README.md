@@ -50,8 +50,8 @@ It stays out until a window is in its way, then hides until you rest the pointer
   Click the song for the whole player, or the microphone to mute it.
 - **Lyrics.** Switch them on in the settings, and the player shows the line that is sung. They can stay on the dock too, for
   as long as the song plays: on its left or right end, on both, or above it.
-- **A player to put anywhere.** Drag the player off the dock and it becomes a small window that stays where you leave it.
-  Drop it on the dock again, or close it, to put it away.
+- **A player to put anywhere.** Drag the song's cover off the dock. It comes out as a drop, on a neck that thins and snaps, and
+  opens into a small player that stays where you leave it. Drop it on the dock again, or close it, and the dock swallows it.
 - **Pause it from its preview.** Point at Spotify or a browser that plays a video to pause it, or go back or on to the
   next where it can, with a small visualizer beside that. On Linux it shows the notes if you have `cava`.
 - **Gets out of the way by itself.** Only for a window that would be under it, not whenever one is open.

@@ -13,6 +13,8 @@ Item {
     property var lyrics: null
     property bool movable: false // can be pulled away
     property real beside: 0 // left free at the right of the title
+    property bool bare: false // the cover is drawn by somebody else
+    property real words: 1 // how much there is of all but the cover
     property int every: 500 // how often it looks how far the song is
     readonly property bool sings: lyrics?.room ?? false
 
@@ -59,12 +61,40 @@ Item {
         onActiveChanged: if (!active) card.dropped()
     }
 
-    ClippingRectangle {
+    // To be read on any colour
+    readonly property color quiet: Qt.alpha(theme.text, 0.66)
+
+    MouseArea {
         x: 8
         y: 8
         width: 88
         height: 88
-        radius: 10
+        onClicked: card.raised()
+    }
+
+    // The shadow of the cover
+    Repeater {
+        model: card.bare ? 0 : 4
+
+        Rectangle {
+            required property int index
+
+            x: 8 - index
+            y: 10 - index
+            width: 88 + index * 2
+            height: width
+            radius: 12 + index
+            color: Qt.rgba(0, 0, 0, 0.09)
+        }
+    }
+
+    ClippingRectangle {
+        visible: !card.bare
+        x: 8
+        y: 8
+        width: 88
+        height: 88
+        radius: 12
         color: card.theme.surface
 
         Text {
@@ -77,18 +107,14 @@ Item {
         Image {
             anchors.fill: parent
             asynchronous: true
-            source: card.player?.trackArtUrl ?? ""
+            source: card.bare ? "" : card.player?.trackArtUrl ?? ""
             sourceSize: Qt.size(176, 176)
             fillMode: Image.PreserveAspectCrop
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: card.raised()
         }
     }
 
     Column {
+        opacity: card.words
         x: 108
         y: 9
         width: parent.width - 118
@@ -110,7 +136,7 @@ Item {
             text: card.player?.trackArtist || card.player?.trackAlbum || ""
             textFormat: Text.PlainText
             elide: Text.ElideRight
-            color: card.theme.muted
+            color: card.quiet
             font.family: "Rubik"
             font.pixelSize: 12
         }
@@ -118,13 +144,16 @@ Item {
 
     MediaButtons {
         x: 100
-        y: 44
+        y: 43
+        opacity: card.words
         player: card.player
         theme: card.theme
+        disc: true
     }
 
     Bars {
         visible: active
+        opacity: card.words
         x: 218
         y: 45
         width: 100
@@ -142,6 +171,7 @@ Item {
         id: bar
 
         visible: length > 0
+        opacity: card.words
         x: 108
         y: 76
         width: parent.width - 120
@@ -160,12 +190,26 @@ Item {
                 radius: 2
                 color: card.theme.accent
             }
+
+            // To hold it by
+            Rectangle {
+                x: parent.width * bar.done - width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: 11
+                height: 11
+                radius: 5.5
+                color: card.theme.text
+                scale: seek.enabled && (seek.containsMouse || seek.pressed) ? 1 : 0
+                visible: scale > 0
+
+                Behavior on scale { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+            }
         }
 
         Text {
             y: 9
             text: card.time(seek.pressed ? bar.length * bar.at : card.player?.position ?? 0)
-            color: card.theme.muted
+            color: card.quiet
             font.family: "Rubik"
             font.pixelSize: 10
         }
@@ -174,7 +218,7 @@ Item {
             y: 9
             anchors.right: parent.right
             text: card.time(bar.length)
-            color: card.theme.muted
+            color: card.quiet
             font.family: "Rubik"
             font.pixelSize: 10
         }
@@ -184,6 +228,7 @@ Item {
 
             anchors.fill: parent
             enabled: card.player?.canSeek ?? false
+            hoverEnabled: true
             preventStealing: true
             onReleased: card.player.position = bar.length * bar.at
         }
@@ -192,6 +237,7 @@ Item {
     // The line that is sung, below it all
     Loader {
         active: card.lyrics !== null
+        opacity: card.words
         x: 12
         y: 100
         width: parent.width - 24
