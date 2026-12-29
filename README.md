@@ -8,7 +8,7 @@ It stays out until a window is in its way, then hides until you rest the pointer
 
 **Dancing to your music**
 
-![The dock's upper edge and its icons moving in waves with a song](assets/dancing.gif)
+![The dock's upper edge and its icons moving in waves with a song](assets/dancing.webp)
 
 **On Hyprland**
 
