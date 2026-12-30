@@ -301,7 +301,9 @@ impl Dock {
                 // Down behind the edge
                 m.on |= m.shown;
                 m.now.open = false;
-            } else if !m.shown || !m.now.open || m.key != state && m.looked.elapsed() > Duration::from_millis(200) {
+            } else if !m.shown || !m.now.open || m.key != state && m.looked.elapsed() > Duration::from_millis(200) && (m.key != 0 || !m.on) {
+                // Its glass is looked at before it comes up or once it stands still, or it would stop on its way
+                let look = m.key == 0 && !m.on || !m.shown;
                 if !std::mem::replace(&mut m.now.open, true) {
                     if !self.animates() {
                         m.now.slide = 1.0;
@@ -309,9 +311,9 @@ impl Dock {
                         m.now.row.arrive(0.0);
                     }
                 }
-                self.draw_mirror(m, s, true);
+                self.draw_mirror(m, s, look);
                 (m.key, m.on) = (state, true);
-            } else if self.glassy() && !self.filled {
+            } else if self.glassy() && !self.filled && !m.on {
                 // Something may have changed behind it, and then only its glass is drawn again
                 let mut changed = m.looked.elapsed() > Duration::from_secs(5);
                 let looked = m.looked;

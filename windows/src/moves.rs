@@ -53,9 +53,14 @@ pub fn swell(t: f32, from: f32) -> f32 {
     if t <= 0.0 { from } else { 1.0 - (1.0 - from) * (-17.0 * t).exp() * (15.0 * t).cos() }
 }
 
+/// The most that coming up goes on in one frame. After a late one it is slower for a moment, which nobody sees, and a jump they would.
+pub const LATE: f32 = 0.022;
+
 /// How long the last icon waits when the dock comes up, and how long it takes to have come
-const WAITS: f32 = 0.13;
-const COMES: f32 = 0.42;
+const WAITS: f32 = 0.07;
+const COMES: f32 = 0.4;
+/// How large it is when the dock starts to come up, so that the dock never comes empty
+const FROM: f32 = 0.6;
 
 /// What shows the app in use. It goes over to the next one like something liquid: the side in front first
 #[derive(Default)]
@@ -148,7 +153,7 @@ impl Row {
             on = true;
         }
         if let Some((t, _)) = &mut self.came {
-            *t += step;
+            *t += step.min(LATE);
             on = true;
             self.came.take_if(|c| c.0 > WAITS + COMES);
         }
@@ -199,7 +204,7 @@ impl Row {
     pub fn here(&self, i: usize) -> f32 {
         let (Some((t, at)), Some(p)) = (self.came, self.places.get(i)) else { return 1.0 };
         let wait = WAITS * ((p.rest - at).abs() / (self.width * 0.6).max(1.0)).min(1.0);
-        swell(t - wait, 0.0).max(0.0)
+        swell(t - wait, FROM)
     }
 
     pub fn off(&self, i: usize) -> f32 {
@@ -437,8 +442,8 @@ mod tests {
         let mut r = Row::default();
         set(&mut r, &["a", "b", "c"], true);
         r.arrive(-50.0);
-        assert_eq!((r.size(0), r.size(2)), (0.0, 0.0));
-        (0..9).for_each(|_| assert!(go(&mut r)));
+        assert_eq!((r.size(0), r.size(2)), (FROM, FROM));
+        (0..5).for_each(|_| assert!(go(&mut r)));
         assert!(r.size(0) > r.size(1) && r.size(1) > r.size(2));
         let frames = (0..200).take_while(|_| go(&mut r)).count();
         assert!(frames < 50 && r.size(0) == 1.0 && r.size(2) == 1.0, "{frames}");

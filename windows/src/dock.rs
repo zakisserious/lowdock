@@ -1453,7 +1453,16 @@ impl Dock {
         self.away = None;
         if !self.open {
             self.open = true;
-            self.behind = None;
+            if self.slide <= 0.0 {
+                // What is behind it is looked at before it moves, as it would stand still for that halfway up
+                (self.behind, self.behind_all) = (None, false);
+                if self.glassy() {
+                    self.look_behind();
+                }
+                self.last_frame = Instant::now();
+            } else {
+                self.stale = true;
+            }
             self.dirty = true;
             if self.slide < 0.4 && self.animates() {
                 self.row.arrive(self.cursor - self.row() / 2.0);
@@ -1556,6 +1565,7 @@ impl Dock {
 
     /// Up with a little swing, and away without. Says whether it moved
     fn slide_on(&mut self, step: f32) -> bool {
+        let step = step.min(crate::moves::LATE);
         let mut to = crate::live::Spring { at: self.slide, speed: self.slide_speed };
         let on = to.go(self.open as u8 as f32, if self.open { 300.0 } else { 260.0 }, if self.open { 26.0 } else { 34.0 }, 0.003, step);
         (self.slide, self.slide_speed) = (to.at.max(0.0), to.speed);
@@ -2201,7 +2211,7 @@ impl Dock {
     // ---- Each frame ----
 
     fn tick(&mut self) {
-        let step = self.last_frame.elapsed().as_secs_f32().min(0.1);
+        let step = self.last_frame.elapsed().as_secs_f32().min(0.05); // late, it goes on from there instead of jumping ahead
         self.last_frame = Instant::now();
         // It may have been busy when they left
         self.files_over &= crate::drop::OVER.load(Ordering::Relaxed);
@@ -2273,6 +2283,7 @@ impl Dock {
         self.follow_float(step);
         self.dirty |= self.squash_now() | self.coming.moving(Instant::now()) | self.popping.is_some();
         let moving = self.move_things(step);
+        let moves = moving;
         self.dirty |= moving;
         self.step = step;
         let to = matches!(self.popup, Popup::Start(_)) as u8 as f32;
@@ -2282,7 +2293,8 @@ impl Dock {
             self.turn = crate::live::Spring::still(to);
         }
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
-        let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
+        // The icons grow once it is up
+        let on = self.engaged() && self.drag.is_none() && self.resize.is_none() && (self.slide > 0.7 || self.mag > 0.0);
         let mag = toward(self.mag, on as u8 as f32, 18.0);
         let slid = self.slide;
         let slide = if self.animates() {
@@ -2324,7 +2336,9 @@ impl Dock {
             }
             // Where that takes long or never works, it mostly leaves it be, as the dock stands still meanwhile
             let wait = if self.calm() { Duration::from_millis(100) } else if self.live() || (self.behind.is_none() || bigger) && !self.missed { Duration::from_millis(33) } else { aside::glass_wait(self.misses, self.glass_took) };
-            if self.glassy() && self.pictured.elapsed() > wait && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
+            // Not while something moves, as that would stand still meanwhile
+            let later = self.animates() && self.behind.is_some() && !bigger && (moves || self.slide != self.open as u8 as f32 || self.mag > 0.0 && self.mag < 1.0) && self.pictured.elapsed() < Duration::from_secs(3);
+            if self.glassy() && !later && self.pictured.elapsed() > wait && (self.live() || self.behind.is_none() || (self.stale || bigger) && self.can_hide) {
                 let since = Instant::now();
                 self.look_behind();
                 self.glass_took = since.elapsed();
@@ -2454,7 +2468,16 @@ impl Dock {
         };
         let on_screen = Rect::new(r.x + self.at.x as f32, r.y + self.at.y as f32, r.w, r.h);
         // Out of sight of pictures only for as long as this one takes
-        let step_aside = !self.live() && self.can_hide;
+        // There is nothing of it yet before it comes up, unless another window of it is there
+        let away = self.slide <= 0.0;
+        let there = |h: HWND| {
+            let mut r = RECT::default();
+            let seen = unsafe { IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() };
+            let [left, top, right, bottom] = [r.left, r.top, r.right, r.bottom].map(|v| v as f32);
+            seen && left < on_screen.x + on_screen.w && right > on_screen.x && top < on_screen.y + on_screen.h && bottom > on_screen.y
+        };
+        let clear = away && !self.all.iter().any(|&h| h != self.hwnd && h != self.status.hwnd && there(h));
+        let step_aside = !self.live() && self.can_hide && !clear;
         if step_aside {
             self.hide_from_pictures(true);
             desktop::wait_for_screen();
@@ -2465,7 +2488,7 @@ impl Dock {
             let picture = desktop::behind(&mut self.capture, &on_screen);
             let corner = area.and_then(|a| desktop::behind(&mut self.capture_status, &a));
             // Now and then Windows is late to leave it out. Glass that shows itself gets stranger each time.
-            let main = picture.as_ref().zip(self.sheet.as_mut()).is_some_and(|(p, s)| desktop::shows(p, s, (-(r.x as i32), -(r.y as i32))));
+            let main = !away && picture.as_ref().zip(self.sheet.as_mut()).is_some_and(|(p, s)| desktop::shows(p, s, (-(r.x as i32), -(r.y as i32))));
             let small = area == Some(self.status.area()) && self.status.shown && corner.as_ref().is_some_and(|p| self.status.is_in(p));
             if !main && !small {
                 break (picture, corner);
@@ -3812,8 +3835,8 @@ impl Dock {
         self.close_settings();
         self.look();
         self.close_popup();
+        self.keys = true; // first, as the glass is looked at for all of the menu then
         self.show();
-        self.keys = true;
         self.files_asked = false;
         (self.asked, self.focused, self.adding) = (Instant::now(), false, false);
         self.take_focus(true);

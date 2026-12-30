@@ -436,7 +436,7 @@ impl Dock {
         }
 
         let popup = !matches!(self.popup, Popup::None);
-        let named = hot.filter(|_| !popup && self.drag.is_none());
+        let named = hot.filter(|_| !popup && self.drag.is_none() && self.slide > 0.8);
         match named {
             Some(i) => {
                 let name = self.name_of(i);
