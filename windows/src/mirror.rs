@@ -37,6 +37,7 @@ struct Moves {
     views: crate::thumbs::Thumbs,
     launching: Option<(String, Instant)>,
     sprung: Option<(String, Instant)>,
+    pet: crate::dock::pet::Pet,
     cursor: f32,
     mag: f32,
     slide: f32,
@@ -153,6 +154,7 @@ impl Dock {
         swap(&mut self.views, &mut m.views);
         swap(&mut self.launching, &mut m.launching);
         swap(&mut self.sprung, &mut m.sprung);
+        swap(&mut self.pet, &mut m.pet);
         swap(&mut self.cursor, &mut m.cursor);
         swap(&mut self.mag, &mut m.mag);
         swap(&mut self.slide, &mut m.slide);
@@ -332,16 +334,49 @@ impl Dock {
     /// How deep the window of a mirror is: the dock with its shadow, and room to dance
     fn mirror_deep(&self) -> i32 {
         let icon = self.config.icon_size * self.scale;
-        (icon + 70.0 * self.scale + if self.config.dance { icon * 0.8 * crate::dance::MOST } else { 0.0 }) as i32
+        (icon + 70.0 * self.scale + if self.config.pet { icon } else { 0.0 } + if self.config.dance { icon * 0.8 * crate::dance::MOST } else { 0.0 }) as i32
     }
 
     /// Only the dock itself, as the rest is as it was
     pub fn dance_mirrors(&mut self) {
+        self.danced = true;
         let mut all = std::mem::take(&mut self.mirrors);
         for m in all.iter_mut().filter(|m| m.shown && m.sheet.is_some()) {
             self.stage(m, |d| d.draw());
         }
         self.mirrors = all;
+    }
+
+    /// The pets on the other screens, each when it is time for its next step
+    pub fn follow_mirror_pets(&mut self) {
+        // Where it dances, all of it was just drawn, and the step is seen the next time
+        let danced = std::mem::take(&mut self.danced);
+        let (light, on) = (self.effects.light, self.config.pet);
+        let due = |m: &Mirror| m.shown && m.now.open && if on { m.now.pet.is_due(light) } else { m.now.pet.is_there() };
+        if !self.mirrors.iter().any(due) {
+            return;
+        }
+        let since = Instant::now();
+        let mut all = std::mem::take(&mut self.mirrors);
+        for m in all.iter_mut().filter(|m| due(m)) {
+            self.stage(m, |d| {
+                d.dirty = false;
+                let part = d.follow_pet();
+                if danced {
+                } else if d.dirty {
+                    d.draw();
+                } else if let Some(part) = part {
+                    d.draw_part(part);
+                }
+            });
+        }
+        self.mirrors = all;
+        self.spent += since.elapsed();
+    }
+
+    /// Milliseconds until one of them has its next step
+    pub fn mirror_pets_wait(&self) -> u64 {
+        self.mirrors.iter().filter(|m| m.shown && m.now.open).map(|m| m.now.pet.wait(self.effects.light)).min().unwrap_or(u64::MAX)
     }
 
     fn put_away(&self, m: &mut Mirror) {
@@ -353,7 +388,7 @@ impl Dock {
             }
         }
         // It starts from there the next time
-        m.now = Moves { row: std::mem::take(&mut m.now.row), ..Default::default() };
+        m.now = Moves { row: std::mem::take(&mut m.now.row), pet: std::mem::take(&mut m.now.pet), ..Default::default() };
         m.now.row.rest();
         (m.on, m.deep) = (false, false);
     }
@@ -481,6 +516,7 @@ impl Dock {
             m.now = Moves::default();
             self.trade(&mut m.now);
             m.now.open = rests;
+            m.now.pet.moved_window();
             self.draw_mirror(m, s, false);
             (m.key, m.on) = (0, true);
         }
@@ -493,7 +529,13 @@ impl Dock {
         // On its way down there, it comes up again like one that was away
         let again = shown && !now.open && now.slide < 0.4 && self.animates();
         self.trade(&mut now);
-        drop(now);
+        self.pet.moved_window();
+        // The one there stays there, also where nothing of the dock does
+        if now.pet.is_there()
+            && let Some(m) = all.iter_mut().find(|m| m.screen == self.screen)
+        {
+            m.now.pet = now.pet;
+        }
         self.mirrors = all;
         (self.open, self.restless) = (shown, 0);
         if !shown {

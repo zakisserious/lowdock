@@ -356,6 +356,9 @@ pub struct Dock {
     pub told: told::Told,
     pub sung: sung::Sung,
     pub pet: pet::Pet,
+    pub pet_look: Option<std::rc::Rc<pet::Look>>,
+    /// Whether the other screens were just drawn for the music
+    pub danced: bool,
     /// When it was last looked at what the dock uses and the processor time by then, and that in words
     pub usage: (Option<(Instant, u64)>, String),
     pub float: crate::float::Float,
@@ -1739,7 +1742,7 @@ impl Dock {
         let ours = self.has_start() && self.config.start_menu && self.config.start_key;
         self.filled = screens.iter().any(|s| self.blocked(s).1);
         self.screens = screens.clone();
-        start::listen_for_key(ours && !self.filled);
+        start::listen_for_key(ours);
         let rooms = self.which_mirrors();
         self.look_at_mirrors(&screens);
         if rooms != self.which_mirrors() {
@@ -2262,6 +2265,7 @@ impl Dock {
         self.follow_music(step);
         self.follow_words(step);
         let pet_part = self.follow_pet();
+        self.follow_mirror_pets();
         self.follow_usage();
         self.follow_live(step);
         let sky_part = self.follow_sky(self.last_frame);
@@ -2378,7 +2382,7 @@ impl Dock {
             // Often enough to hold the pointer at the edge for the dock
             500
         } else {
-            self.pet_wait().min(50) as u32
+            self.pet_wait().min(self.mirror_pets_wait()).min(50) as u32
         };
         unsafe {
             SetTimer(Some(self.hwnd), TICK, next, None);
@@ -4770,6 +4774,8 @@ pub fn run() -> Result<()> {
             told: told::Told::new(),
             sung: Default::default(),
             pet: Default::default(),
+            pet_look: None,
+            danced: false,
             usage: (None, "\u{2026}".into()),
             float: Default::default(),
             sprung: None,

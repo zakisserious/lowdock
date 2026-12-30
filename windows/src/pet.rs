@@ -1,10 +1,11 @@
 //! A small pet on the dock's upper edge: it walks from end to end, sits and naps, dances while music plays, runs to
 //! the pointer when that is on the dock, and is glad about a click. pets/draw.py drew the pictures, which the Linux
-//! version uses too. It has no timer: the dock's own looks whether it is time for a step, and a step draws only the
+//! version uses too. Every screen has its own, which stays there. It has no timer: the dock's own looks whether it is time for a step, and a step draws only the
 //! part of the dock where the pet is.
 
 use super::*;
 use crate::canvas::{Canvas, Picture};
+use std::rc::Rc;
 
 pub const KINDS: [(&str, &str); 6] = [("Cat", "cat"), ("Dog", "dog"), ("Bunny", "bunny"), ("Penguin", "penguin"), ("Duck", "duck"), ("Slime", "slime")];
 
@@ -39,7 +40,7 @@ impl Mood {
     }
 }
 
-struct Look {
+pub struct Look {
     kind: String,
     pixels: bool,
     size: usize,
@@ -49,7 +50,8 @@ struct Look {
 
 #[derive(Default)]
 pub struct Pet {
-    look: Option<Look>,
+    /// The same pictures for all of them that are as large
+    look: Option<Rc<Look>>,
     last: Option<Instant>,
     mood: Mood,
     /// Since when, as it gets into it with a little bounce
@@ -130,20 +132,14 @@ impl Dock {
 
     /// Milliseconds until its next step
     pub fn pet_wait(&self) -> u64 {
-        let pet = &self.pet;
-        if pet.look.is_none() || !self.open {
-            return u64::MAX;
-        }
-        let changing = pet.since.is_some_and(|t| t.elapsed() < Duration::from_millis(260)) || pet.facing.abs() < 1.0;
-        let wait = if changing { 33 } else { pet.mood.frames().2 };
-        // Half as often on a weak computer, two frames on
-        if self.effects.light && pet.mood != Mood::Nap { wait * 2 } else { wait }
+        if self.open { self.pet.wait(self.effects.light) } else { u64::MAX }
     }
 
     pub fn follow_pet(&mut self) -> Option<[usize; 4]> {
         if !self.config.pet {
             if self.pet.look.is_some() {
                 self.pet = Pet::default();
+                self.pet_look = None;
                 self.dirty = true;
             }
             return None;
@@ -154,11 +150,12 @@ impl Dock {
         let size = self.pet_size();
         if self.pet.look.as_ref().is_none_or(|l| l.kind != self.config.pet_kind || l.pixels != self.config.pet_pixels || l.size != size) {
             let (kind, pixels) = (self.config.pet_kind.clone(), self.config.pet_pixels);
-            let frames = desktop::decode(sheet(&kind, pixels)).map_or(Vec::new(), |all| cut(&all, pixels, size));
-            if self.pet.facing == 0.0 {
-                self.pet.facing = 1.0;
+            if self.pet_look.as_ref().is_none_or(|l| l.kind != kind || l.pixels != pixels || l.size != size) {
+                let frames = desktop::decode(sheet(&kind, pixels)).map_or(Vec::new(), |all| cut(&all, pixels, size));
+                self.pet_look = Some(Rc::new(Look { kind, pixels, size, frames }));
             }
-            self.pet.look = Some(Look { kind, pixels, size, frames });
+            self.pet.wake();
+            self.pet.look = self.pet_look.clone();
             self.dirty = true;
         }
         // It holds still for whatever is over the dock or moves it
@@ -221,7 +218,7 @@ impl Dock {
     pub fn draw_pet(&mut self, c: &mut Canvas, pill: &Rect) {
         let at = self.pet_box(pill);
         let pet = &self.pet;
-        let Some(look) = pet.look.as_ref().filter(|l| l.frames.len() == FRAMES) else { return };
+        let Some(look) = pet.look.as_ref().filter(|l| self.config.pet && l.frames.len() == FRAMES) else { return };
         let n = look.size as f32;
         let (first, count, _) = pet.mood.frames();
         let t = pet.since.map_or(1.0, |t| t.elapsed().as_secs_f32());
@@ -265,6 +262,39 @@ impl Dock {
 }
 
 impl Pet {
+    /// Somewhere on the dock, or the ones on two screens would do all the same at once
+    fn wake(&mut self) {
+        if self.facing == 0.0 {
+            self.place = some(1000) as f32 / 1000.0;
+            self.left = self.place > 0.5;
+            self.facing = if self.left { -1.0 } else { 1.0 };
+        }
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.look.is_some()
+    }
+
+    /// It is drawn in another window from now on
+    pub fn moved_window(&mut self) {
+        self.drawn = None;
+    }
+
+    /// Milliseconds from one step to the next
+    pub fn wait(&self, light: bool) -> u64 {
+        if self.look.is_none() {
+            return u64::MAX;
+        }
+        let changing = self.since.is_some_and(|t| t.elapsed() < Duration::from_millis(260)) || self.facing.abs() < 1.0;
+        let wait = if changing { 33 } else { self.mood.frames().2 };
+        // Half as often on a weak computer, two frames on
+        if light && self.mood != Mood::Nap { wait * 2 } else { wait }
+    }
+
+    pub fn is_due(&self, light: bool) -> bool {
+        self.look.is_none() || self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(self.wait(light).saturating_sub(4)))
+    }
+
     fn step(&mut self, due: bool, away: f32, part: f32, span: f32, by: u32, hovered: bool) {
         let way = if self.left { -1.0 } else { 1.0 };
         self.facing += (way - self.facing).clamp(-0.5, 0.5);
@@ -323,6 +353,16 @@ mod tests {
             }
         }
         assert!((0..200).all(|_| some(12) < 12));
+    }
+
+    #[test]
+    fn wakes_on_the_dock_and_stays_where_it_was() {
+        let mut pet = Pet::default();
+        pet.wake();
+        assert!((0.0..=1.0).contains(&pet.place) && pet.facing.abs() == 1.0 && pet.left == (pet.facing < 0.0));
+        let was = (pet.place, pet.facing);
+        pet.wake();
+        assert_eq!((pet.place, pet.facing), was);
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::{
     time::SystemTime,
 };
 use windows::Win32::{
-    System::{Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, Threading::GetCurrentThreadId},
+    System::{Com::{CoInitializeEx, COINIT_APARTMENTTHREADED}, Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL}},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2606,7 +2606,7 @@ static HELD: AtomicBool = AtomicBool::new(false);
 static ALONE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the Windows key opens this menu. It has a thread of its own, so that keys never wait for the dock
-/// to draw, and it's off while anything is fullscreen, so games don't have anything between them and the keyboard.
+/// to draw. It goes before anything else, as a game that takes all of the processor would else wait for its own keys.
 pub fn listen_for_key(yes: bool) {
     let now = LISTENING.load(Ordering::Relaxed);
     if yes == (now != 0) {
@@ -2619,6 +2619,7 @@ pub fn listen_for_key(yes: bool) {
     }
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         let mut m = MSG::default();
         // So that it can be sent messages before anyone knows its number
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);

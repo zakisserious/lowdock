@@ -38,8 +38,8 @@ asking again. Rest on a name that is cut short to see all of it, and click a let
 Type to search apps, files and the web: the best match is shown large with what can be done with it, other matches below
 in groups, and one wrong letter is forgiven. Tab goes from group to group, or between the actions of the best match, and
 Shift+Tab goes back. Recent files can be switched off with **Show recent files on the Start menu** (`startRecent` in
-`dock.json`); the pinned grid is `startPinned` and its folders `startFolders`. Over a fullscreen window the Windows key
-opens Windows' own, as it does with **Open it with the Windows key** or the menu itself switched off in the settings
+`dock.json`); the pinned grid is `startPinned` and its folders `startFolders`. The Windows key opens it over
+a fullscreen window too, and Windows' own with **Open it with the Windows key** or the menu itself switched off in the settings
 (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Task Manager, Settings
 and Run. Its own look is chosen in
 the settings or with `startIcon`: `dock`, `orb`, `dots`, `tiles`, `petals`, or the path of a picture.
