@@ -138,7 +138,8 @@ pub const CALLS: [(f32, f32); 4] = [(0.44, 28.0), (0.40, 21.0), (0.34, 13.0), (0
 pub struct Label {
     pub name: String,
     to: f32,
-    pub at: Spring,
+    /// How far it still is from there, which is only while it goes over to another icon
+    off: Spring,
     pub shown: Spring,
     /// Whether there is one now
     on: bool,
@@ -151,18 +152,24 @@ impl Label {
         self.on = name.is_some();
         if let Some(name) = name {
             if self.shown.at < 0.05 {
-                self.at = Spring::still(to);
+                self.off = Spring::default();
+            } else if name != self.name {
+                self.off.at += self.to - to;
             }
             (self.name, self.to, self.foot) = (name, to, foot);
         }
     }
 
     pub fn go(&mut self, near: f32, step: f32) -> bool {
-        self.shown.go(self.on as u8 as f32, 1600.0, 80.0, 0.01, step) | (self.shown.at > 0.0 && self.at.go(self.to, 900.0, 52.0, near, step))
+        self.shown.go(self.on as u8 as f32, 1600.0, 80.0, 0.01, step) | self.off.go(0.0, 900.0, 56.0, near, step)
     }
 
     pub fn still(&mut self) {
-        (self.shown, self.at) = (Spring::still(self.on as u8 as f32), Spring::still(self.to));
+        (self.shown, self.off) = (Spring::still(self.on as u8 as f32), Spring::default());
+    }
+
+    pub fn at(&self) -> f32 {
+        self.to + self.off.at
     }
 }
 
@@ -326,6 +333,20 @@ mod tests {
         assert_eq!(r.off(0), 0.0);
         r.let_go(1, "b", (25.0, 60.0));
         assert_eq!((r.off(1), r.up(1), r.held.is_none()), (75.0, 40.0, true));
+    }
+
+    #[test]
+    fn a_name_glides_to_the_next_icon_only() {
+        let mut l = Label::default();
+        l.set(Some("a".into()), 100.0, 0.0);
+        while l.go(0.4, 0.016) {}
+        // It keeps up with its own icon, which costs no frames
+        l.set(Some("a".into()), 104.0, 0.0);
+        assert!(l.at() == 104.0 && !l.go(0.4, 0.016));
+        l.set(Some("b".into()), 150.0, 0.0);
+        assert_eq!(l.at(), 104.0);
+        let frames = (0..).take_while(|_| l.go(0.4, 0.016)).count();
+        assert!(l.at() == 150.0 && (4..20).contains(&frames), "{frames}");
     }
 
     #[test]

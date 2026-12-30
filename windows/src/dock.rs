@@ -1520,7 +1520,7 @@ impl Dock {
         let mut row = std::mem::take(&mut self.row);
         let mut on = row.go(|i| self.items.get(i).is_some_and(|i| self.in_use(i)), near, step);
         self.row = row;
-        on |= self.label.go(near, step);
+        on |= self.label.go(0.4, step);
         // One more time once it is gone
         on |= self.going.is_some();
         self.going.take_if(|g| g.now().is_none());

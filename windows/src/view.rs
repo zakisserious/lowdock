@@ -443,7 +443,7 @@ impl Dock {
             let ink = self.words.within(&name, 13.0 * s, 400, 420.0 * s);
             let (lw, lh) = (ink.w as f32 + 24.0 * s, 30.0 * s);
             let (fw, fh) = if self.sideways() { (lh, lw) } else { (lw, lh) };
-            let r = self.to_window(Rect::new(self.label.at.at - fw / 2.0, self.label.foot - fh - (10.0 - 5.0 * (1.0 - k)) * s, fw, fh));
+            let r = self.to_window(Rect::new(self.label.at() - fw / 2.0, self.label.foot - fh - (10.0 - 5.0 * (1.0 - k)) * s, fw, fh));
             let r = Rect::new(r.x.clamp(0.0, (c.w as f32 - r.w).max(0.0)), r.y, r.w, r.h);
             if k >= 1.0 {
                 self.tip(c, r, &ink, &t);
