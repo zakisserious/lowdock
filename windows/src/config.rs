@@ -393,6 +393,12 @@ pub fn palette(hue: f32, light: f32) -> HashMap<String, String> {
     NAMES.iter().map(|n| n.to_string()).zip(all).collect()
 }
 
+/// Where the sliders for the hue and the lightness are for these colours, as `palette` takes them
+pub fn palette_of(t: &Theme) -> (Option<f32>, f32) {
+    let px = [t.accent.2, t.accent.1, t.accent.0, 1.0].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    (cover_shades(&[px]).0.map(|s| s.0), t.surface.lightness())
+}
+
 /// A colour of a cover: its hue and how strong it is
 pub type Shade = (f32, f32);
 
@@ -553,6 +559,15 @@ mod cover_tests {
             for on in [t.raised, t.surface] {
                 assert!(contrast(c, on) >= least - if name == "muted" { 0.3 } else { 0.0 }, "{name} of {what}: {}", contrast(c, on));
             }
+        }
+    }
+
+    #[test]
+    fn sliders_find_their_colours_again() {
+        for (hue, light) in [(0.02, 0.05), (0.33, 0.2), (0.6, 0.5), (0.95, 0.9)] {
+            let t = theme(&Config { colors: palette(hue, light), ..Default::default() }, (false, 0x3b82f6));
+            let (h, l) = super::palette_of(&t);
+            assert!((h.unwrap() - hue).abs() < 0.02 && (l - light).abs() < 0.01, "{hue} {light}: {h:?} {l}");
         }
     }
 

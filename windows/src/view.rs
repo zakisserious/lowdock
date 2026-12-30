@@ -50,7 +50,8 @@ pub enum Do {
     Update,
     Flip(fn(&mut config::Config) -> &mut bool),
     Login,
-    Slide(Slide),
+    /// A slider of the settings, and its track
+    Slide(Slide, Rect),
     Look(usize),
     Position(&'static str),
     Effects(&'static str),
@@ -84,6 +85,11 @@ pub enum Slide {
     Clear,
     Hue,
     Light,
+}
+
+/// How far along a slider's track the pointer is, 0 to 1
+pub fn along(track: &Rect, x: f32) -> f32 {
+    ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0)
 }
 
 /// The pages of the dock settings, short like the Linux ones
@@ -1532,7 +1538,7 @@ impl Dock {
             ($name:expr, $at:expr, $shown:expr, $can:expr, $key:expr) => {{
                 let k = if $can { 1.0 } else { 0.35 };
                 self.say(c, $name, x, y + 12.0 * s, 13.0, 400, t.text.alpha(k), 112.0 * s, Side::Left);
-                let r = Rect::new(x + 116.0 * s, y + 10.0 * s, 238.0 * s, 4.0 * s);
+                let r = Rect::new(x + 116.0 * s, y + 10.0 * s, 230.0 * s, 4.0 * s);
                 let at: f32 = f32::clamp($at, 0.0, 1.0);
                 if $key == Slide::Hue {
                     let n = 40;
@@ -1551,7 +1557,7 @@ impl Dock {
                 let ink = self.words.get(&shown, 12.0 * s, 400);
                 c.ink(&ink, x + w - ink.w as f32, y + 12.0 * s - ink.h as f32 / 2.0, t.muted.alpha(k));
                 if $can {
-                    hits.push((Rect::new(r.x - 8.0 * s, y, r.w + 16.0 * s, 24.0 * s), Do::Slide($key)));
+                    hits.push((Rect::new(r.x - 8.0 * s, y, r.w + 16.0 * s, 24.0 * s), Do::Slide($key, r)));
                 }
                 y += 34.0 * s;
             }};

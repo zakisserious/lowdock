@@ -463,7 +463,9 @@ pub struct Dock {
     /// The weather town field in the settings has the keyboard
     pub place_focus: bool,
     pub panel_hits: Hits,
-    sliding: Option<Slide>,
+    sliding: Option<(Slide, Rect)>,
+    /// Since when no button is down although it is still dragged
+    slid: Option<Instant>,
     /// Which page of the settings is open, one of view::SETTINGS_PAGES
     pub page: usize,
     /// How far down the page of the settings is scrolled
@@ -3277,6 +3279,7 @@ impl Dock {
             self.page = 0;
             self.scrolled = 0.0;
         }
+        self.find_colours();
         self.dirty = true;
         self.show();
         self.draw_panel();
@@ -3364,9 +3367,16 @@ impl Dock {
         let new = ((p.x - panel.at.0) as f32, (p.y - panel.at.1) as f32);
         let moved = new != self.panel_pointer;
         self.panel_pointer = new;
-        if let Some(k) = self.sliding {
-            if moved {
-                self.slide_to(k);
+        if let Some((k, track)) = self.sliding {
+            // Windows doesn't always say that the button was let go of, and either can be the main one
+            if ![VK_LBUTTON, VK_RBUTTON].iter().any(|b| unsafe { GetAsyncKeyState(b.0 as i32) } < 0) {
+                // Mostly it only hasn't been told yet, which comes with where that was
+                if self.slid.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(150) {
+                    self.stop_sliding(None);
+                }
+            } else if moved {
+                self.slid = None;
+                self.slide_to(k, track);
             }
         } else if unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0 {
             // Clicking anywhere but the settings and the dock closes them
@@ -3381,18 +3391,36 @@ impl Dock {
         }
     }
 
-    fn slide_to(&mut self, k: Slide) {
-        let from = (20.0 + 116.0) * self.scale;
-        let at = ((self.panel_pointer.0 - from) / (238.0 * self.scale)).clamp(0.0, 1.0);
+    /// The sliders for the colours start at those in use
+    fn find_colours(&mut self) {
+        let (hue, light) = config::palette_of(&config::theme(&self.config, self.raw_theme));
+        self.hue = hue.unwrap_or(self.hue);
+        self.light = ((light - 0.04) / 0.92).clamp(0.0, 1.0);
+    }
+
+    /// `x` is where the button was let go of, which can be further than was looked at last
+    fn stop_sliding(&mut self, x: Option<f32>) {
+        self.slid = None;
+        if let Some((k, track)) = self.sliding.take() {
+            if let Some(x) = x {
+                self.panel_pointer.0 = x;
+                self.slide_to(k, track);
+            }
+            self.place(None);
+            self.changed();
+        }
+    }
+
+    fn slide_to(&mut self, k: Slide, track: Rect) {
+        let at = crate::view::along(&track, self.panel_pointer.0);
         let c = &mut self.config;
+        let was = (c.icon_size, c.magnification);
         match k {
             Slide::Icon => {
                 c.icon_size = (28.0 + 68.0 * at).round();
-                self.icons.clear();
             }
             Slide::Magnify => {
                 c.magnification = ((1.1 + 1.1 * at) * 10.0).round() / 10.0;
-                self.icons.clear();
             }
             Slide::Clear => c.opacity = Some(((0.95 - 0.95 * at) * 100.0).round() / 100.0),
             Slide::Hue | Slide::Light => {
@@ -3404,10 +3432,18 @@ impl Dock {
                 *c.own_mut(self.raw_theme.0) = config::palette(self.hue, 0.04 + self.light * 0.92);
             }
         }
+        if was != (self.config.icon_size, self.config.magnification) {
+            self.icons.clear();
+        }
         self.dirty = true;
     }
 
     fn click_panel(&mut self) {
+        // It may have come here faster than the dock looks where it is
+        let mut p = POINT::default();
+        if let (Some(panel), Ok(())) = (&self.panel, unsafe { GetCursorPos(&mut p) }) {
+            self.panel_pointer = ((p.x - panel.at.0) as f32, (p.y - panel.at.1) as f32);
+        }
         let (x, y) = self.panel_pointer;
         let Some(what) = self.panel_hits.iter().rev().find(|h| h.0.holds(x, y)).map(|h| h.1.clone()) else { return };
         if !matches!(what, Do::Tool(Action::PlaceField)) {
@@ -3425,9 +3461,9 @@ impl Dock {
                 self.place(None);
                 self.changed();
             }
-            Do::Slide(k) => {
-                self.sliding = Some(k);
-                self.slide_to(k);
+            Do::Slide(k, track) => {
+                self.sliding = Some((k, track));
+                self.slide_to(k, track);
             }
             Do::Flip(f) => self.flip(f),
             Do::CheckUpdates => self.updates.check(),
@@ -3452,6 +3488,7 @@ impl Dock {
             }
             Do::DayNight => {
                 self.config.flip_day_night(self.raw_theme.0);
+                self.find_colours();
                 self.changed();
             }
             Do::PetKind(kind) => {
@@ -3469,10 +3506,12 @@ impl Dock {
             }
             Do::Theme => {
                 self.config.own_mut(self.raw_theme.0).clear();
+                self.find_colours();
                 self.changed();
             }
             Do::Preset(i) => {
                 *self.config.own_mut(self.raw_theme.0) = config::preset(i);
+                self.find_colours();
                 self.changed();
             }
             Do::Allow(p) => {
@@ -4138,12 +4177,7 @@ unsafe extern "system" fn on_panel(hwnd: HWND, message: u32, w: WPARAM, l: LPARA
         }
         WM_LBUTTONUP => {
             let _ = unsafe { ReleaseCapture() };
-            with(|d| {
-                if d.sliding.take().is_some() {
-                    d.place(None);
-                    d.changed();
-                }
-            });
+            with(|d| d.stop_sliding(Some((l.0 & 0xffff) as i16 as f32)));
         }
         WM_MOUSEWHEEL => {
             with(|d| {
@@ -4662,6 +4696,7 @@ pub fn run() -> Result<()> {
             place_focus: false,
             panel_hits: Vec::new(),
             sliding: None,
+            slid: None,
             page: 0,
             scrolled: 0.0,
             hue: 0.6,
