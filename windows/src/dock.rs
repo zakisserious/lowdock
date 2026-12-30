@@ -340,7 +340,7 @@ pub struct Dock {
     pub effects: crate::effects::Effects,
     pub sky: crate::sky::Sky,
     /// How long the docks on other screens took this time
-    spent: Duration,
+    pub spent: Duration,
     /// Something fullscreen is on the screen the dock is on
     covered: bool,
     /// Every screen, as of a moment ago
@@ -374,7 +374,9 @@ pub struct Dock {
     pub fade: crate::moves::Fade,
     pub knobs: crate::moves::Knobs,
     /// How fast the dock comes up or goes
-    slide_speed: f32,
+    pub slide_speed: f32,
+    /// While it is drawn for another screen
+    pub staged: bool,
     /// How long the last frame took
     step: f32,
     pub scale: f32,
@@ -1532,6 +1534,31 @@ impl Dock {
         on
     }
 
+    /// One step of all that moves on a dock that nobody is at. Says whether it has yet to settle
+    pub fn settle(&mut self, step: f32) -> bool {
+        self.dirty = false;
+        let mut on = self.squash_now() | self.popping.is_some() | self.move_things(step);
+        self.launching.take_if(|l| l.1.elapsed() > Duration::from_millis(880));
+        on |= self.launching.is_some();
+        let to = self.open as u8 as f32;
+        if !self.animates() {
+            (self.turn, self.mag, self.slide, self.slide_speed) = (Default::default(), 0.0, to, 0.0);
+            return false;
+        }
+        on |= self.turn.go(0.0, 260.0, 17.0, 0.004, step);
+        on |= self.mag != 0.0;
+        self.mag = if self.mag < 0.004 { 0.0 } else { self.mag * (-18.0 * step).exp() };
+        on | self.slide_on(step)
+    }
+
+    /// Up with a little swing, and away without. Says whether it moved
+    fn slide_on(&mut self, step: f32) -> bool {
+        let mut to = crate::live::Spring { at: self.slide, speed: self.slide_speed };
+        let on = to.go(self.open as u8 as f32, if self.open { 300.0 } else { 260.0 }, if self.open { 26.0 } else { 34.0 }, 0.003, step);
+        (self.slide, self.slide_speed) = (to.at.max(0.0), to.speed);
+        on
+    }
+
     /// Closes it with nothing chosen, so the window that was in front goes on
     pub fn leave(&mut self) {
         self.hide();
@@ -2253,12 +2280,10 @@ impl Dock {
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
         let mag = toward(self.mag, on as u8 as f32, 18.0);
+        let slid = self.slide;
         let slide = if self.animates() {
-            // Up with a little swing, and away without
-            let mut to = crate::live::Spring { at: self.slide, speed: self.slide_speed };
-            to.go(self.open as u8 as f32, if self.open { 300.0 } else { 260.0 }, if self.open { 26.0 } else { 34.0 }, 0.003, step);
-            self.slide_speed = to.speed;
-            to.at.max(0.0)
+            self.slide_on(step);
+            std::mem::replace(&mut self.slide, slid)
         } else {
             toward(self.slide, self.open as u8 as f32, 14.0)
         };
@@ -2338,11 +2363,12 @@ impl Dock {
             }
             self.draw_status();
         }
+        let others = self.move_mirrors(step);
         self.empty_float();
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = moving || self.popping.is_some() || self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving || self.float.morph.is_some() || self.wave.as_ref().is_some_and(|w| w.0 == "&float");
+        let busy = moving || others || self.popping.is_some() || self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving || self.float.morph.is_some() || self.wave.as_ref().is_some_and(|w| w.0 == "&float");
         // Nothing to follow closely while it only sits there
         let next = if self.float.morph.is_some() {
             15 // for as long as it takes, also lightly
@@ -2510,7 +2536,7 @@ impl Dock {
         let mut come = (0..self.items.len()).filter(|&i| real(&self.items[i]) && !was.iter().any(|w| w.0.key() == self.items[i].key()));
         match (gone.next(), gone.next(), come.next(), come.next()) {
             (Some(g), None, None, _) => self.popping = Some((g.0.clone(), g.1, Instant::now())),
-            (None, _, Some(i), None) => self.poke(i),
+            (None, _, Some(i), None) if !self.staged => self.poke(i),
             _ => {}
         }
     }
@@ -4757,6 +4783,7 @@ pub fn run() -> Result<()> {
             fade: Default::default(),
             knobs: Default::default(),
             slide_speed: 0.0,
+            staged: false,
             step: 0.0,
             scale: 1.0,
             screen: RECT::default(),
