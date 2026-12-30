@@ -152,9 +152,9 @@ impl Dock {
         // What there is to tell is told once, where the dock itself is
         let told = std::mem::replace(&mut self.told, crate::dock::told::Told::new());
         // Nor do the small movements start again because another screen is drawn
-        let small = (std::mem::take(&mut self.coming), std::mem::take(&mut self.turn), std::mem::take(&mut self.spots), self.popping.take());
+        let small = (std::mem::take(&mut self.coming), std::mem::take(&mut self.turn), std::mem::take(&mut self.spots), self.popping.take(), std::mem::take(&mut self.row), std::mem::take(&mut self.label), self.going.take());
         f(self);
-        (self.coming, self.turn, self.spots, self.popping) = small;
+        (self.coming, self.turn, self.spots, self.popping, self.row, self.label, self.going) = small;
         self.told = told;
         self.dance.amount = dances;
         (self.keys, self.hovering, self.over_popup, self.files_over, self.open, self.slide, self.mag, self.pointer, self.wanted_at, self.dirty, self.stale, self.pictured, self.behind_all, self.behind_new, self.behind_moved) = was;

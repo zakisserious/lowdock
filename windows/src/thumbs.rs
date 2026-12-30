@@ -14,6 +14,8 @@ struct Thumb {
     glass: HWND,
     id: isize,
     at: (i32, i32, i32, i32),
+    /// How much of it is seen
+    seen: u8,
 }
 
 impl Drop for Thumb {
@@ -25,6 +27,15 @@ impl Drop for Thumb {
     }
 }
 
+impl Thumb {
+    fn show(&mut self, to: u8) {
+        if self.seen != to {
+            self.seen = to;
+            let _ = unsafe { SetLayeredWindowAttributes(self.glass, COLORREF(0), to, LWA_ALPHA) };
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Thumbs {
     all: Vec<Thumb>,
@@ -32,6 +43,10 @@ pub struct Thumbs {
     none: Vec<isize>,
     /// Where each belongs, noted while the popup is drawn
     pub places: Vec<(isize, Rect)>,
+    /// Of a popup that is on its way out
+    old: Vec<Thumb>,
+    /// How much new ones are seen, from 0 to 255
+    pub seen: u8,
 }
 
 impl Thumbs {
@@ -41,8 +56,26 @@ impl Thumbs {
         self.places.clear();
     }
 
+    /// They go with their popup, which takes a moment
+    pub fn leave(&mut self) {
+        self.old = std::mem::take(&mut self.all);
+        self.clear();
+    }
+
+    /// How much is seen of those that are here, and of those that go
+    pub fn fade(&mut self, here: f32, old: f32) {
+        self.seen = (here.clamp(0.0, 1.0) * 255.0) as u8;
+        if old <= 0.0 {
+            self.old.clear();
+        }
+        let gone = (old.clamp(0.0, 1.0) * 255.0) as u8;
+        for (t, to) in self.all.iter_mut().filter(|t| t.at.2 > 0).map(|t| (t, self.seen)).chain(self.old.iter_mut().map(|t| (t, gone))) {
+            t.show(to);
+        }
+    }
+
     pub fn windows(&self) -> impl Iterator<Item = HWND> + '_ {
-        self.all.iter().map(|t| t.glass)
+        self.all.iter().chain(&self.old).map(|t| t.glass)
     }
 
     /// How large the window is, if there is a picture of it
@@ -74,7 +107,10 @@ impl Thumbs {
             if at == t.at {
                 continue;
             }
-            new |= t.at.2 == 0;
+            if t.at.2 == 0 {
+                new = true;
+                t.show(self.seen);
+            }
             t.at = at;
             let how = DWM_THUMBNAIL_PROPERTIES {
                 dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_VISIBLE,
@@ -106,7 +142,7 @@ fn open(dock: HWND, of: isize) -> Option<Thumb> {
         set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
         set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
         match DwmRegisterThumbnail(glass, HWND(of as *mut c_void)) {
-            Ok(id) => Some(Thumb { of, glass, id, at: Default::default() }),
+            Ok(id) => Some(Thumb { of, glass, id, at: Default::default(), seen: 255 }),
             Err(_) => {
                 let _ = DestroyWindow(glass);
                 None

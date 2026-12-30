@@ -27,7 +27,7 @@ impl Rect {
 }
 
 /// Straight colour, 0 to 1
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colour(pub f32, pub f32, pub f32, pub f32);
 
 impl Colour {

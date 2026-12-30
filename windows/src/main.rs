@@ -33,6 +33,7 @@ mod media;
 mod mirror;
 #[cfg(any(windows, test))]
 mod morph;
+mod moves;
 #[cfg(windows)]
 mod pictures;
 #[cfg(windows)]

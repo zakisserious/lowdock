@@ -425,7 +425,7 @@ Expect "a website's icon is fetched" ((Get-Item "$sites/en.wikipedia.org" -Error
 Expect "a page of the settings opens from Start" ([bool](Get-Process mmc -ErrorAction SilentlyContinue))
 Get-Process mmc, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force; Away; Stop-Process $dock; Wait-A 1.5; $before | Set-Content -NoNewline -Encoding utf8NoBOM $settings
 
-# Whether to start with Windows is asked until it's answered, and that follows the program when it moves
+# Whether to start with Windows is asked until it's answered, and again of another copy. It never changes by itself
 $run = "HKCU:/Software/Microsoft/Windows/CurrentVersion/Run"
 function At-Login { (Get-ItemProperty $run -ErrorAction SilentlyContinue).lowdock }
 function Ask-Again { $j = Get-Content $settings | ConvertFrom-Json; $j.position = "bottom"; $j.autoHide = $true; $j.askedLogin = $false; $j | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $settings }
@@ -443,7 +443,8 @@ Answer 51; "login: $(At-Login)"; Expect "Yes has it start with Windows" ((Answer
 Stop-Process $dock; Wait-A 1.5
 New-Item -ItemType Directory -Force "$env:TEMP/moved" | Out-Null; Copy-Item target/release/lowdock.exe "$env:TEMP/moved/lowdock.exe"
 $dock = Start-Process "$env:TEMP/moved/lowdock.exe" -PassThru; Wait-A 4; "login: $(At-Login)"
-Expect "that follows the program to another folder" ((At-Login) -like '"*moved\lowdock.exe" --login')
+Expect "a copy somewhere else leaves that as it is, and asks" ((At-Login) -like '"*release\lowdock.exe" --login')
+Answer 51; "login: $(At-Login)"; Expect "Yes has that one start instead" ((At-Login) -like '"*moved\lowdock.exe" --login')
 Stop-Process $dock; Wait-A 1.5; Remove-ItemProperty $run lowdock -ErrorAction SilentlyContinue
 
 # Windows itself may have something to say on a new computer

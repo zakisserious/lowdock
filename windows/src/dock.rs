@@ -121,6 +121,16 @@ impl Item {
     }
 }
 
+fn own_path() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Tells an icon from the others, also those that have no app
+pub fn row_key(item: &Item) -> String {
+    let key = item.key();
+    if key.is_empty() { format!("{:?}", item.kind) } else { key }
+}
+
 pub struct Row {
     pub text: String,
     pub checked: bool,
@@ -357,6 +367,16 @@ pub struct Dock {
     /// The icons as last drawn, and one that was taken away since: where it was, and since when
     pub spots: Vec<(Item, Rect)>,
     pub popping: Option<(Item, Rect, Instant)>,
+    /// How the icons get to their places, the name over one, a popup that goes, and colours that change
+    pub row: crate::moves::Row,
+    pub label: crate::moves::Label,
+    pub going: Option<crate::moves::Going>,
+    pub fade: crate::moves::Fade,
+    pub knobs: crate::moves::Knobs,
+    /// How fast the dock comes up or goes
+    slide_speed: f32,
+    /// How long the last frame took
+    step: f32,
     pub scale: f32,
     pub screen: RECT,
     /// Without the taskbar and room made for the dock itself
@@ -457,6 +477,7 @@ pub struct Dock {
     pub resize: Option<(f32, f32)>,
     pub wanting: Vec<isize>,
     pub wanted_at: Instant,
+    began: Instant,
 
     pub panel: Option<Panel>,
     pub panel_pointer: (f32, f32),
@@ -473,7 +494,7 @@ pub struct Dock {
     pub hue: f32,
     pub light: f32,
 
-    last_frame: Instant,
+    pub last_frame: Instant,
     looked: Instant,
     pub pictured: Instant,
     /// The sound marks as last drawn, and when something that moves by itself was
@@ -599,7 +620,7 @@ impl Dock {
     }
 
     /// A point in the window, as the dock is laid out
-    fn laid(&self, (x, y): (f32, f32)) -> (f32, f32) {
+    pub fn laid(&self, (x, y): (f32, f32)) -> (f32, f32) {
         match self.config.position.as_str() {
             "left" => (y, self.depth() - x),
             "right" => (y, x),
@@ -665,7 +686,13 @@ impl Dock {
             base += w;
             x += w * s;
         }
-        Geometry { left: self.row_left() + self.cursor - anchor, width: x.max(self.row()), centres, scales }
+        // On their way from where they were, on a dock that is still as wide as it was or a bit more
+        let wide = self.row.wide.at;
+        for i in 0..centres.len() {
+            centres[i] += self.row.off(i) + wide / 2.0;
+            scales[i] *= self.row.size(i);
+        }
+        Geometry { left: self.row_left() + self.cursor - anchor - wide / 2.0, width: x.max(self.row()) + wide, centres, scales }
     }
 
     /// Where the dock is when nothing is enlarged, as it is laid out
@@ -678,22 +705,48 @@ impl Dock {
         self.laid(self.pointer).1 < self.depth() - self.margin() - self.pill_height() * 2.0
     }
 
-    pub fn bounce(&self, item: &Item) -> f32 {
-        let wave = |t: f32, long: f32, high: f32| (t / long * std::f32::consts::PI).sin().abs() * high;
+    /// How high an icon is that hops, and how flat it is
+    pub fn bounce(&self, item: &Item) -> (f32, f32) {
+        use crate::moves::{CALLS, STARTS, hop};
         if let Some((p, at)) = &self.launching
             && *p == item.app.path
         {
-            return wave(at.elapsed().as_secs_f32(), 0.38, 22.0);
+            return hop(at.elapsed().as_secs_f32(), &STARTS);
         }
         let t = self.wanted_at.elapsed().as_secs_f32();
         let done = item.kind == Kind::Countdown && self.countdown.is_some_and(|c| c.told);
-        if t < 1.8 && done {
-            return wave(t, 0.45, 26.0);
+        if t < 1.8 && (done || item.windows.iter().any(|w| self.wanting.contains(&w.handle))) {
+            return hop(t, &CALLS);
         }
-        if t < 1.8 && item.windows.iter().any(|w| self.wanting.contains(&w.handle)) {
-            return wave(t, 0.45, 26.0);
-        }
-        0.0
+        (0.0, 0.0)
+    }
+
+    /// Tells the icons where they belong now
+    fn arrange(&mut self) {
+        let mut dividers = self.items.iter().filter(|i| i.kind == Kind::Divider).count();
+        let spots = (0..self.items.len())
+            .map(|i| {
+                let item = &self.items[i];
+                let key = if item.kind == Kind::Divider {
+                    dividers -= 1; // from the end, as the last one is always there
+                    format!("|{dividers}")
+                } else {
+                    row_key(item)
+                };
+                (key, self.middle(i), self.in_use(item))
+            })
+            .collect();
+        let glides = self.animates() && self.open && self.query.trim().is_empty() && !self.pins_loading();
+        self.row.set(spots, self.row(), [self.cell(), self.length(), self.scale], glides);
+    }
+
+    /// The first moments, in which the icons are only found
+    fn pins_loading(&self) -> bool {
+        self.began.elapsed() < Duration::from_secs(3)
+    }
+
+    pub fn in_use(&self, item: &Item) -> bool {
+        item.windows.iter().any(|w| w.handle == self.front)
     }
 
     /// How high the edge gets when it dances
@@ -1059,6 +1112,7 @@ impl Dock {
         self.dirty = true;
         if !self.query.trim().is_empty() {
             self.items = self.found();
+            self.arrange();
             return;
         }
         let mut items: Vec<Item> = Vec::new();
@@ -1148,6 +1202,7 @@ impl Dock {
         }
         items.extend(places);
         self.items = items;
+        self.arrange();
     }
 
     fn found(&self) -> Vec<Item> {
@@ -1408,6 +1463,7 @@ impl Dock {
                 self.drop_start_icons();
                 self.start_waits = false;
             }
+            self.keep_going();
             self.popup = Popup::None;
             self.popup_rect = None;
             self.shelf_press = None;
@@ -1416,10 +1472,64 @@ impl Dock {
             self.resting_on = None;
             self.behind_all = false; // the next one may be over something else
             self.hits.clear();
-            self.views.clear();
+            if self.going.is_some() { self.views.leave() } else { self.views.clear() }
             self.thumbs.clear();
             self.dirty = true;
         }
+    }
+
+    /// Keeps how the popup looks, for the moment in which it goes back to the dock
+    fn keep_going(&mut self) {
+        self.going = None;
+        if !self.animates() || !self.open || self.keys && !matches!(self.popup, Popup::Start(_)) {
+            return;
+        }
+        let (Some(r), s) = (self.popup_rect, self.scale) else { return };
+        let Some(sheet) = self.sheet.as_mut() else { return };
+        // With its shadow, but without the dock
+        let (g, n) = (18.0 * s, 4.0 * s);
+        let (l, b, rt) = match self.config.position.as_str() {
+            "left" => (n, g, g),
+            "right" => (g, g, n),
+            _ => (g, n, g),
+        };
+        let (w, h) = (sheet.w, sheet.h);
+        let (x, y, look) = Canvas::new(w, h, sheet.pixels(), UNUSED).copy(&Rect::new(r.x - l, r.y - g, r.w + l + rt, r.h + g + b));
+        let to = match self.config.position.as_str() {
+            "left" => (r.x, r.y + r.h / 2.0),
+            "right" => (r.x + r.w, r.y + r.h / 2.0),
+            _ => (r.x + r.w / 2.0, r.y + r.h),
+        };
+        let at = Rect::new(x as f32, y as f32, look.w as f32, look.h as f32);
+        self.going = Some(crate::moves::Going { look, at, to, since: Instant::now(), shrinks: !matches!(self.popup, Popup::Preview { .. }) });
+    }
+
+    /// All the small movements of the dock itself. Says whether something moved
+    fn move_things(&mut self, step: f32) -> bool {
+        if !self.animates() {
+            self.going = None;
+            self.views.fade(1.0, 0.0);
+            self.label.still();
+            self.row.rest();
+            if self.dirty {
+                self.fade.set(self.plain_theme(), false, self.last_frame);
+            }
+            return false;
+        }
+        let near = 0.12;
+        let mut row = std::mem::take(&mut self.row);
+        let mut on = row.go(|i| self.items.get(i).is_some_and(|i| self.in_use(i)), near, step);
+        self.row = row;
+        on |= self.label.go(near, step);
+        // One more time once it is gone
+        on |= self.going.is_some();
+        self.going.take_if(|g| g.now().is_none());
+        if self.dirty || self.fade.on() {
+            on |= self.fade.set(self.plain_theme(), self.open && self.sliding.is_none(), self.last_frame);
+        }
+        let here = if matches!(self.popup, Popup::Preview { .. }) { self.coming.shown(self.last_frame).0 } else { 1.0 };
+        self.views.fade(here, self.going.as_ref().and_then(|g| g.now()).map_or(0.0, |g| g.1));
+        on
     }
 
     /// Closes it with nothing chosen, so the window that was in front goes on
@@ -2131,6 +2241,9 @@ impl Dock {
         let part = [pet_part, sky_part].into_iter().flatten().reduce(crate::canvas::both);
         self.follow_float(step);
         self.dirty |= self.squash_now() | self.coming.moving(Instant::now()) | self.popping.is_some();
+        let moving = self.move_things(step);
+        self.dirty |= moving;
+        self.step = step;
         let to = matches!(self.popup, Popup::Start(_)) as u8 as f32;
         if self.animates() {
             self.dirty |= self.turn.go(to, 260.0, 17.0, 0.004, step);
@@ -2139,7 +2252,16 @@ impl Dock {
         }
         let toward = |v: f32, to: f32, speed: f32| if (to - v).abs() < 0.004 { to } else { v + (to - v) * (1.0 - (-speed * step).exp()) };
         let on = self.engaged() && self.drag.is_none() && self.resize.is_none();
-        let (mag, slide) = (toward(self.mag, on as u8 as f32, 18.0), toward(self.slide, self.open as u8 as f32, 14.0));
+        let mag = toward(self.mag, on as u8 as f32, 18.0);
+        let slide = if self.animates() {
+            // Up with a little swing, and away without
+            let mut to = crate::live::Spring { at: self.slide, speed: self.slide_speed };
+            to.go(self.open as u8 as f32, if self.open { 300.0 } else { 260.0 }, if self.open { 26.0 } else { 34.0 }, 0.003, step);
+            self.slide_speed = to.speed;
+            to.at.max(0.0)
+        } else {
+            toward(self.slide, self.open as u8 as f32, 14.0)
+        };
         let slide_moved = slide != self.slide || !self.status.shown;
         if (mag, slide) != (self.mag, self.slide) {
             (self.mag, self.slide) = (mag, slide);
@@ -2147,7 +2269,7 @@ impl Dock {
         }
         if let Some((_, since)) = &self.launching {
             self.dirty = true;
-            if since.elapsed() > Duration::from_millis(760) {
+            if since.elapsed() > Duration::from_millis(800) {
                 self.launching = None;
             }
         }
@@ -2220,7 +2342,7 @@ impl Dock {
         self.follow_wave();
         self.listen();
         let still = self.slide == self.open as u8 as f32 && self.mag == self.engaged() as u8 as f32;
-        let busy = self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving || self.float.morph.is_some() || self.wave.as_ref().is_some_and(|w| w.0 == "&float");
+        let busy = moving || self.popping.is_some() || self.engaged() || self.status.hovering || self.press.is_some() || self.shelf_press.is_some() || self.volume_drag.is_some() || self.at_edge.is_some() || self.launching.is_some() || self.wanted_at.elapsed() < Duration::from_secs(2) || self.live() && self.open && !self.calm() || self.told.moving || self.told.over || self.sung.moving || self.sprung.is_some() || self.float.pulling || self.float.moving || self.float.morph.is_some() || self.wave.as_ref().is_some_and(|w| w.0 == "&float");
         // Nothing to follow closely while it only sits there
         let next = if self.float.morph.is_some() {
             15 // for as long as it takes, also lightly
@@ -2696,7 +2818,8 @@ impl Dock {
         Self::pressed_anywhere(); // what was pressed before it is there doesn't close it
         self.show();
         let r = self.resting();
-        let rows = vec![Row { heading: true, ..row("Start lowdock when you sign in?", Act::Nothing) }, row("Yes", Act::AtLogin(true)), row("Not Now", Act::AtLogin(false))];
+        let asks = if desktop::starts_at_login() == desktop::AtLogin::Another { "Start this copy when you sign in?" } else { "Start lowdock when you sign in?" };
+        let rows = vec![Row { heading: true, ..row(asks, Act::Nothing) }, row("Yes", Act::AtLogin(true)), row("Not Now", Act::AtLogin(false))];
         self.popup = Popup::Menu { rows, along: r.x + r.w / 2.0, chosen: None };
         self.dirty = true;
     }
@@ -3006,7 +3129,9 @@ impl Dock {
                 } else {
                     self.config.open_at_login.push(p);
                     // The dock opens them, so it has to start by itself
-                    desktop::start_at_login(true);
+                    if !self.at_login {
+                        desktop::start_at_login(true);
+                    }
                     self.at_login = true;
                 }
                 self.changed();
@@ -3016,6 +3141,7 @@ impl Dock {
                     desktop::start_at_login(true);
                     self.at_login = true;
                 }
+                self.config.not_at_login = if yes { String::new() } else { own_path() };
                 self.config.asked_login = true;
                 self.changed();
                 self.say_where();
@@ -3278,6 +3404,7 @@ impl Dock {
             self.panel = Some(Panel { hwnd, sheet, at: (0, 0) });
             self.page = 0;
             self.scrolled = 0.0;
+            self.knobs = Default::default();
         }
         self.find_colours();
         self.dirty = true;
@@ -3386,7 +3513,8 @@ impl Dock {
                 return;
             }
         }
-        if moved || self.dirty {
+        let (page, moves, step) = (self.page, self.animates(), self.step);
+        if self.knobs.go(page, moves, step) || moved || self.dirty {
             self.draw_panel();
         }
     }
@@ -3452,6 +3580,9 @@ impl Dock {
         match what {
             Do::Dismiss => return self.close_settings(),
             Do::Tab(i) => {
+                if i != self.page {
+                    self.knobs.turned = Some(Instant::now());
+                }
                 self.page = i.min(crate::view::SETTINGS_PAGES.len() - 1);
                 self.scrolled = 0.0;
             }
@@ -4579,14 +4710,18 @@ pub fn run() -> Result<()> {
         let pins = config.pinned.iter().map(|p| App { name: p.name.clone(), ..desktop::app_from(&p.path) }).collect();
         let used = std::fs::read_to_string(desktop::config_dir().join("used.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let now = Instant::now();
-        let at_login = desktop::starts_at_login();
-        if at_login {
-            desktop::start_at_login(true); // from where it is now, as it may have been moved or replaced
-        }
+        // Another copy may start, or this one from where it was before. That stays so unless they want it otherwise
+        let login = desktop::starts_at_login();
+        let at_login = login == desktop::AtLogin::This;
+        let ask = match login {
+            desktop::AtLogin::Nothing => !config.asked_login,
+            desktop::AtLogin::This => false,
+            desktop::AtLogin::Another => config.not_at_login != own_path(),
+        };
         let mut dock = Dock {
             hwnd,
             sites_asked: Default::default(),
-            ask_login: (!at_login && !config.asked_login).then_some(now + Duration::from_secs(2)),
+            ask_login: ask.then_some(now + Duration::from_secs(2)),
             config,
             wave: None,
             bars: Default::default(),
@@ -4611,6 +4746,13 @@ pub fn run() -> Result<()> {
             turn: Default::default(),
             spots: Vec::new(),
             popping: None,
+            row: Default::default(),
+            label: Default::default(),
+            going: None,
+            fade: Default::default(),
+            knobs: Default::default(),
+            slide_speed: 0.0,
+            step: 0.0,
             scale: 1.0,
             screen: RECT::default(),
             work: RECT::default(),
@@ -4691,6 +4833,7 @@ pub fn run() -> Result<()> {
             resize: None,
             wanting: Vec::new(),
             wanted_at: now - Duration::from_secs(5),
+            began: now,
             panel: None,
             panel_pointer: (-1.0, -1.0),
             place_focus: false,

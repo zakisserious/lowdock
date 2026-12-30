@@ -831,8 +831,46 @@ pub fn decode(bytes: &[u8]) -> Option<Picture> {
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
-pub fn starts_at_login() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"), RRF_RT_REG_SZ, None, None, None).is_ok() }
+/// What Windows starts when you sign in
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AtLogin {
+    Nothing,
+    /// This very file
+    This,
+    /// Another copy, or this one from before it was moved
+    Another,
+}
+
+/// Only looks. What is there is never changed unless somebody asks for it: a program that puts itself there on
+/// its own is what Windows, and everybody else, takes for a bad one.
+pub fn starts_at_login() -> AtLogin {
+    let mut there = [0u16; 1024];
+    let mut size = size_of_val(&there) as u32;
+    let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("lowdock"), RRF_RT_REG_SZ, None, Some(there.as_mut_ptr() as *mut c_void), Some(&mut size)) };
+    if found == ERROR_FILE_NOT_FOUND {
+        return AtLogin::Nothing;
+    }
+    let there = String::from_utf16_lossy(&there[..(size as usize / 2).min(there.len())]);
+    match std::env::current_exe() {
+        Ok(exe) if names(&there, &exe.to_string_lossy()) => AtLogin::This,
+        _ => AtLogin::Another,
+    }
+}
+
+/// Whether a command starts a program
+fn names(command: &str, exe: &str) -> bool {
+    let c = command.trim_end_matches('\0').trim();
+    let program = c.strip_prefix('"').map_or(c, |c| c.split('"').next().unwrap_or(c));
+    program.to_lowercase() == exe.to_lowercase()
+}
+
+#[cfg(test)]
+#[test]
+fn knows_which_copy_starts() {
+    assert!(names("\"C:\\My Apps\\Lowdock.exe\" --login\0", "c:\\my apps\\lowdock.exe"));
+    assert!(names("C:\\lowdock.exe", "C:\\lowdock.exe"));
+    assert!(!names("\"C:\\old\\lowdock.exe\" --login", "C:\\new\\lowdock.exe"));
+    assert!(!names("", "C:\\lowdock.exe"));
 }
 
 pub fn start_at_login(yes: bool) {

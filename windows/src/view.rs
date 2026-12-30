@@ -119,7 +119,12 @@ pub enum Side {
 }
 
 impl Dock {
+    /// The colours as they are now, which may be on their way to others
     pub fn theme(&self) -> Theme {
+        self.fade.over(self.plain_theme(), self.last_frame)
+    }
+
+    pub fn plain_theme(&self) -> Theme {
         let mut t = config::theme(&self.config, self.raw_theme);
         if (self.config.music_colors || self.config.dance)
             && let Some(art) = self.playing().filter(|p| p.playing).and_then(|p| p.art)
@@ -410,18 +415,46 @@ impl Dock {
         self.draw_drop(c, &t);
         self.draw_float_here(c, &t);
 
-        let popup = !matches!(self.popup, Popup::None);
-        if !popup
-            && self.drag.is_none()
-            && let Some(i) = hot
+        if self.drag.is_none() {
+            self.row.held = None;
+        }
+        if let Some(g) = &self.going
+            && let Some((r, k)) = g.now()
         {
-            let name = self.name_of(i);
+            c.picture(&g.look, r, k);
+        }
+
+        let popup = !matches!(self.popup, Popup::None);
+        let named = hot.filter(|_| !popup && self.drag.is_none());
+        match named {
+            Some(i) => {
+                let name = self.name_of(i);
+                let r = &g;
+                self.label.set(Some(name), r.left + r.centres[i], foot - icon * r.scales[i] - self.ride(r, i));
+            }
+            None => self.label.set(None, 0.0, 0.0),
+        }
+        if !self.animates() || popup {
+            self.label.still();
+        }
+        if self.label.shown.at > 0.0 {
+            let name = self.label.name.clone();
+            let k = self.label.shown.at.min(1.0);
             let ink = self.words.within(&name, 13.0 * s, 400, 420.0 * s);
             let (lw, lh) = (ink.w as f32 + 24.0 * s, 30.0 * s);
             let (fw, fh) = if self.sideways() { (lh, lw) } else { (lw, lh) };
-            let r = self.to_window(Rect::new(g.left + g.centres[i] - fw / 2.0, foot - icon * g.scales[i] - self.ride(&g, i) - fh - 10.0 * s, fw, fh));
+            let r = self.to_window(Rect::new(self.label.at.at - fw / 2.0, self.label.foot - fh - (10.0 - 5.0 * (1.0 - k)) * s, fw, fh));
             let r = Rect::new(r.x.clamp(0.0, (c.w as f32 - r.w).max(0.0)), r.y, r.w, r.h);
-            self.tip(c, r, &ink, &t);
+            if k >= 1.0 {
+                self.tip(c, r, &ink, &t);
+            } else {
+                // Drawn aside, as only some of it is there
+                let (gx, gy) = ((r.x - 12.0 * s).floor(), (r.y - 12.0 * s).floor());
+                let mut look = Picture::new((r.w + 25.0 * s) as usize, (r.h + 25.0 * s) as usize);
+                let (lw, lh) = (look.w, look.h);
+                self.tip(&mut Canvas::new(lw, lh, &mut look.px, crate::canvas::UNUSED), Rect::new(r.x - gx, r.y - gy, r.w, r.h), &ink, &t);
+                c.picture(&look, Rect::new(gx, gy, lw as f32, lh as f32), k);
+            }
         }
         if self.keys && !popup {
             self.draw_field(c, foot, &t);
@@ -441,19 +474,28 @@ impl Dock {
         self.coming.set(what, along, what == "preview", now);
         if popup && self.animates() {
             let at = self.coming.along(now);
-            // Windows draws the pictures in the previews itself, on top, so those only slide
-            let (k, far) = if what == "preview" { (1.0, 0.0) } else { self.coming.shown(now) };
+            let (k, left) = self.coming.shown(now);
             if let Popup::Preview { along, .. } = &mut self.popup {
                 *along = at;
             }
-            let before = (k < 1.0).then(|| c.copy(&Rect::new(0.0, 0.0, c.w as f32, c.h as f32)).2);
+            let before = (k < 1.0 || left > 0.004).then(|| c.copy(&Rect::new(0.0, 0.0, c.w as f32, c.h as f32)).2);
             self.draw_popup(c, foot, &t);
             if let Popup::Preview { along: a, .. } = &mut self.popup {
                 *a = along;
             }
             if let Some(before) = before {
-                let (x, y) = self.down();
-                crate::lively::come(c, &before, k, (x * far * s, y * far * s));
+                let ((x, y), r) = (self.down(), self.popup_rect.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)));
+                // Out of the icon it belongs to
+                let along = if what == "start" { g.left + g.centres.first().copied().unwrap_or(0.0) } else { at };
+                let from = self.to_window(Rect::new(along, foot - icon, 0.0, 0.0));
+                let from = if self.sideways() { (from.x, from.y.clamp(r.y, r.y + r.h)) } else { (from.x.clamp(r.x, r.x + r.w), from.y) };
+                // Windows draws the pictures in the previews itself, on top, so those only fade in
+                let (far, large) = match what {
+                    "preview" => (0.0, 1.0),
+                    "start" => (26.0 * left * s, 1.0 - 0.06 * left),
+                    _ => (4.0 * left * s, 1.0 - 0.12 * left),
+                };
+                crate::lively::come(c, &before, &r.grown(30.0 * s), k, (x * far, y * far), large, from);
             }
         } else if popup {
             self.draw_popup(c, foot, &t);
@@ -502,7 +544,7 @@ impl Dock {
     fn draw_item(&mut self, c: &mut Canvas, i: usize, item: &Item, g: &Geometry, foot: f32, hot: Option<usize>, t: &Theme) {
         let (s, icon) = (self.scale, self.icon());
         let x = g.left + g.centres[i];
-        let x = x + self.aside(x - self.row_left() - self.cursor);
+        let mut x = x + self.aside(x - self.row_left() - self.cursor);
         if item.kind == Kind::Divider {
             let w = (1.5 * s).max(1.0);
             let h = icon * 0.72;
@@ -511,25 +553,34 @@ impl Dock {
             c.fade(r, w / 2.0, t.text.alpha(0.34), !self.sideways());
             return;
         }
-        let size = icon * g.scales[i];
-        let bounce = self.bounce(item) * s + self.ride(g, i);
-        let flat = self.squash(item);
+        let dragged = item.pinned && self.drag.as_ref().is_some_and(|d| *d == item.app.path);
+        let size = icon * g.scales[i] * if dragged { 1.0 + 0.1 * self.row.grip.at } else { 1.0 };
+        if !dragged && self.row.held.is_some() {
+            let was = self.row.off(i);
+            self.row.let_go(i, &crate::dock::row_key(item), (x, foot - size / 2.0));
+            x += self.row.off(i) - was;
+        }
+        let (high, landed) = self.bounce(item);
+        let bounce = high * s + self.ride(g, i) + self.row.up(i);
+        let flat = self.squash(item) + landed;
         let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size * (1.0 - flat) - bounce, size, size * (1.0 - flat)));
         if drop_target(self, item) {
             c.round(at.grown(6.0 * s), 14.0 * s, t.accent.alpha(0.22));
             c.outline(at.grown(6.0 * s), 14.0 * s, 1.5 * s, t.accent);
         }
-        let active = item.windows.iter().any(|w| w.handle == self.front);
+        let active = self.in_use(item);
+        let lit = self.row.lit(i).filter(|_| self.animates()).unwrap_or(active as u8 as f32);
         // A tile behind the app in use, and behind what the pointer is on where that doesn't grow
         let pointed = hot == Some(i) && !self.config.magnify && !self.keys && self.drag.is_none();
-        if active || pointed {
+        if lit > 0.01 || pointed {
+            let k = if pointed { 1.0 } else { lit.min(1.0) };
             let tile = at.grown(4.0 * s);
             let radius = (icon * 0.24).max(8.0 * s);
-            c.round_linear(tile, radius, t.accent.alpha(if pointed { 0.26 } else { 0.2 }), t.accent2.alpha(if pointed { 0.16 } else { 0.08 }), self.down());
-            c.outline(tile, radius, s.max(1.0), t.accent.alpha(0.22));
+            c.round_linear(tile, radius, t.accent.alpha(k * if pointed { 0.26 } else { 0.2 }), t.accent2.alpha(k * if pointed { 0.16 } else { 0.08 }), self.down());
+            c.outline(tile, radius, s.max(1.0), t.accent.alpha(k * 0.22));
         }
-        let dragged = item.pinned && self.drag.as_ref().is_some_and(|d| *d == item.app.path);
         if dragged {
+            self.row.held = Some((crate::dock::row_key(item), self.laid(self.pointer)));
             at = Rect::new(self.pointer.0 - size / 2.0, self.pointer.1 - size / 2.0, size, size);
             if self.dragged_out() {
                 let ink = self.words.get("Remove", 13.0 * s, 400);
@@ -544,6 +595,10 @@ impl Dock {
             c.outline(ring, 14.0 * s, 1.5 * s, t.accent.alpha(0.9));
         }
         self.spots.push((item.clone(), at));
+        if size < 2.0 {
+            return; // it has only just come
+        }
+        let bar = lit;
         let playing = self.playing();
         let base = ((icon * self.config.scale()).ceil() as usize).max(1);
         let lit = hot == Some(i);
@@ -673,15 +728,17 @@ impl Dock {
         if !item.windows.is_empty() {
             let wanted = self.wanting.iter().any(|h| item.windows.iter().any(|w| w.handle == *h));
             let colour = if wanted { t.badge } else if active { t.accent } else { t.text.alpha(if self.config.glass { 0.85 } else { 0.6 }) };
+            let rests = t.text.alpha(if self.config.glass { 0.85 } else { 0.6 });
             // A dot for each window, up to three, of which a bar stands for the one in use
             let n = item.windows.len().min(3);
-            let first = if active { 16.0 } else { 4.0 };
+            let first = 4.0 + 12.0 * bar;
             let mut along = x - (first + (n - 1) as f32 * 7.0) * s / 2.0;
             for k in 0..n {
                 let wide = if k == 0 { first } else { 4.0 } * s;
                 let r = self.to_window(Rect::new(along, foot + 6.0 * s, wide, 4.0 * s));
-                if k == 0 && active && !wanted {
-                    c.round_linear(r, 2.0 * s, t.accent, t.accent2, self.along());
+                if k == 0 && bar > 0.01 && !wanted {
+                    let m = bar.min(1.0);
+                    c.round_linear(r, 2.0 * s, crate::moves::mix(rests, t.accent, m), crate::moves::mix(rests, t.accent2, m), self.along());
                 } else {
                     c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
                 }
@@ -1493,12 +1550,12 @@ impl Dock {
         // Tabs on the left, as in the Linux settings
         let (sx, sw) = (12.0 * s, 154.0 * s);
         self.say(c, "Dock Settings", sx + 10.0 * s, 32.0 * s, 16.0, 600, t.text, sw - 12.0 * s, Side::Left);
+        let mark = self.knobs.page.map_or(self.page as f32, |p| p.at);
+        c.round_between(Rect::new(sx, (58.0 + mark * 38.0) * s, sw, 36.0 * s), 10.0 * s, t.accent.alpha(0.3), t.accent2.alpha(0.14));
         for (i, (name, sign)) in SETTINGS_PAGES.iter().enumerate() {
             let r = Rect::new(sx, (58.0 + i as f32 * 38.0) * s, sw, 36.0 * s);
             let current = self.page == i;
-            if current {
-                c.round_between(r, 10.0 * s, t.accent.alpha(0.3), t.accent2.alpha(0.14));
-            } else if self.over(&r) {
+            if !current && self.over(&r) {
                 c.round(r, 10.0 * s, t.text.alpha(0.08));
             }
             self.glyph(c, *sign, r.x + 18.0 * s, r.y + 18.0 * s, 14.0, t.text.alpha(if current { 1.0 } else { 0.85 }));
@@ -1508,6 +1565,8 @@ impl Dock {
         self.say(c, concat!("lowdock ", env!("CARGO_PKG_VERSION")), sx + 10.0 * s, tall - 16.0 * s, 11.0, 400, t.muted, sw - 12.0 * s, Side::Left);
 
         // The open page
+        let shown = self.knobs.shown();
+        let before = (shown < 1.0).then(|| c.copy(&all).2);
         let (x, w) = (178.0 * s, 388.0 * s);
         let mut y = 18.0 * s - self.scrolled;
         let cf = self.config.clone();
@@ -1525,9 +1584,13 @@ impl Dock {
                 let k = if $can { 1.0 } else { 0.35 };
                 self.say(c, $name, x, y + 12.0 * s, 13.0, 400, t.text.alpha(k), w - 60.0 * s, Side::Left);
                 let r = Rect::new(x + w - 42.0 * s, y, 42.0 * s, 24.0 * s);
-                c.round(r, 12.0 * s, if $on { t.accent.alpha(k * 0.8) } else { t.text.alpha(k * 0.18) });
-                let dot = if $on { r.x + 21.0 * s } else { r.x + 3.0 * s };
-                c.round(Rect::new(dot, r.y + 3.0 * s, 18.0 * s, 18.0 * s), 9.0 * s, if $on { t.surface } else { t.text.alpha(k) });
+                let on = self.knobs.at($name, $on);
+                let half = on.clamp(0.0, 1.0);
+                c.round(r, 12.0 * s, crate::moves::mix(t.text.alpha(k * 0.18), t.accent.alpha(k * 0.8), half));
+                // Longer while it goes over
+                let more = 5.0 * (half * (1.0 - half) * 4.0) * s;
+                let dot = r.x + (3.0 + 18.0 * on) * s - more / 2.0;
+                c.round(Rect::new(dot, r.y + 3.0 * s, 18.0 * s + more, 18.0 * s), 9.0 * s, crate::moves::mix(t.text.alpha(k), t.surface, half));
                 if $can {
                     hits.push((Rect::new(x, y, w, 24.0 * s), $do));
                 }
@@ -1800,6 +1863,10 @@ impl Dock {
                 y += 34.0 * s;
             }
             _ => {}
+        }
+
+        if let Some(before) = before {
+            crate::lively::come(c, &before, &all, shown, (0.0, 14.0 * (1.0 - shown) * s), 1.0, (0.0, 0.0));
         }
 
         // The close button stays over the page as it scrolls

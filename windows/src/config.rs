@@ -36,6 +36,8 @@ pub struct Config {
     pub open_at_login: Vec<String>,
     /// Whether to start with Windows has been answered
     pub asked_login: bool,
+    /// The copy of the dock that was told not to start in place of another
+    pub not_at_login: String,
     pub folders: Vec<String>,
     #[serde(alias = "recycle_bin")]
     pub trash: bool,
@@ -152,6 +154,7 @@ impl Default for Config {
             ignored: Vec::new(),
             open_at_login: Vec::new(),
             asked_login: false,
+            not_at_login: String::new(),
             folders: desktop::downloads().into_iter().collect(),
             trash: true,
             start: true,
@@ -345,6 +348,16 @@ pub struct Theme {
     pub glow: Colour,
     pub glow2: Colour,
     pub badge: Colour,
+}
+
+impl Theme {
+    pub fn all(&self) -> [Colour; 10] {
+        [self.surface, self.raised, self.text, self.muted, self.line, self.accent, self.accent2, self.glow, self.glow2, self.badge]
+    }
+
+    pub fn of([surface, raised, text, muted, line, accent, accent2, glow, glow2, badge]: [Colour; 10]) -> Self {
+        Self { surface, raised, text, muted, line, accent, accent2, glow, glow2, badge }
+    }
 }
 
 const NAMES: [&str; 7] = ["surface", "raised", "text", "muted", "line", "accent", "accent2"];
