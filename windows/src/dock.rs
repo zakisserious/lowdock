@@ -736,8 +736,8 @@ impl Dock {
                 (key, self.middle(i), self.in_use(item))
             })
             .collect();
-        let glides = self.animates() && self.open && self.query.trim().is_empty() && !self.pins_loading();
-        self.row.set(spots, self.row(), [self.cell(), self.length(), self.scale], glides);
+        let glides = self.animates() && self.open && !self.pins_loading();
+        self.row.set(spots, self.row(), [self.cell(), self.length(), self.scale], glides, !self.query.trim().is_empty());
     }
 
     /// The first moments, in which the icons are only found

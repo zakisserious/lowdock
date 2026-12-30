@@ -42,9 +42,10 @@ pub struct Row {
 pub type Spot = (String, f32, bool);
 
 impl Row {
-    /// `glides` is off while searching, where all icons are others with each letter
-    pub fn set(&mut self, now: Vec<Spot>, width: f32, frame: [f32; 3], glides: bool) {
-        let was_quiet = std::mem::replace(&mut self.quiet, !glides);
+    /// While searching all icons are others with each letter, and right after it they are all back, so then nothing glides
+    pub fn set(&mut self, now: Vec<Spot>, width: f32, frame: [f32; 3], glides: bool, searching: bool) {
+        let was_quiet = std::mem::replace(&mut self.quiet, searching);
+        let glides = glides && !searching;
         let still = !glides || was_quiet || self.frame != frame || self.places.is_empty();
         let mut was = std::mem::take(&mut self.places);
         self.places = now
@@ -286,7 +287,7 @@ mod tests {
 
     fn set(r: &mut Row, names: &[&str], glides: bool) {
         let (spots, w) = row(names);
-        r.set(spots, w, [1.0; 3], glides);
+        r.set(spots, w, [1.0; 3], glides, false);
     }
 
     #[test]
@@ -306,9 +307,14 @@ mod tests {
         assert!(frames > 8);
         assert_eq!((r.off(1), r.size(3), r.wide.at), (0.0, 1.0, 0.0));
         // Not while searching, nor right after it
-        set(&mut r, &["x"], false);
+        let (spots, w) = row(&["x"]);
+        r.set(spots, w, [1.0; 3], true, true);
         set(&mut r, &["a", "b"], true);
         assert_eq!((r.off(0), r.size(0), r.wide.at), (0.0, 1.0, 0.0));
+        // But the first one that comes after the dock has started or was hidden does
+        set(&mut r, &["a", "b"], false);
+        set(&mut r, &["a", "b", "c"], true);
+        assert_eq!((r.off(0), r.size(2), r.wide.at), (25.0, 0.0, -50.0));
     }
 
     #[test]
