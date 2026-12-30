@@ -331,7 +331,8 @@ pub struct Dock {
     pub sky: crate::sky::Sky,
     /// How long the docks on other screens took this time
     spent: Duration,
-    mirrors_turn: bool,
+    /// Something fullscreen is on the screen the dock is on
+    covered: bool,
     /// Every screen, as of a moment ago
     pub screens: Vec<(RECT, RECT, f32)>,
     /// Something fills a screen: a game, or a film
@@ -764,9 +765,9 @@ impl Dock {
 
     /// Listens while something plays and the dock is in sight. Without that it settles.
     fn follow_music(&mut self, step: f32) {
-        // Lightly the other screens stand still, and nobody looks at it during a game
-        let seen = self.open || !self.effects.light && self.mirrors.iter().any(|m| m.shown);
-        let on = self.config.dance && seen && !self.filled && (self.playing().is_some_and(|p| p.playing) || crate::wave::pretend());
+        // Lightly the other screens stand still, and nobody looks at the one over a game. Beside a game they do.
+        let seen = self.open && !self.covered || !self.effects.light && self.mirrors.iter().any(|m| m.shown);
+        let on = self.config.dance && seen && (self.playing().is_some_and(|p| p.playing) || crate::wave::pretend());
         if on != self.music.is_some() {
             if on && (self.dance.amount <= 0.0 || self.dance.poked) {
                 self.dance = Default::default();
@@ -789,13 +790,10 @@ impl Dock {
         if self.dance.moved(high) {
             self.dirty |= self.slide > 0.0;
             if !self.effects.light && !self.dance.poked {
-                // The other screens every second time, as nobody looks closely there, and the last time
-                self.mirrors_turn = !self.mirrors_turn || self.dance.amount <= 0.0;
-                if self.mirrors_turn {
-                    let since = Instant::now();
-                    self.dance_mirrors();
-                    self.spent = since.elapsed();
-                }
+                // The other screens just as often, as half of it looks like it stutters. If that takes long, all go slower.
+                let since = Instant::now();
+                self.dance_mirrors();
+                self.spent = since.elapsed();
             }
         }
     }
@@ -1609,6 +1607,7 @@ impl Dock {
             self.place(None); // each has to have room made for it
         }
         let covered = here.is_some_and(|h| self.blocked(&h).1);
+        self.covered = covered;
         if self.open && !covered && !self.hovering && !self.popup_open() && !self.keys {
             self.glance();
         }
@@ -4562,7 +4561,7 @@ pub fn run() -> Result<()> {
             effects: Default::default(),
             sky: Default::default(),
             spent: Duration::ZERO,
-            mirrors_turn: false,
+            covered: false,
             screens: Vec::new(),
             filled: false,
             asleep: false,
