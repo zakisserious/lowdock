@@ -37,7 +37,8 @@ are the dock's settings and one power button: Lock, Sleep, Sign out, Restart and
 asking again. Rest on a name that is cut short to see all of it, and click a letter at the side of all apps to go there.
 Type to search apps, files and the web: the best match is shown large with what can be done with it, other matches below
 in groups, and one wrong letter is forgiven. Tab goes from group to group, or between the actions of the best match, and
-Shift+Tab goes back. Recent files can be switched off with **Show recent files on the Start menu** (`startRecent` in
+Shift+Tab goes back. Ctrl+V pastes into the search. Right-click an app to run it as administrator, pin it to Start or the
+dock, or show its folder; that menu's **More…** has the rest. Recent files can be switched off with **Show recent files on the Start menu** (`startRecent` in
 `dock.json`); the pinned grid is `startPinned` and its folders `startFolders`. The Windows key opens it over
 a fullscreen window too, and Windows' own with **Open it with the Windows key** or the menu itself switched off in the settings
 (`startKey` and `startMenu` in `dock.json`). Right-click the button for the desktop, Task View, Task Manager, Settings

@@ -56,6 +56,7 @@ pub type Pictures = HashMap<String, Rc<Picture>>;
 /// Folders beside the apps, as Windows and Plasma have them
 const PLACES: [(&str, char, &str); 3] = [("Documents", '\u{e8a5}', "shell:Personal"), ("Downloads", '\u{e896}', "shell:Downloads"), ("Pictures", '\u{e91b}', "shell:My Pictures")];
 
+const OPEN: char = '\u{e8a7}';
 const ACROSS: usize = 5;
 const FOLDER_ACROSS: usize = 4;
 const WIDE: f32 = 714.0;
@@ -64,7 +65,7 @@ const VIEW_X: f32 = 206.0;
 const TOP: f32 = 72.0;
 const FOOT: f32 = 56.0;
 const TILE: f32 = 90.0;
-const GRID_ICON: f32 = 40.0;
+const GRID_ICON: f32 = 44.0;
 const MAX_PICTURE: f32 = 60.0;
 
 /// How large to keep app pictures, for the sharpest screen there is
@@ -131,6 +132,13 @@ enum Click {
     Row(usize),
     StartEdit,
     Dismiss,
+    Clear,
+    Admin(String),
+    Reveal(String),
+    Dock(App),
+    OffDock(String),
+    Uninstall,
+    More(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -142,7 +150,7 @@ struct Action {
 
 #[derive(Clone, Debug)]
 struct Rows {
-    entries: Vec<(String, Click)>,
+    entries: Vec<(String, Click, char)>,
     at: (f32, f32),
     chosen: i32,
 }
@@ -268,6 +276,18 @@ fn letters<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
         }
     }
     out
+}
+
+/// Every app under its letter, and which line each letter is at
+fn by_letter(letters: Vec<(String, usize)>, apps: usize) -> (Vec<Line>, Vec<(String, usize)>) {
+    let mut lines = Vec::new();
+    let mut at = Vec::new();
+    for (n, (letter, from)) in letters.iter().enumerate() {
+        at.push((letter.clone(), lines.len()));
+        lines.push(Line::Label(letter.clone(), String::new()));
+        lines.extend((*from..letters.get(n + 1).map_or(apps, |l| l.1)).map(Line::One));
+    }
+    (lines, at)
 }
 
 fn letter_of(name: &str) -> String {
@@ -502,7 +522,7 @@ impl Dock {
             .collect()
     }
 
-    fn recommended(&self, pinned: &[String]) -> Vec<Item> {
+    fn recommended(&self, pinned: &[String], most: usize) -> Vec<Item> {
         let mut used: Vec<(&String, &u32)> = self.used.iter().filter(|(p, _)| self.entry_for(p).is_some()).collect();
         used.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
         let mut ids: Vec<String> = Vec::new();
@@ -537,7 +557,7 @@ impl Dock {
                 add(&mut ids, a.path.clone());
             }
         }
-        ids.truncate(ACROSS);
+        ids.truncate(most);
         ids.iter().filter_map(|id| self.item_for(id)).collect()
     }
 
@@ -606,8 +626,14 @@ impl Dock {
             home_ids.push(id.clone());
         }
         m.home_pinned_count = home_pins.len();
-        let recommended = self.recommended(&home_ids);
-        let recent: Vec<Item> = if self.config.start_recent && desktop::shows_recent() {
+        // A second row of them where there would be nothing under the first, as the pages at the side are taller
+        let side = (m.pages.len() + PLACES.len()) as f32 * 35.0 + 29.0;
+        let recents = self.config.start_recent && desktop::shows_recent();
+        let playing = self.config.media && self.playing().is_some_and(|p| !p.title.is_empty());
+        let pins = if home_pins.is_empty() { Line::Hint.tall() } else { home_pins.len().div_ceil(ACROSS) as f32 * TILE };
+        let tall = 68.0 + pins + 132.0 + if playing { 66.0 } else { 0.0 };
+        let recommended = self.recommended(&home_ids, if !recents && tall <= side { ACROSS * 2 } else { ACROSS });
+        let recent: Vec<Item> = if recents {
             m.recent
                 .iter()
                 .map(|(path, _)| {
@@ -622,7 +648,6 @@ impl Dock {
         } else {
             Vec::new()
         };
-        let playing = self.config.media && self.playing().is_some_and(|p| !p.title.is_empty());
 
         let mut found: Vec<Item> = Vec::new();
         let mut lines: Vec<Line> = Vec::new();
@@ -676,8 +701,7 @@ impl Dock {
             }
             Page::All => {
                 m.found = all.iter().filter_map(|a| self.item_for(&a.path)).collect();
-                m.lines = (0..m.found.len()).map(Line::One).collect();
-                m.letters = letters(m.found.iter().map(|i| i.app.name.as_str()));
+                (m.lines, m.letters) = by_letter(letters(m.found.iter().map(|i| i.app.name.as_str())), m.found.len());
             }
             Page::Of(g) => {
                 m.found = all.iter().filter(|a| apps::group(a) == g).filter_map(|a| self.item_for(&a.path)).collect();
@@ -730,6 +754,7 @@ impl Dock {
                 m.chosen = i;
                 m.picked = true;
                 m.by_key = false;
+                self.coming.look = None;
             }
         }
     }
@@ -762,6 +787,7 @@ impl Dock {
 
     /// Changes the open menu, if it is open
     fn with_start(&mut self, f: impl FnOnce(&mut Self, &mut StartMenu)) {
+        self.coming.look = None;
         if let Popup::Start(mut m) = std::mem::replace(&mut self.popup, Popup::None) {
             f(self, &mut m);
             self.popup = Popup::Start(m);
@@ -809,6 +835,7 @@ impl Dock {
     }
 
     pub fn start_typed(&mut self, c: char) {
+        self.coming.look = None;
         let editing = matches!(&self.popup, Popup::Start(m) if m.editing.is_some());
         if editing {
             if let Popup::Start(m) = &mut self.popup
@@ -832,6 +859,12 @@ impl Dock {
                     m.query.pop();
                 }
                 '\u{7f}' => m.query.clear(),
+                // Ctrl+V
+                '\u{16}' => {
+                    let Some(text) = desktop::pasted(d.hwnd) else { return };
+                    let room = 200usize.saturating_sub(m.query.chars().count());
+                    m.query.extend(text.chars().filter(|c| !c.is_control()).take(room));
+                }
                 c if !c.is_control() && m.query.chars().count() < 200 => m.query.push(c),
                 _ => return,
             }
@@ -849,6 +882,7 @@ impl Dock {
     }
 
     pub fn start_key(&mut self, k: VIRTUAL_KEY, shift: bool) {
+        self.coming.look = None;
         let Popup::Start(m) = &mut self.popup else { return };
 
         // Typing a folder's name
@@ -1084,10 +1118,6 @@ impl Dock {
             }
             VK_APPS => {
                 let i = m.chosen;
-                let plain = m.found.get(i).is_some_and(|it| it.kind == Kind::App && !it.app.path.starts_with('/'));
-                if plain {
-                    return self.menu_from_start(i);
-                }
                 return self.start_context(i);
             }
             _ => {}
@@ -1486,11 +1516,8 @@ impl Dock {
             } else {
                 false
             };
-            if plain {
-                self.menu_from_start(i);
-            } else {
-                self.start_context(i);
-            }
+            let _ = plain;
+            self.start_context(i);
         } else {
             self.with_start(|_, m| {
                 m.rows = None;
@@ -1503,22 +1530,52 @@ impl Dock {
         let mut entries = Vec::new();
         if item.kind == Kind::App && item.app.path.starts_with('/') {
             let id = item.app.path.clone();
-            entries.push(("Open".to_string(), Click::Open(i, false)));
-            entries.push(("Rename".to_string(), Click::EditFolder(id.clone())));
-            entries.push(("Take all out".to_string(), Click::AllOut(id)));
+            entries.push(("Open".to_string(), Click::Open(i, false), OPEN));
+            entries.push(("Rename".to_string(), Click::EditFolder(id.clone()), '\u{e8ac}'));
+            entries.push(("Take all out".to_string(), Click::AllOut(id), '\u{e77a}'));
         } else if item.kind == Kind::File {
-            entries.push(("Open".to_string(), Click::Open(i, false)));
-            entries.push(("Show in its folder".to_string(), Click::Open(i, true)));
+            entries.push(("Open".to_string(), Click::Open(i, false), OPEN));
+            entries.push(("Show in its folder".to_string(), Click::Open(i, true), '\u{e838}'));
+        } else if item.kind == Kind::App {
+            let app = &item.app;
+            let mut add = |text: &str, click: Click, sign: char| entries.push((text.to_string(), click, sign));
+            if item.windows.is_empty() {
+                add("Open", Click::Open(i, false), OPEN);
+            } else {
+                add("Go to it", Click::Open(i, false), OPEN);
+                add("New window", Click::Open(i, true), '\u{e710}');
+            }
+            let program = std::path::Path::new(&app.program);
+            let here = program.is_absolute() && program.is_file();
+            if here && app.program.to_lowercase().ends_with(".exe") {
+                add("Run as administrator", Click::Admin(app.path.clone()), '\u{e7ef}');
+            }
+            let pinned = self.effective_pinned().iter().any(|id| id.eq_ignore_ascii_case(&app.path));
+            add(if pinned { "Unpin from Start" } else { "Pin to Start" }, Click::PinToggle(app.path.clone()), if pinned { '\u{e77a}' } else { '\u{e718}' });
+            match self.pins.iter().find(|p| p.path.eq_ignore_ascii_case(&app.path) || desktop::same(&p.program, &app.program)) {
+                Some(p) => add("Remove from dock", Click::OffDock(p.path.clone()), '\u{e738}'),
+                None => add("Keep in dock", Click::Dock(app.clone()), '\u{e840}'),
+            }
+            if here {
+                add("Show in its folder", Click::Reveal(app.program.clone()), '\u{e838}');
+            }
+            add("Uninstall in Settings", Click::Uninstall, '\u{e74d}');
+            add("More\u{2026}", Click::More(i), '\u{e712}');
         } else {
-            entries.push(("Open".to_string(), Click::Open(i, false)));
+            entries.push(("Open".to_string(), Click::Open(i, false), OPEN));
         }
-        let at = self.pointer;
+        // From the keyboard, at what is chosen
+        let keyed = matches!(&self.popup, Popup::Start(m) if m.by_key);
+        let spot = self.hits.iter().find(|h| matches!(h.1, Do::App(n) if n == i)).map(|h| (h.0.x + h.0.w / 2.0, h.0.y + h.0.h / 2.0));
+        let at = spot.filter(|_| keyed).unwrap_or(self.pointer);
         self.with_start(|_, m| {
-            m.rows = Some(Rows { entries, at, chosen: -1 });
+            m.chosen = i;
+            m.rows = Some(Rows { entries, at, chosen: if keyed { 0 } else { -1 } });
         });
     }
 
     pub fn start_clicked(&mut self, idx: usize) {
+        self.coming.look = None;
         let click = if let Popup::Start(m) = &self.popup { m.clicks.get(idx).cloned() } else { None };
         if let Some(click) = click {
             self.start_click(click);
@@ -1588,6 +1645,28 @@ impl Dock {
                 });
             }
             Click::Dismiss => self.leave(),
+            Click::Clear => self.clear_search_start(),
+            Click::Admin(path) => {
+                self.hide();
+                desktop::open_as_admin(&path);
+            }
+            Click::Reveal(path) => {
+                self.hide();
+                desktop::reveal(&path);
+            }
+            Click::Dock(app) => {
+                self.perform(Act::Pin(app));
+                self.refill_start();
+            }
+            Click::OffDock(path) => {
+                self.perform(Act::Unpin(path));
+                self.refill_start();
+            }
+            Click::Uninstall => {
+                self.hide();
+                desktop::open("ms-settings:appsfeatures");
+            }
+            Click::More(i) => self.menu_from_start(i),
         }
     }
 
@@ -1668,6 +1747,12 @@ impl Dock {
         // Not in the picture file: ask Windows for its icon once
         if let Some(p) = self.thumbs.get(path) {
             return p.clone();
+        }
+        // The dock has those that are on it already
+        if let Some(item) = self.items.iter().find(|i| i.kind == Kind::App && i.app.path == path).cloned()
+            && let Some(p) = self.picture_of(&item).filter(|p| p.w as f32 >= GRID_ICON * self.scale)
+        {
+            return Some(p);
         }
         if m.tried.insert(path.to_string()) {
             return self.thumb(path);
@@ -1754,7 +1839,7 @@ impl Dock {
             }
         } else {
             let size = GRID_ICON * s;
-            let icon = Rect::new(at.x + (cell - size) / 2.0, at.y + 9.0 * s, size, size);
+            let icon = Rect::new(at.x + (cell - size) / 2.0, at.y + 7.0 * s, size, size);
             self.draw_start_icon(c, m, item, icon, t, until, waiting);
             if !item.windows.is_empty() {
                 c.round(Rect::new(at.x + (cell - 14.0 * s) / 2.0, at.y + 53.0 * s, 14.0 * s, 3.0 * s), 1.5 * s, strong(t));
@@ -1819,7 +1904,6 @@ impl Dock {
         m.seen_icons.clear();
         m.grid.clear();
         let mut waiting = false;
-        let until = Instant::now() + Duration::from_millis(8);
         let middle = self.row_left() + self.row() / 2.0;
         let max_h = ((foot - self.icon() * self.config.scale() - 6.0 * s) / s).clamp(180.0, 690.0);
         let side_h = TOP + (m.pages.len() + PLACES.len()) as f32 * 35.0 + 13.0 + FOOT + 14.0;
@@ -1829,6 +1913,8 @@ impl Dock {
         let across = (WIDE * s).min(room.max(240.0 * s));
         let r = self.popup_at(across, h_log * s, foot, middle);
         self.slab(c, r, 18.0, t.raised, 0.86, 0.985);
+        // Once the glass is there, which can take as long
+        let until = Instant::now() + Duration::from_millis(8);
 
         let searching = !m.query.trim().is_empty();
         let mut tip: Option<(Rect, String)> = None;
@@ -1855,6 +1941,16 @@ impl Dock {
         let sf = m.clicks.len();
         m.clicks.push(Click::SearchFocus);
         hits.push((field, Do::Start(sf)));
+        if searching {
+            let at = Rect::new(field.x + field.w - 36.0 * s, mid - 14.0 * s, 28.0 * s, 28.0 * s);
+            let over = self.over(&at);
+            if over {
+                c.round(at, 14.0 * s, t.text.alpha(0.12));
+            }
+            self.glyph(c, '\u{e711}', at.x + 14.0 * s, mid, 11.0, if over { t.text } else { quiet(t) });
+            hits.push((at, Do::Start(m.clicks.len())));
+            m.clicks.push(Click::Clear);
+        }
 
         // ---- Pages at the side, then folders ----
         let side_x = r.x + 18.0 * s;
@@ -2011,14 +2107,15 @@ impl Dock {
             let y = rows.at.1.min(r.y + r.h - height - 8.0 * s).max(r.y + 8.0 * s);
             let cr = Rect::new(x, y, width, height);
             c.shadow(cr, 12.0 * s, 10.0 * s);
-            c.round(cr, 12.0 * s, t.raised.alpha(0.98));
+            c.round(cr, 12.0 * s, mix(t.raised, t.text, 0.04));
             c.outline(cr, 12.0 * s, 1.0, t.text.alpha(0.2));
-            for (k, (text, _)) in rows.entries.iter().enumerate() {
+            for (k, (text, _, sign)) in rows.entries.iter().enumerate() {
                 let at = Rect::new(x + 6.0 * s, y + 6.0 * s + k as f32 * 30.0 * s, width - 12.0 * s, 30.0 * s);
                 if rows.chosen == k as i32 || self.over(&at) {
                     c.round(at, 7.0 * s, t.text.alpha(0.11));
                 }
-                self.say(c, text, at.x + 12.0 * s, at.y + 15.0 * s, 13.0, 400, t.text, at.w - 24.0 * s, Side::Left);
+                self.glyph(c, *sign, at.x + 17.0 * s, at.y + 15.0 * s, 14.0, t.text.alpha(0.75));
+                self.say(c, text, at.x + 36.0 * s, at.y + 15.0 * s, 13.0, 400, t.text, at.w - 44.0 * s, Side::Left);
                 let ci = m.clicks.len();
                 m.clicks.push(Click::Row(k));
                 hits.push((at, Do::Start(ci)));
@@ -2137,6 +2234,11 @@ impl Dock {
                             let size = 32.0 * s;
                             let icon = Rect::new(at.x + (cell - size) / 2.0, at.y + 8.0 * s, size, size);
                             self.draw_start_icon(c, m, &item, icon, t, until, waiting);
+                            if !item.windows.is_empty() {
+                                let dot = Rect::new(icon.x + size - 7.0 * s, icon.y + size - 8.0 * s, 10.0 * s, 10.0 * s);
+                                c.round(dot, 5.0 * s, t.raised);
+                                c.round(dot.grown(-2.0 * s), 3.0 * s, strong(t));
+                            }
                             let room = (cell - 8.0 * s).max(10.0);
                             let name = self.item_name(&item);
                             let cut = self.words.get(&name, 12.0 * s, 400).w as f32 > room;
@@ -2293,8 +2395,13 @@ impl Dock {
         let mut here = String::new();
         for (at_line, line) in lines.iter().enumerate().skip(m.first) {
             let tall = line.tall() * s;
-            if y + tall > bottom + 0.5 && at_line > m.first {
+            let after = if matches!(line, Line::Label(..)) { lines.get(at_line + 1).map_or(0.0, |l| l.tall() * s) } else { 0.0 };
+            if y + tall + after > bottom + 0.5 && at_line > m.first {
                 break;
+            }
+            if let Line::Label(letter, _) = line {
+                self.say(c, letter, view.x + 12.0 * s, y + 19.0 * s, 13.0, 700, strong(t), row_w, Side::Left);
+                y += tall;
             }
             if let Line::One(i) = line {
                 let i = *i;
@@ -2404,7 +2511,9 @@ impl Dock {
         let bottom = view.y + view.h;
         for (at_line, line) in lines.iter().enumerate().skip(m.first) {
             let tall = line.tall() * s;
-            if y + tall > bottom + 0.5 && at_line > m.first {
+            // No heading with nothing under it
+            let after = if matches!(line, Line::Label(..)) { lines.get(at_line + 1).map_or(0.0, |l| l.tall() * s) } else { 0.0 };
+            if y + tall + after > bottom + 0.5 && at_line > m.first {
                 break;
             }
             match line {
@@ -2709,6 +2818,16 @@ mod tests {
         let l = letters(["7-Zip", "Access", "atlas", "Brave"].into_iter());
         assert_eq!(l, [("#".to_string(), 0), ("A".into(), 1), ("B".into(), 3)]);
         assert!(letters([].into_iter()).is_empty());
+    }
+
+    #[test]
+    fn puts_every_app_under_its_letter() {
+        let names = ["7-Zip", "Audacity", "Aseprite", "Brave"];
+        let (lines, at) = by_letter(letters(names.into_iter()), names.len());
+        assert_eq!(lines.iter().map(Line::holds).filter(|r| !r.is_empty()).count(), 4);
+        assert_eq!(at, [("#".to_string(), 0), ("A".to_string(), 2), ("B".to_string(), 5)]);
+        // Down goes over the headings
+        assert_eq!((beside(&lines, 0, 1), beside(&lines, 2, 1), beside(&lines, 3, -1)), (1, 3, 2));
     }
 
     #[test]

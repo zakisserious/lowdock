@@ -526,7 +526,7 @@ pub struct Dock {
     /// Which screen each window is on
     homes: Vec<(isize, i32, i32)>,
     /// The Start menu has pictures left to look up
-    start_waits: bool,
+    pub start_waits: bool,
     start_icons: start::Pictures,
     /// Of whoever is signed in, while the menu is open
     start_face: Option<Picture>,

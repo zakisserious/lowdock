@@ -825,11 +825,12 @@ impl<'a> Canvas<'a> {
         });
     }
 
-    /// As `round`, from one colour at the left to another at the right
+    /// As `round`, from one colour at the left to another at the right, each as see-through as it says
     pub fn round_between(&mut self, r: Rect, radius: f32, from: Colour, to: Colour) {
         self.each(&r, |x, y| {
             let a = (0.5 - edge(&r, radius, x, y).0).clamp(0.0, 1.0);
             let k = ((x - r.x) / r.w / 0.7 - 0.36).clamp(0.0, 1.0);
+            let a = a * (from.3 + (to.3 - from.3) * k);
             (a > 0.0).then(|| [from.2 + (to.2 - from.2) * k, from.1 + (to.1 - from.1) * k, from.0 + (to.0 - from.0) * k, 1.0].map(|v| v * a * 255.0))
         });
     }
@@ -1271,6 +1272,15 @@ mod tests {
     }
 
     /// How long the glass of a preview takes, drawn and laid down again
+    #[test]
+    fn a_tint_between_two_colours_can_be_seen_through() {
+        let mut px = vec![[0u8, 0, 0, 255]; 40 * 20];
+        let white = Colour::hex(0xffffff);
+        Canvas::new(40, 20, &mut px, UNUSED).round_between(Rect::new(0.0, 0.0, 40.0, 20.0), 4.0, white.alpha(0.24), white.alpha(0.12));
+        let (left, right) = (px[10 * 40 + 6][1], px[10 * 40 + 38][1]);
+        assert!((55..70).contains(&left) && (25..45).contains(&right), "{left} {right}");
+    }
+
     #[test]
     #[ignore]
     fn say_glass() {

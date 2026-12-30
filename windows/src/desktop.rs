@@ -420,6 +420,21 @@ pub fn open(path: &str) {
     }
 }
 
+/// Windows asks whether it may
+pub fn open_as_admin(path: &str) {
+    unsafe {
+        ShellExecuteW(None, w!("runas"), PCWSTR(wide(path).as_ptr()), None, None, SW_SHOWNORMAL);
+    }
+}
+
+/// Shows a file where it is kept
+pub fn reveal(path: &str) {
+    let args = format!("/select,\"{path}\"");
+    unsafe {
+        ShellExecuteW(None, w!("open"), w!("explorer.exe"), PCWSTR(wide(&args).as_ptr()), None, SW_SHOWNORMAL);
+    }
+}
+
 pub fn go_to(w: &Window) {
     unsafe {
         if IsIconic(w.hwnd()).as_bool() {
@@ -501,6 +516,27 @@ pub fn copy(owner: HWND, s: &str) {
             }
         }
         let _ = CloseClipboard();
+    }
+}
+
+/// The first line of what was copied
+pub fn pasted(owner: HWND) -> Option<String> {
+    unsafe {
+        OpenClipboard(Some(owner)).ok()?;
+        let text = (|| {
+            let mem = HGLOBAL(GetClipboardData(13).ok()?.0);
+            let from = GlobalLock(mem) as *const u16;
+            if from.is_null() {
+                return None;
+            }
+            let all = std::slice::from_raw_parts(from, (GlobalSize(mem) / 2).min(400));
+            let end = all.iter().position(|c| matches!(*c, 0 | 10 | 13)).unwrap_or(all.len());
+            let text = String::from_utf16_lossy(&all[..end]);
+            let _ = GlobalUnlock(mem);
+            Some(text)
+        })();
+        let _ = CloseClipboard();
+        text
     }
 }
 

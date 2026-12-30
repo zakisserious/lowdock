@@ -21,6 +21,18 @@ pub struct Rising {
     pub icon: (f32, f32),
     /// How large the pictures in the previews are by now, seen from that icon
     pub large: Option<f32>,
+    /// What the Start menu looks like, drawn once and only moved while it comes up
+    pub look: Option<Look>,
+}
+
+pub struct Look {
+    pub at: (f32, f32),
+    pub look: Picture,
+    pub hits: crate::view::Hits,
+    /// The glass in it, which is needed again once it is there
+    pub slabs: Vec<[f32; 22]>,
+    /// Not all of it was there yet
+    pub again: bool,
 }
 
 /// How long a popup takes to come up
@@ -62,13 +74,52 @@ impl Pour {
 
     /// Shows a picture of it, whose corner is at `at`, when `part` of its way back is done
     pub fn back(&self, c: &mut Canvas, look: &Picture, at: &Rect, part: f32, k: f32) {
-        let from = self.source(1.0 - part, 1.0 - 0.9 * part * part);
+        self.lay(c, look, at, (1.0 - part, 1.0 - 0.9 * part * part), k);
+    }
+
+    /// Shows a picture of it, whose corner is at `at`, with that much of its width and height there
+    pub fn lay(&self, c: &mut Canvas, look: &Picture, at: &Rect, (wide, tall): (f32, f32), k: f32) {
+        let from = self.source(wide, tall);
         // Down to the icon, which it wasn't at while it was open
         let (x0, y0) = (at.x.min(self.icon.0), at.y.min(self.icon.1));
         let (x1, y1) = ((at.x + at.w).max(self.icon.0), (at.y + at.h).max(self.icon.1));
         let [x0, y0, x1, y1] = [c.clip[0].max(x0.max(0.0) as usize), c.clip[1].max(y0.max(0.0) as usize), c.clip[2].min(x1.max(0.0) as usize), c.clip[3].min(y1.max(0.0) as usize)];
         let mut used = [c.w, c.h, 0, 0];
         for y in y0..y1 {
+            // All along a row it is only narrower, unless the dock is at a side
+            if self.down.0 == 0.0 {
+                let (a, b) = (from(0.0, y as f32), from(1024.0, y as f32));
+                let (start, step, sy) = (a.0 - at.x, (b.0 - a.0) / 1024.0, a.1 - at.y);
+                if a.0 < -1e5 || sy <= -1.0 || sy >= at.h || step <= 0.0 {
+                    continue;
+                }
+                let first = ((-1.0 - start) / step).ceil().max(x0 as f32) as usize;
+                let last = (((look.w as f32 - start) / step).ceil().max(0.0) as usize).min(x1);
+                let (iy, ty) = (sy.floor(), sy - sy.floor());
+                let rows = (iy >= 0.0 && iy as usize + 1 < look.h).then(|| (&look.px[iy as usize * look.w..][..look.w], &look.px[(iy as usize + 1) * look.w..][..look.w]));
+                for x in first..last {
+                    let sx = start + step * x as f32;
+                    let p = match rows {
+                        Some((up, low)) if sx >= 0.0 && sx as usize + 1 < look.w => {
+                            let (i, tx) = (sx as usize, sx.fract());
+                            let (p, q, r, s) = (up[i], up[i + 1], low[i], low[i + 1]);
+                            if p[3] | q[3] | r[3] | s[3] == 0 {
+                                continue;
+                            }
+                            std::array::from_fn(|n| {
+                                let (a, b) = (p[n] as f32 + (q[n] as f32 - p[n] as f32) * tx, r[n] as f32 + (s[n] as f32 - r[n] as f32) * tx);
+                                (a + (b - a) * ty) * k
+                            })
+                        }
+                        _ => look.between(sx, sy).map(|v| v * k),
+                    };
+                    if p[3] > 0.0 {
+                        c.over(x, y, p);
+                        used = [used[0].min(x), used[1].min(y), used[2].max(x + 1), used[3].max(y + 1)];
+                    }
+                }
+                continue;
+            }
             for x in x0..x1 {
                 let (sx, sy) = from(x as f32, y as f32);
                 let (sx, sy) = (sx - at.x, sy - at.y);

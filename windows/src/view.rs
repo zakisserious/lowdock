@@ -484,7 +484,34 @@ impl Dock {
             _ => ("other", 0.0),
         };
         self.coming.set(what, along, what == "preview", now);
-        if popup && self.animates() {
+        // Where the dock will be, or all of it would be drawn anew for each step the dock comes up
+        let rest = self.resting();
+        let foot = rest.y + rest.h - 14.0 * s;
+        let coming = self.coming.time(now).filter(|_| what == "start" && self.animates());
+        if coming.is_none() {
+            self.coming.look = None;
+        }
+        if let Some(time) = coming {
+            let k = self.coming.shown(now);
+            self.coming.large = None;
+            if self.coming.look.as_ref().is_none_or(|l| l.again) {
+                self.coming.look = Some(self.look_of_popup(c.w, c.h, foot, &t));
+            }
+            let r = self.popup_rect.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+            let along = g.left + g.centres.first().copied().unwrap_or(0.0);
+            let from = self.to_window(Rect::new(along, foot - icon, 0.0, 0.0));
+            let from = if self.sideways() { (from.x, from.y.clamp(r.y, r.y + r.h)) } else { (from.x.clamp(r.x, r.x + r.w), from.y) };
+            self.coming.icon = from;
+            let pour = crate::lively::Pour { r, icon: from, down: self.down() };
+            if let Some(l) = &self.coming.look {
+                let at = Rect::new(l.at.0, l.at.1, l.look.w as f32, l.look.h as f32);
+                pour.lay(c, &l.look, &at, ((time / 0.24).min(1.0), crate::moves::swell(time, 0.2)), k);
+                self.hits = l.hits.clone();
+                for kept in self.kept.get_mut().iter_mut().filter(|k| l.slabs.contains(&k.key)) {
+                    kept.used = true;
+                }
+            }
+        } else if popup && self.animates() {
             let at = self.coming.along(now);
             let (k, time) = (self.coming.shown(now), self.coming.time(now));
             if let Popup::Preview { along, .. } = &mut self.popup {
@@ -523,6 +550,19 @@ impl Dock {
             self.draw_popup(c, foot, &t);
         }
         self.kept.get_mut().retain(|k| k.used);
+    }
+
+    /// The popup by itself, to be moved as a picture
+    fn look_of_popup(&mut self, w: usize, h: usize, foot: f32, t: &Theme) -> crate::lively::Look {
+        let before: Vec<[f32; 22]> = self.kept.borrow().iter().filter(|k| k.used).map(|k| k.key).collect();
+        let mut all = Picture::new(w, h);
+        let mut c = Canvas::new(w, h, &mut all.px, crate::canvas::UNUSED);
+        self.start_waits = false;
+        self.draw_popup(&mut c, foot, t);
+        let r = self.popup_rect.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)).grown(44.0 * self.scale);
+        let (x, y, look) = c.copy(&r);
+        let slabs = self.kept.borrow().iter().filter(|k| k.used && !before.contains(&k.key)).map(|k| k.key).collect();
+        crate::lively::Look { at: (x as f32, y as f32), look, hits: self.hits.clone(), slabs, again: self.start_waits }
     }
 
     /// The drop that comes out of the dock's glass. Once it rests it is kept too
