@@ -17,7 +17,75 @@ pub struct Rising {
     /// Where it was along the dock, and is
     from: f32,
     to: f32,
-    start: bool,
+    /// The icon that what is open belongs to, in the window
+    pub icon: (f32, f32),
+    /// How large the pictures in the previews are by now, seen from that icon
+    pub large: Option<f32>,
+}
+
+/// How long a popup takes to come up
+const POURS: f32 = 0.36;
+
+/// A popup that pours out of its icon, or back into it: narrow where it leaves the icon, and wide first at its far end
+#[derive(Clone, Copy)]
+pub struct Pour {
+    /// The popup once it is there
+    pub r: Rect,
+    pub icon: (f32, f32),
+    /// Where the edge of the screen is
+    pub down: (f32, f32),
+}
+
+impl Pour {
+    /// What is seen at a place, when `wide` of its width is there, from 0 to 1, and `tall` of its height
+    pub fn source(&self, wide: f32, tall: f32) -> impl Fn(f32, f32) -> (f32, f32) + use<> {
+        let Pour { r, icon, down } = *self;
+        let side = down.0 != 0.0;
+        let (at, mid) = if side { (icon.1, r.y + r.h / 2.0) } else { (icon.0, r.x + r.w / 2.0) };
+        let all = if side { if down.0 < 0.0 { r.x + r.w - icon.0 } else { icon.0 - r.x } } else { icon.1 - r.y }.max(1.0);
+        // Its shadow falls on the icons, which don't come along
+        let foot = if side { if down.0 < 0.0 { r.x - icon.0 } else { icon.0 - r.x - r.w } } else { icon.1 - r.y - r.h } - 1.5;
+        let arrived = wide >= 1.0 && tall == 1.0;
+        let tall = tall.max(0.02);
+        move |x, y| {
+            let far = ((icon.0 - x) * down.0 + (icon.1 - y) * down.1) / tall;
+            if far < foot && !arrived {
+                return (-1e6, -1e6);
+            }
+            let high = (far / all).clamp(0.0, 1.0);
+            let e = (wide * 1.6 - (1.0 - high) * 0.6).clamp(0.0, 1.0);
+            let e = e * e * (3.0 - 2.0 * e);
+            let along = mid + (if side { y } else { x } - (at + (mid - at) * e)) / (0.14 + 0.86 * e);
+            if side { (icon.0 - far * down.0, along) } else { (along, icon.1 - far * down.1) }
+        }
+    }
+
+    /// Shows a picture of it, whose corner is at `at`, when `part` of its way back is done
+    pub fn back(&self, c: &mut Canvas, look: &Picture, at: &Rect, part: f32, k: f32) {
+        let from = self.source(1.0 - part, 1.0 - 0.9 * part * part);
+        // Down to the icon, which it wasn't at while it was open
+        let (x0, y0) = (at.x.min(self.icon.0), at.y.min(self.icon.1));
+        let (x1, y1) = ((at.x + at.w).max(self.icon.0), (at.y + at.h).max(self.icon.1));
+        let [x0, y0, x1, y1] = [c.clip[0].max(x0.max(0.0) as usize), c.clip[1].max(y0.max(0.0) as usize), c.clip[2].min(x1.max(0.0) as usize), c.clip[3].min(y1.max(0.0) as usize)];
+        let mut used = [c.w, c.h, 0, 0];
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (sx, sy) = from(x as f32, y as f32);
+                let (sx, sy) = (sx - at.x, sy - at.y);
+                if sx > -1.0 && sy > -1.0 && sx < at.w && sy < at.h {
+                    let p = look.between(sx, sy);
+                    if p[3] > 0.0 {
+                        c.over(x, y, p.map(|v| v * k));
+                        used = [used[0].min(x), used[1].min(y), used[2].max(x + 1), used[3].max(y + 1)];
+                    }
+                }
+            }
+        }
+        // Or it stays where it was last seen
+        if used[0] < used[2] {
+            c.used = both(c.used, used);
+        }
+    }
 }
 
 fn out_cubic(t: f32) -> f32 {
@@ -42,7 +110,6 @@ impl Rising {
         } else {
             self.from = was;
         }
-        self.start = what == "start";
         self.to = along;
         self.what = what.into();
         self.since = (!what.is_empty() && (!same || slides)).then_some(now);
@@ -59,25 +126,36 @@ impl Rising {
         self.from + (self.to - self.from) * out_quint(Self::part(self.since, now, 0.24))
     }
 
-    /// How much of it is seen, and how much it still has to grow
-    pub fn shown(&self, now: Instant) -> (f32, f32) {
-        let part = Self::part(self.came, now, if self.start { 0.26 } else { 0.18 });
-        // It is seen before it is all there, so it grows and doesn't only appear
-        (out_cubic(part * 1.5), 1.0 - out_quint(part))
+    /// How much of it is seen: soon all, so that it is seen to grow
+    pub fn shown(&self, now: Instant) -> f32 {
+        out_cubic(Self::part(self.came, now, 0.11))
+    }
+
+    /// For how long it has been coming up, while it does
+    pub fn time(&self, now: Instant) -> Option<f32> {
+        self.came.map(|s| now.duration_since(s).as_secs_f32()).filter(|t| *t < POURS)
     }
 
     /// Whether it still moves. Says so once more when it has just arrived, to draw it in its place.
     pub fn moving(&mut self, now: Instant) -> bool {
         let on = self.since.is_some();
-        self.since.take_if(|s| now.duration_since(*s).as_secs_f32() > 0.28);
-        self.came.take_if(|s| now.duration_since(*s).as_secs_f32() > 0.28);
+        self.since.take_if(|s| now.duration_since(*s).as_secs_f32() > POURS);
+        self.came.take_if(|s| now.duration_since(*s).as_secs_f32() > POURS);
         on
     }
 }
 
 /// What was drawn since `before` inside `area` is only `k` there, moved by `by` and `large` as large, from `from`
 pub fn come(c: &mut Canvas, before: &Picture, area: &Rect, k: f32, by: (f32, f32), large: f32, from: (f32, f32)) {
-    if k >= 1.0 && large >= 1.0 && by == (0.0, 0.0) || before.w != c.w || before.h != c.h {
+    if k >= 1.0 && large == 1.0 && by == (0.0, 0.0) || before.w != c.w || before.h != c.h {
+        return;
+    }
+    through(c, before, area, k, |x, y| ((x - by.0 - from.0) / large + from.0, (y - by.1 - from.1) / large + from.1));
+}
+
+/// As `come`, with `source` saying what is seen at each place
+pub fn through(c: &mut Canvas, before: &Picture, area: &Rect, k: f32, source: impl Fn(f32, f32) -> (f32, f32)) {
+    if before.w != c.w || before.h != c.h {
         return;
     }
     let (w, h) = (c.w, c.h);
@@ -87,13 +165,17 @@ pub fn come(c: &mut Canvas, before: &Picture, area: &Rect, k: f32, by: (f32, f32
     let k = k.clamp(0.0, 1.0);
     let mut used = [w, h, 0, 0];
     for y in y0..y1.min(h) {
-        let sy = (y as f32 - by.1 - from.1) / large + from.1 - ay as f32;
-        let (iy, ty) = (sy.floor(), sy - sy.floor());
         for x in x0..x1.min(w) {
             let i = y * w + x;
             let under = before.px[i];
-            let sx = (x as f32 - by.0 - from.0) / large + from.0 - ax as f32;
+            let (sx, sy) = source(x as f32, y as f32);
+            let (sx, sy) = (sx - ax as f32, sy - ay as f32);
+            if sx <= -1.0 || sy <= -1.0 || sx >= after.w as f32 || sy >= after.h as f32 {
+                c.px[i] = under;
+                continue;
+            }
             let (ix, tx) = (sx.floor(), sx - sx.floor());
+            let (iy, ty) = (sy.floor(), sy - sy.floor());
             let (mut there, mut sum) = (0.0, [0.0f32; 4]);
             for (qx, qy, part) in [(0, 0, (1.0 - tx) * (1.0 - ty)), (1, 0, tx * (1.0 - ty)), (0, 1, (1.0 - tx) * ty), (1, 1, tx * ty)] {
                 let (px, py) = (ix as i32 + qx, iy as i32 + qy);
@@ -131,14 +213,40 @@ mod tests {
         let mut r = Rising::default();
         r.set("preview", 100.0, true, t);
         assert_eq!(r.along(t), 100.0);
-        assert!(r.shown(t).0 < 0.01 && r.shown(at(200)).0 == 1.0);
-        assert!(r.moving(at(300)) && !r.moving(at(301)));
+        assert!(r.shown(t) < 0.01 && r.shown(at(200)) == 1.0 && r.time(at(100)).is_some() && r.time(at(370)).is_none());
+        assert!(r.moving(at(370)) && !r.moving(at(371)));
         r.set("preview", 200.0, true, at(1000));
         assert_eq!(r.along(at(1000)), 100.0);
         assert!(r.along(at(1050)) > 100.0 && r.along(at(1050)) < 200.0);
         assert_eq!(r.along(at(1250)), 200.0);
         r.set("", 0.0, false, at(2000));
         assert!(!r.moving(at(2000)));
+    }
+
+    #[test]
+    fn it_pours_out_of_its_icon_and_ends_in_its_place() {
+        for (down, icon) in [((0.0, 1.0), (120.0, 320.0)), ((-1.0, 0.0), (80.0, 150.0)), ((1.0, 0.0), (320.0, 150.0))] {
+            let p = Pour { r: Rect::new(100.0, 100.0, 200.0, 200.0), icon, down };
+            let there = p.source(1.0, 1.0);
+            for (x, y) in [(100.0, 100.0), (250.0, 180.0), (300.0, 300.0)] {
+                let (sx, sy) = there(x, y);
+                assert!((sx - x).abs() < 0.01 && (sy - y).abs() < 0.01, "{down:?}: {sx} {sy}");
+            }
+            // At first all of it is over the icon: what is seen right beside that is far out on it
+            let (sx, sy) = p.source(0.0, 0.3)(icon.0 - down.0 * 7.0 + down.1 * 10.0, icon.1 - down.1 * 7.0 + down.0.abs() * 10.0);
+            assert!(if down.1 > 0.0 { sx - 200.0 } else { sy - 200.0 } > 60.0, "{sx} {sy}");
+        }
+    }
+
+    #[test]
+    fn going_back_it_is_cleared_away_where_it_was() {
+        let mut px = vec![[0u8; 4]; 100 * 100];
+        let mut c = Canvas::new(100, 100, &mut px, crate::canvas::UNUSED);
+        let mut look = Picture::new(40, 40);
+        look.px.fill([200, 200, 200, 255]);
+        let r = Rect::new(20.0, 30.0, 40.0, 40.0);
+        Pour { r, icon: (40.0, 80.0), down: (0.0, 1.0) }.back(&mut c, &look, &r, 0.0, 1.0);
+        assert!(c.used[0] <= 20 && c.used[1] <= 30 && c.used[2] >= 60 && c.used[3] >= 69, "{:?}", c.used);
     }
 
     #[test]

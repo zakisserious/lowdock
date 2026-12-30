@@ -219,7 +219,7 @@ impl Dock {
     }
 
     /// The way the dock's own axes lie on the screen
-    fn down(&self) -> (f32, f32) {
+    pub fn down(&self) -> (f32, f32) {
         match self.config.position.as_str() {
             "left" => (-1.0, 0.0),
             "right" => (1.0, 0.0),
@@ -395,13 +395,24 @@ impl Dock {
 
         self.hits.clear();
         let was = std::mem::take(&mut self.spots);
+        self.draw_mark(c, &g, foot, &t);
         for (i, item) in self.items.clone().iter().enumerate() {
             self.draw_item(c, i, item, &g, foot, hot, &t);
         }
         self.compare_icons(was);
         if let Some((item, at, since)) = self.popping.take() {
-            let part = since.elapsed().as_secs_f32() / 0.22;
+            let part = since.elapsed().as_secs_f32() / 0.4;
             if part < 1.0 {
+                // It bursts into drops
+                let (mx, my, out) = (at.x + at.w / 2.0, at.y + at.h / 2.0, 1.0 - (1.0 - part).powi(3));
+                for n in 0..10 {
+                    let (sin, cos) = (n as f32 * 0.628 + 0.3).sin_cos();
+                    let far = at.w * (0.3 + out * if n % 2 == 0 { 0.95 } else { 0.6 });
+                    let d = at.w * if n % 2 == 0 { 0.24 } else { 0.16 } * (1.0 - part);
+                    let drop = Rect::new(mx + cos * far - d / 2.0, my + sin * far + at.w * 0.3 * part * part - d / 2.0, d, d);
+                    c.round(drop, d / 2.0, if n % 2 == 0 { t.accent } else { t.accent2 }.alpha(0.9));
+                }
+                let part = (part / 0.55).min(1.0);
                 let left = 1.0 - part;
                 let size = at.w * (0.9 + 0.5 * (1.0 - left.powi(3)));
                 if let Some(p) = self.picture_of(&item) {
@@ -419,9 +430,9 @@ impl Dock {
             self.row.held = None;
         }
         if let Some(g) = &self.going
-            && let Some((r, k)) = g.now()
+            && let Some((part, k)) = g.now()
         {
-            c.picture(&g.look, r, k);
+            if g.shrinks { g.pour.back(c, &g.look, &g.at, part, k) } else { c.picture(&g.look, g.at, k) }
         }
 
         let popup = !matches!(self.popup, Popup::None);
@@ -430,7 +441,8 @@ impl Dock {
             Some(i) => {
                 let name = self.name_of(i);
                 let r = &g;
-                self.label.set(Some(name), r.left + r.centres[i], foot - icon * r.scales[i] - self.ride(r, i));
+                let up = self.bounce(&self.items[i]).0 * s + self.ride(r, i) + self.row.up(i);
+                self.label.set(Some(name), r.left + r.centres[i], foot - icon * r.scales[i] - up);
             }
             None => self.label.set(None, 0.0, 0.0),
         }
@@ -474,28 +486,38 @@ impl Dock {
         self.coming.set(what, along, what == "preview", now);
         if popup && self.animates() {
             let at = self.coming.along(now);
-            let (k, left) = self.coming.shown(now);
+            let (k, time) = (self.coming.shown(now), self.coming.time(now));
             if let Popup::Preview { along, .. } = &mut self.popup {
                 *along = at;
             }
-            let before = (k < 1.0 || left > 0.004).then(|| c.copy(&Rect::new(0.0, 0.0, c.w as f32, c.h as f32)).2);
+            let before = time.map(|_| c.copy(&Rect::new(0.0, 0.0, c.w as f32, c.h as f32)).2);
+            let before = before.zip(time);
+            self.coming.large = None;
             self.draw_popup(c, foot, &t);
             if let Popup::Preview { along: a, .. } = &mut self.popup {
                 *a = along;
             }
-            if let Some(before) = before {
-                let ((x, y), r) = (self.down(), self.popup_rect.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)));
+            {
+                let r = (self.popup_rect.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)));
                 // Out of the icon it belongs to
                 let along = if what == "start" { g.left + g.centres.first().copied().unwrap_or(0.0) } else { at };
                 let from = self.to_window(Rect::new(along, foot - icon, 0.0, 0.0));
                 let from = if self.sideways() { (from.x, from.y.clamp(r.y, r.y + r.h)) } else { (from.x.clamp(r.x, r.x + r.w), from.y) };
-                // Windows draws the pictures in the previews itself, on top, so those only fade in
-                let (far, large) = match what {
-                    "preview" => (0.0, 1.0),
-                    "start" => (26.0 * left * s, 1.0 - 0.06 * left),
-                    _ => (4.0 * left * s, 1.0 - 0.12 * left),
-                };
-                crate::lively::come(c, &before, &r.grown(30.0 * s), k, (x * far, y * far), large, from);
+                self.coming.icon = from;
+                let area = r.grown(44.0 * s);
+                match before {
+                    // Windows draws the pictures in the previews itself, on top, and can only make them larger
+                    Some((before, time)) if what == "preview" => {
+                        let large = crate::moves::swell(time, 0.72);
+                        self.coming.large = Some(large);
+                        crate::lively::come(c, &before, &area, k, (0.0, 0.0), large, from);
+                    }
+                    Some((before, time)) => {
+                        let pour = crate::lively::Pour { r, icon: from, down: self.down() };
+                        crate::lively::through(c, &before, &area, k, pour.source((time / 0.24).min(1.0), crate::moves::swell(time, 0.2)));
+                    }
+                    None => {}
+                }
             }
         } else if popup {
             self.draw_popup(c, foot, &t);
@@ -541,6 +563,43 @@ impl Dock {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// The tile behind the app in use, and the bar under it, which go over from the one before
+    fn draw_mark(&mut self, c: &mut Canvas, g: &Geometry, foot: f32, t: &Theme) {
+        let icon = self.icon();
+        let on = self.items.iter().enumerate().find(|(_, item)| self.in_use(item) && !(item.pinned && self.drag.as_ref().is_some_and(|d| *d == item.app.path)));
+        let Some((i, item)) = on.map(|(i, item)| (i, item.clone())) else {
+            self.row.mark.set(None);
+            return self.draw_mark_at(c, foot, icon, 0.0, 0, t);
+        };
+        let x = g.left + g.centres[i];
+        let x = x + self.aside(x - self.row_left() - self.cursor);
+        self.row.mark.set(Some((&crate::dock::row_key(&item), x)));
+        if !self.animates() {
+            self.row.mark.still();
+        }
+        // It stays on the dock when its icon hops
+        let up = self.ride(g, i);
+        self.draw_mark_at(c, foot, icon * g.scales[i], up, item.windows.len().min(3), t);
+    }
+
+    fn draw_mark_at(&mut self, c: &mut Canvas, foot: f32, size: f32, up: f32, windows: usize, t: &Theme) {
+        let (s, k) = (self.scale, self.row.mark.shown.at.clamp(0.0, 1.0));
+        if k < 0.01 || size < 2.0 {
+            return;
+        }
+        let (x, w) = self.row.mark.span(size + 8.0 * s);
+        // As something that is stretched, it is thinner meanwhile
+        let thin = ((w / (size + 8.0 * s) - 1.0).max(0.0) * 0.16).min(0.3) * size;
+        let tile = self.to_window(Rect::new(x, foot - size - up - 4.0 * s + thin / 2.0, w, size + 8.0 * s - thin));
+        let radius = (self.icon() * 0.24).max(8.0 * s);
+        c.round_linear(tile, radius, t.accent.alpha(k * 0.2), t.accent2.alpha(k * 0.08), self.down());
+        c.outline(tile, radius, s.max(1.0), t.accent.alpha(k * 0.22));
+        let (x, w) = self.row.mark.span(16.0 * s * k);
+        // The dots of its other windows are beside it
+        let x = x - windows.saturating_sub(1) as f32 * 3.5 * s;
+        c.round_linear(self.to_window(Rect::new(x, foot + 6.0 * s, w, 4.0 * s)), 2.0 * s, t.accent.alpha(k), t.accent2.alpha(k), self.along());
+    }
+
     fn draw_item(&mut self, c: &mut Canvas, i: usize, item: &Item, g: &Geometry, foot: f32, hot: Option<usize>, t: &Theme) {
         let (s, icon) = (self.scale, self.icon());
         let x = g.left + g.centres[i];
@@ -563,25 +622,51 @@ impl Dock {
         let (high, landed) = self.bounce(item);
         let bounce = high * s + self.ride(g, i) + self.row.up(i);
         let flat = self.squash(item) + landed;
-        let mut at = self.to_window(Rect::new(x - size / 2.0, foot - size * (1.0 - flat) - bounce, size, size * (1.0 - flat)));
+        // Up from behind the edge while the dock comes up
+        let sunk = (1.0 - self.row.here(i)).max(0.0) * icon * 0.35;
+        // Wider as it is flatter, as there is as much of it
+        let broad = size * (1.0 + flat * 0.6);
+        let mut at = self.to_window(Rect::new(x - broad / 2.0, foot - size * (1.0 - flat) - bounce + sunk, broad, size * (1.0 - flat)));
+        if self.animates()
+            && let Some((p, since)) = &self.launching
+            && *p == item.app.path
+        {
+            // Rings go out from one that starts
+            for wait in [0.0, 0.16] {
+                let part = (since.elapsed().as_secs_f32() - wait) / 0.55;
+                if (0.0..1.0).contains(&part) {
+                    let out = 1.0 - (1.0 - part).powi(3);
+                    let ring = self.to_window(Rect::new(x - size / 2.0, foot - size, size, size)).grown(26.0 * s * out);
+                    c.outline(ring, icon * 0.24 + 24.0 * s * out, (4.0 * (1.0 - part)).max(0.6) * s, t.accent.alpha(0.85 * (1.0 - part)));
+                }
+            }
+        }
         if drop_target(self, item) {
             c.round(at.grown(6.0 * s), 14.0 * s, t.accent.alpha(0.22));
             c.outline(at.grown(6.0 * s), 14.0 * s, 1.5 * s, t.accent);
         }
         let active = self.in_use(item);
         let lit = self.row.lit(i).filter(|_| self.animates()).unwrap_or(active as u8 as f32);
-        // A tile behind the app in use, and behind what the pointer is on where that doesn't grow
+        // A tile behind what the pointer is on where that doesn't grow
         let pointed = hot == Some(i) && !self.config.magnify && !self.keys && self.drag.is_none();
-        if lit > 0.01 || pointed {
-            let k = if pointed { 1.0 } else { lit.min(1.0) };
+        if pointed {
             let tile = at.grown(4.0 * s);
             let radius = (icon * 0.24).max(8.0 * s);
-            c.round_linear(tile, radius, t.accent.alpha(k * if pointed { 0.26 } else { 0.2 }), t.accent2.alpha(k * if pointed { 0.16 } else { 0.08 }), self.down());
-            c.outline(tile, radius, s.max(1.0), t.accent.alpha(k * 0.22));
+            c.round_linear(tile, radius, t.accent.alpha(0.26), t.accent2.alpha(0.16), self.down());
+            c.outline(tile, radius, s.max(1.0), t.accent.alpha(0.22));
         }
         if dragged {
-            self.row.held = Some((crate::dock::row_key(item), self.laid(self.pointer)));
-            at = Rect::new(self.pointer.0 - size / 2.0, self.pointer.1 - size / 2.0, size, size);
+            let was = self.row.held.replace((crate::dock::row_key(item), self.laid(self.pointer))).map(|h| h.1);
+            let (mut w, mut h) = (size, size);
+            if let Some(was) = was.filter(|_| self.animates()) {
+                // Stretched along the way it is going
+                let now = self.laid(self.pointer);
+                let flow = &mut self.row.flow;
+                *flow = (flow.0 + (now.0 - was.0).abs() * 0.35, flow.1 + (now.1 - was.1).abs() * 0.35);
+                let by = ((flow.0 - flow.1) / size).clamp(-1.0, 1.0) * 0.26;
+                (w, h) = if self.sideways() { (size * (1.0 - by * 0.7), size * (1.0 + by)) } else { (size * (1.0 + by), size * (1.0 - by * 0.7)) };
+            }
+            at = Rect::new(self.pointer.0 - w / 2.0, self.pointer.1 - h / 2.0, w, h);
             if self.dragged_out() {
                 let ink = self.words.get("Remove", 13.0 * s, 400);
                 let r = Rect::new(self.pointer.0 - ink.w as f32 / 2.0 - 12.0 * s, at.y - 38.0 * s, ink.w as f32 + 24.0 * s, 30.0 * s);
@@ -728,7 +813,6 @@ impl Dock {
         if !item.windows.is_empty() {
             let wanted = self.wanting.iter().any(|h| item.windows.iter().any(|w| w.handle == *h));
             let colour = if wanted { t.badge } else if active { t.accent } else { t.text.alpha(if self.config.glass { 0.85 } else { 0.6 }) };
-            let rests = t.text.alpha(if self.config.glass { 0.85 } else { 0.6 });
             // A dot for each window, up to three, of which a bar stands for the one in use
             let n = item.windows.len().min(3);
             let first = 4.0 + 12.0 * bar;
@@ -737,8 +821,8 @@ impl Dock {
                 let wide = if k == 0 { first } else { 4.0 } * s;
                 let r = self.to_window(Rect::new(along, foot + 6.0 * s, wide, 4.0 * s));
                 if k == 0 && bar > 0.01 && !wanted {
-                    let m = bar.min(1.0);
-                    c.round_linear(r, 2.0 * s, crate::moves::mix(rests, t.accent, m), crate::moves::mix(rests, t.accent2, m), self.along());
+                    // The bar is drawn on its own, as it comes from the app before
+                    c.round(r, 2.0 * s, t.text.alpha(0.6 * (1.0 - bar).max(0.0)));
                 } else {
                     c.round(r, 2.0 * s, if k > 0 && active { colour.alpha(0.6) } else { colour });
                 }

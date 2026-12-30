@@ -1450,6 +1450,9 @@ impl Dock {
             self.open = true;
             self.behind = None;
             self.dirty = true;
+            if self.slide < 0.4 && self.animates() {
+                self.row.arrive(self.cursor - self.row() / 2.0);
+            }
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1495,13 +1498,9 @@ impl Dock {
         };
         let (w, h) = (sheet.w, sheet.h);
         let (x, y, look) = Canvas::new(w, h, sheet.pixels(), UNUSED).copy(&Rect::new(r.x - l, r.y - g, r.w + l + rt, r.h + g + b));
-        let to = match self.config.position.as_str() {
-            "left" => (r.x, r.y + r.h / 2.0),
-            "right" => (r.x + r.w, r.y + r.h / 2.0),
-            _ => (r.x + r.w / 2.0, r.y + r.h),
-        };
+        let pour = crate::lively::Pour { r, icon: self.coming.icon, down: self.down() };
         let at = Rect::new(x as f32, y as f32, look.w as f32, look.h as f32);
-        self.going = Some(crate::moves::Going { look, at, to, since: Instant::now(), shrinks: !matches!(self.popup, Popup::Preview { .. }) });
+        self.going = Some(crate::moves::Going { look, at, pour, since: Instant::now(), shrinks: !matches!(self.popup, Popup::Preview { .. }) });
     }
 
     /// All the small movements of the dock itself. Says whether something moved
@@ -1517,8 +1516,9 @@ impl Dock {
             return false;
         }
         let near = 0.12;
+        let pressed = self.press.as_ref().and_then(|p| p.0).filter(|_| self.drag.is_none());
         let mut row = std::mem::take(&mut self.row);
-        let mut on = row.go(|i| self.items.get(i).is_some_and(|i| self.in_use(i)), near, step);
+        let mut on = row.go(|i| self.items.get(i).is_some_and(|i| self.in_use(i)), pressed, near, step, Instant::now());
         self.row = row;
         on |= self.label.go(0.4, step);
         // One more time once it is gone
@@ -1527,7 +1527,7 @@ impl Dock {
         if self.dirty || self.fade.on() {
             on |= self.fade.set(self.plain_theme(), self.open && self.sliding.is_none(), self.last_frame);
         }
-        let here = if matches!(self.popup, Popup::Preview { .. }) { self.coming.shown(self.last_frame).0 } else { 1.0 };
+        let here = if matches!(self.popup, Popup::Preview { .. }) { self.coming.shown(self.last_frame) } else { 1.0 };
         self.views.fade(here, self.going.as_ref().and_then(|g| g.now()).map_or(0.0, |g| g.1));
         on
     }
@@ -2269,7 +2269,7 @@ impl Dock {
         }
         if let Some((_, since)) = &self.launching {
             self.dirty = true;
-            if since.elapsed() > Duration::from_millis(800) {
+            if since.elapsed() > Duration::from_millis(880) {
                 self.launching = None;
             }
         }
@@ -2307,7 +2307,7 @@ impl Dock {
                 self.draw();
                 self.effects.pace.took(since.elapsed() + std::mem::take(&mut self.spent), Instant::now());
                 aside::tell_slow("drawing", since);
-                if self.views.place(self.at) && self.live() {
+                if self.views.place(self.at, self.coming.large.map(|k| (k, self.coming.icon))) && self.live() {
                     self.hide_from_pictures(true);
                 }
                 // It keeps out of the dock's way, so it moves when the dock grows, not once the pointer gets there
@@ -2484,6 +2484,11 @@ impl Dock {
     fn launch(&mut self, path: &str) {
         desktop::open(path);
         self.launching = Some((path.into(), Instant::now()));
+        if self.animates()
+            && let Some(i) = self.items.iter().find(|i| i.app.path == path)
+        {
+            self.row.hops(row_key(i), Instant::now() + Duration::from_secs_f32(crate::moves::STARTS[0].0));
+        }
     }
 
     /// The edge ripples from an icon

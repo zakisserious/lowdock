@@ -96,12 +96,14 @@ impl Thumbs {
     }
 
     /// Puts them over the popup, whose window is at `corner` on the screen, and says whether one is new
-    pub fn place(&mut self, corner: POINT) -> bool {
+    /// `large` while the popup still grows: how large it is, seen from where
+    pub fn place(&mut self, corner: POINT, large: Option<(f32, (f32, f32))>) -> bool {
         let mut new = false;
         let places = std::mem::take(&mut self.places);
         self.all.retain(|t| places.iter().any(|p| p.0 == t.of));
         for (of, r) in places {
             let Some(t) = self.all.iter_mut().find(|t| t.of == of) else { continue };
+            let r = large.map_or(r, |(k, (x, y))| Rect::new(x + (r.x - x) * k, y + (r.y - y) * k, r.w * k, r.h * k));
             let (x, y) = (r.x.round() as i32, r.y.round() as i32);
             let at = (x + corner.x, y + corner.y, (r.x + r.w).round() as i32 - x, (r.y + r.h).round() as i32 - y);
             if at == t.at {

@@ -571,7 +571,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// Lays a premultiplied colour (0 to 255) over a pixel
-    fn over(&mut self, x: usize, y: usize, c: [f32; 4]) {
+    pub fn over(&mut self, x: usize, y: usize, c: [f32; 4]) {
         let p = &mut self.px[y * self.w + x];
         *p = over(*p, c, 1.0 - c[3] / 255.0);
     }

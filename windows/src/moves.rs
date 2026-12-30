@@ -21,6 +21,8 @@ struct Place {
     size: Spring,
     /// Whether it's the app in use
     lit: Spring,
+    /// Whether it's pressed
+    press: Spring,
 }
 
 #[derive(Default)]
@@ -36,6 +38,75 @@ pub struct Row {
     pub held: Option<(String, (f32, f32))>,
     /// How much larger the dragged one is: 0 to 1
     pub grip: Spring,
+    /// How fast it is dragged, which stretches it
+    pub flow: (f32, f32),
+    /// How long the dock has been coming up, while its icons still do, and the place they start from
+    came: Option<(f32, f32)>,
+    /// The icon that will land from its first hop, and when
+    lands: Option<(String, Instant)>,
+    /// The tile and the bar of the app in use
+    pub mark: Mark,
+}
+
+/// Goes to 1 with a swing, from `from`
+pub fn swell(t: f32, from: f32) -> f32 {
+    if t <= 0.0 { from } else { 1.0 - (1.0 - from) * (-17.0 * t).exp() * (15.0 * t).cos() }
+}
+
+/// How long the last icon waits when the dock comes up, and how long it takes to have come
+const WAITS: f32 = 0.13;
+const COMES: f32 = 0.42;
+
+/// What shows the app in use. It goes over to the next one like something liquid: the side in front first
+#[derive(Default)]
+pub struct Mark {
+    key: String,
+    to: f32,
+    left: Spring,
+    right: Spring,
+    pub shown: Spring,
+    on: bool,
+    rightward: bool,
+    seen: bool,
+}
+
+impl Mark {
+    /// Which app it is for, and where the middle of that is
+    pub fn set(&mut self, now: Option<(&str, f32)>) {
+        self.on = now.is_some();
+        if let Some((key, to)) = now {
+            if self.shown.at < 0.05 {
+                (self.left, self.right) = Default::default();
+            } else if key != self.key {
+                let by = self.to - to;
+                (self.left.at, self.right.at) = (self.left.at + by, self.right.at + by);
+                self.rightward = by < 0.0;
+            }
+            if key != self.key {
+                self.key = key.into();
+            }
+            self.to = to;
+        }
+        if !std::mem::replace(&mut self.seen, true) {
+            self.still();
+        }
+    }
+
+    fn go(&mut self, near: f32, step: f32) -> bool {
+        let (quick, slow) = ((620.0, 40.0), (250.0, 26.0));
+        let (l, r) = if self.rightward { (slow, quick) } else { (quick, slow) };
+        self.left.go(0.0, l.0, l.1, near, step) | self.right.go(0.0, r.0, r.1, near, step) | self.shown.go(self.on as u8 as f32, 420.0, 30.0, 0.004, step)
+    }
+
+    pub fn still(&mut self) {
+        (self.left, self.right, self.shown) = (Spring::default(), Spring::default(), Spring::still(self.on as u8 as f32));
+    }
+
+    /// Something as wide as `wide`: where it starts by now, and how wide it is
+    pub fn span(&self, wide: f32) -> (f32, f32) {
+        let (a, b) = (self.to - wide / 2.0 + self.left.at, self.to + wide / 2.0 + self.right.at);
+        (a.min(b - wide * 0.5), (b - a).max(wide * 0.5))
+    }
 }
 
 /// An icon as it should be: what tells it from the others, the middle of its place, and whether it's in use
@@ -59,7 +130,7 @@ impl Row {
                         p.rest = rest;
                         p
                     }
-                    _ => Place { key, rest, off: Spring::default(), up: Spring::default(), size: Spring::still(still as u8 as f32), lit: Spring::still(if still { on } else { 0.0 }) },
+                    _ => Place { key, rest, off: Spring::default(), up: Spring::default(), size: Spring::still(still as u8 as f32), lit: Spring::still(if still { on } else { 0.0 }), press: Spring::default() },
                 }
             })
             .collect();
@@ -68,12 +139,29 @@ impl Row {
     }
 
     /// Says whether anything moved
-    pub fn go(&mut self, lit: impl Fn(usize) -> bool, near: f32, step: f32) -> bool {
-        let mut on = self.wide.go(0.0, 340.0, 33.0, near, step) | self.grip.go(self.held.is_some() as u8 as f32, 520.0, 30.0, 0.004, step);
+    pub fn go(&mut self, lit: impl Fn(usize) -> bool, pressed: Option<usize>, near: f32, step: f32, now: Instant) -> bool {
+        let mut on = self.wide.go(0.0, 300.0, 25.0, near, step) | self.grip.go(self.held.is_some() as u8 as f32, 520.0, 26.0, 0.004, step) | self.mark.go(near, step);
+        if self.flow != (0.0, 0.0) {
+            let left = (-13.0 * step).exp();
+            let slower = |v: f32| if v.abs() < 0.2 { 0.0 } else { v * left };
+            self.flow = (slower(self.flow.0), slower(self.flow.1));
+            on = true;
+        }
+        if let Some((t, _)) = &mut self.came {
+            *t += step;
+            on = true;
+            self.came.take_if(|c| c.0 > WAITS + COMES);
+        }
+        if let Some((key, _)) = self.lands.take_if(|l| now >= l.1)
+            && let Some(i) = self.places.iter().position(|p| p.key == key)
+        {
+            self.jolt(i);
+        }
         for (i, p) in self.places.iter_mut().enumerate() {
-            on |= p.off.go(0.0, 340.0, 29.0, near, step);
-            on |= p.up.go(0.0, 340.0, 29.0, near, step);
-            on |= p.size.go(1.0, 380.0, 25.0, 0.004, step);
+            on |= p.off.go(0.0, 300.0, 22.0, near, step);
+            on |= p.up.go(0.0, 420.0, 21.0, near, step);
+            on |= p.size.go(1.0, 380.0, 19.0, 0.004, step);
+            on |= p.press.go((pressed == Some(i)) as u8 as f32, 900.0, 28.0, 0.004, step);
             on |= p.lit.go(lit(i) as u8 as f32, 420.0, 30.0, 0.004, step);
         }
         on
@@ -81,10 +169,37 @@ impl Row {
 
     /// Everything where it belongs at once
     pub fn rest(&mut self) {
-        (self.wide, self.grip, self.held) = (Spring::default(), Spring::default(), None);
+        (self.wide, self.grip, self.held, self.came, self.lands, self.flow) = (Spring::default(), Spring::default(), None, None, None, (0.0, 0.0));
+        self.mark.still();
         for p in &mut self.places {
-            (p.off, p.up, p.size) = (Spring::default(), Spring::default(), Spring::still(1.0));
+            (p.off, p.up, p.size, p.press) = (Spring::default(), Spring::default(), Spring::still(1.0), Spring::default());
         }
+    }
+
+    /// The dock comes up: its icons do so one after the other, from the one at `at`
+    pub fn arrive(&mut self, at: f32) {
+        self.came = Some((0.0, at));
+    }
+
+    /// An icon hops, and the ones next to it feel it when it lands
+    pub fn hops(&mut self, key: String, lands: Instant) {
+        self.lands = Some((key, lands));
+    }
+
+    fn jolt(&mut self, i: usize) {
+        for (j, p) in self.places.iter_mut().enumerate().filter(|(j, _)| *j != i) {
+            let far = j.abs_diff(i) as f32;
+            if far <= 4.0 {
+                p.up.speed += 230.0 * (-0.55 * (far - 1.0)).exp();
+            }
+        }
+    }
+
+    /// How much of an icon there is while the dock comes up
+    pub fn here(&self, i: usize) -> f32 {
+        let (Some((t, at)), Some(p)) = (self.came, self.places.get(i)) else { return 1.0 };
+        let wait = WAITS * ((p.rest - at).abs() / (self.width * 0.6).max(1.0)).min(1.0);
+        swell(t - wait, 0.0).max(0.0)
     }
 
     pub fn off(&self, i: usize) -> f32 {
@@ -96,7 +211,7 @@ impl Row {
     }
 
     pub fn size(&self, i: usize) -> f32 {
-        self.places.get(i).map_or(1.0, |p| p.size.at.max(0.0))
+        self.places.get(i).map_or(1.0, |p| (p.size.at * (1.0 - 0.17 * p.press.at)).max(0.0) * self.here(i))
     }
 
     pub fn lit(&self, i: usize) -> Option<f32> {
@@ -130,7 +245,7 @@ pub fn hop(t: f32, hops: &[(f32, f32)]) -> (f32, f32) {
     (0.0, 0.1 * (1.0 - (t - from) / 0.09).max(0.0))
 }
 
-pub const STARTS: [(f32, f32); 3] = [(0.36, 24.0), (0.22, 9.0), (0.12, 2.5)];
+pub const STARTS: [(f32, f32); 3] = [(0.40, 36.0), (0.25, 13.0), (0.13, 3.5)];
 pub const CALLS: [(f32, f32); 4] = [(0.44, 28.0), (0.40, 21.0), (0.34, 13.0), (0.24, 6.0)];
 
 /// The name over the icon the pointer is on
@@ -177,24 +292,20 @@ impl Label {
 pub struct Going {
     pub look: Picture,
     pub at: Rect,
-    /// Where it goes
-    pub to: (f32, f32),
+    /// How it goes back into its icon
+    pub pour: crate::lively::Pour,
     pub since: Instant,
     /// Not where there are live pictures on it, which Windows doesn't shrink along
     pub shrinks: bool,
 }
 
-pub const GOES: f32 = 0.13;
+pub const GOES: f32 = 0.19;
 
 impl Going {
-    /// Where it is by now, and how much of it is left
-    pub fn now(&self) -> Option<(Rect, f32)> {
-        let part = self.since.elapsed().as_secs_f32() / GOES;
-        (part < 1.0).then(|| {
-            let k = 1.0 - if self.shrinks { 0.07 * part * part } else { 0.0 };
-            let r = Rect::new(self.to.0 + (self.at.x - self.to.0) * k, self.to.1 + (self.at.y - self.to.1) * k, self.at.w * k, self.at.h * k);
-            (r, (1.0 - part) * (1.0 - part * 0.4))
-        })
+    /// How far it has gone, and how much of it is left to see
+    pub fn now(&self) -> Option<(f32, f32)> {
+        let part = self.since.elapsed().as_secs_f32() / if self.shrinks { GOES } else { 0.13 };
+        (part < 1.0).then(|| (part, if self.shrinks { 1.0 - part.powi(3) } else { (1.0 - part) * (1.0 - part * 0.4) }))
     }
 }
 
@@ -297,19 +408,65 @@ mod tests {
         r.set(spots, w, [1.0; 3], glides, false);
     }
 
+    fn go(r: &mut Row) -> bool {
+        r.go(|_| false, None, 0.1, 0.016, Instant::now())
+    }
+
+    #[test]
+    fn the_mark_goes_over_stretched_and_rests() {
+        let mut m = Mark::default();
+        m.set(Some(("a", 100.0)));
+        assert!(m.span(40.0) == (80.0, 40.0) && m.shown.at == 1.0 && !m.go(0.1, 0.016));
+        m.set(Some(("a", 110.0)));
+        assert!(m.span(40.0) == (90.0, 40.0) && !m.go(0.1, 0.016), "it is where its icon is");
+        m.set(Some(("b", 300.0)));
+        assert_eq!(m.span(40.0), (90.0, 40.0));
+        let mut most = 0.0f32;
+        let frames = (0..200).take_while(|_| m.go(0.1, 0.016)).inspect(|_| ()).count();
+        assert!(frames < 80 && m.span(40.0) == (280.0, 40.0), "{frames}");
+        m.set(Some(("a", 100.0)));
+        for _ in 0..20 {
+            m.go(0.1, 0.016);
+            most = most.max(m.span(40.0).1);
+        }
+        assert!(most > 70.0, "{most}");
+    }
+
+    #[test]
+    fn icons_come_up_one_after_the_other() {
+        let mut r = Row::default();
+        set(&mut r, &["a", "b", "c"], true);
+        r.arrive(-50.0);
+        assert_eq!((r.size(0), r.size(2)), (0.0, 0.0));
+        (0..9).for_each(|_| assert!(go(&mut r)));
+        assert!(r.size(0) > r.size(1) && r.size(1) > r.size(2));
+        let frames = (0..200).take_while(|_| go(&mut r)).count();
+        assert!(frames < 50 && r.size(0) == 1.0 && r.size(2) == 1.0, "{frames}");
+    }
+
+    #[test]
+    fn the_next_ones_feel_it_when_one_lands() {
+        let mut r = Row::default();
+        set(&mut r, &["a", "b", "c"], true);
+        r.hops("a".into(), Instant::now());
+        go(&mut r);
+        assert!(r.up(0) == 0.0 && r.up(1) > r.up(2) && r.up(2) > 0.0);
+        assert!((0..200).take_while(|_| go(&mut r)).count() < 90 && r.up(1) == 0.0);
+    }
+
     #[test]
     fn icons_glide_from_where_they_were() {
         let mut r = Row::default();
         set(&mut r, &["a", "b", "c"], true);
-        assert!(!r.go(|_| false, 0.1, 0.016), "the first ones are where they belong");
+        assert!(!go(&mut r), "the first ones are where they belong");
         set(&mut r, &["b", "a", "c", "d"], true);
         // a was at -50 and belongs at -25, and all are still seen where they were
         assert_eq!((r.off(1), r.off(0), r.off(2)), (-25.0, 75.0, 25.0));
         assert_eq!((r.size(3), r.size(0), r.wide.at), (0.0, 1.0, -50.0));
         let mut frames = 0;
-        while r.go(|_| false, 0.1, 0.016) {
+        while go(&mut r) {
             frames += 1;
-            assert!(frames < 60, "it never rests");
+            assert!(frames < 80, "it never rests");
         }
         assert!(frames > 8);
         assert_eq!((r.off(1), r.size(3), r.wide.at), (0.0, 1.0, 0.0));
